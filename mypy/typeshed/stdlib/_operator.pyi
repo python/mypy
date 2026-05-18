@@ -49,7 +49,7 @@ _SupportsComparison: TypeAlias = _SupportsComparisonWith[Any]
 # ordering methods are accepted. For example, if x.__lt__ has separate int and
 # str overloads and y is int | str, neither overload accepts the whole union.
 # The fallback accepts lt(x, y) because int and str each define an ordering method.
-_ComparisonOperand: TypeAlias = _T | _SupportsComparison
+_ComparisonOperand = _T | _SupportsComparison
 
 @type_check_only
 class _SupportsInversion(Protocol[_T_co]):

@@ -1,14 +1,14 @@
 import sys
 from _typeshed import FloatInt, structseq
-from typing import Any, Final, Literal, Protocol, SupportsFloat, SupportsIndex, TypeAlias, final, type_check_only
+from typing import Any, Final, Literal, Protocol, SupportsFloat, SupportsIndex, TypeAlias, Union, final, type_check_only
 
 _TimeTuple: TypeAlias = tuple[int, int, int, int, int, int, int, int, int]
 
 if sys.version_info >= (3, 15):
-    _SupportsFloatOrIndex: TypeAlias = SupportsFloat | SupportsIndex
+    _SupportsFloatOrIndex: TypeAlias = Union[SupportsFloat, SupportsIndex]
 else:
     # time functions only accept float, *not* SupportsFloat
-    _SupportsFloatOrIndex: TypeAlias = float | SupportsIndex
+    _SupportsFloatOrIndex: TypeAlias = Union[float, SupportsIndex]
 
 altzone: int
 daylight: int
