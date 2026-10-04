@@ -29,6 +29,7 @@ from mypyc.errors import Errors
 from mypyc.options import CompilerOptions
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
+from mypyc.test.runtime_object_cache import RUNTIME_CACHE_DIR, get_runtime_objects
 from mypyc.test.test_serialization import check_serialization_roundtrip
 from mypyc.test.testutil import (
     ICODE_GEN_BUILTINS,
@@ -105,12 +106,14 @@ if sys.version_info >= (3, 12):
 setup_format = """\
 from setuptools import setup
 from mypyc.build import mypycify
+from mypyc.test.runtime_object_cache import use_runtime_objects
 
-setup(name='test_run_output',
-      ext_modules=mypycify({}, separate={}, skip_cgen_input={!r}, strip_asserts=False,
-                           multi_file={}, opt_level='{}', install_librt={},
-                           experimental_features={}, depends_on_librt_internal={}),
-)
+extensions = mypycify({}, separate={}, skip_cgen_input={!r}, strip_asserts=False,
+                     multi_file={}, opt_level='{}', install_librt={},
+                     experimental_features={}, depends_on_librt_internal={},
+                     include_runtime_files={})
+use_runtime_objects(extensions, {!r}, 'build')
+setup(name='test_run_output', ext_modules=extensions)
 """
 
 WORKDIR = "build"
@@ -170,6 +173,7 @@ class TestRun(MypycDataSuite):
     multi_file = False
     separate = False  # If True, using separate (incremental) compilation
     strict_dunder_typing = False
+    cache_runtime_objects = True
 
     def run_case(self, testcase: DataDrivenTestCase) -> None:
         with pytest.MonkeyPatch.context() as mp:
@@ -289,6 +293,11 @@ class TestRun(MypycDataSuite):
         librt = has_test_name_tag(testcase.name, "librt")
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
+        cache_runtime = self.cache_runtime_objects and sys.platform == "linux"
+        # With include_runtime_files=False, the runtime C files are copied to the build
+        # directory as separate sources (instead of being #included in generated C),
+        # so that they can be replaced with cached object files.
+        include_runtime_files = False if cache_runtime else None
         result = None
         try:
             compiler_options = CompilerOptions(
@@ -299,6 +308,7 @@ class TestRun(MypycDataSuite):
                 experimental_features=experimental_features,
                 strict_traceback_checks=True,
                 strict_accept_checks=True,
+                include_runtime_files=include_runtime_files,
             )
             result = emitmodule.parse_and_typecheck(
                 sources=sources,
@@ -335,6 +345,24 @@ class TestRun(MypycDataSuite):
             check_serialization_roundtrip(ir)
 
         opt_level = 3 if benchmark_build else int(os.environ.get("MYPYC_OPT_LEVEL", 0))
+        runtime_objects = (
+            get_runtime_objects(
+                testcase.config.stash[RUNTIME_CACHE_DIR],
+                opt_level=str(opt_level),
+                experimental_features=experimental_features,
+            )
+            if cache_runtime
+            else {}
+        )
+        if cache_runtime:
+            # Check that all runtime C files that this test needs are cached. If this
+            # fails, the dependency is probably not defined as a SourceDep or Capsule
+            # constant in mypyc.ir.deps (see extra_runtime_sources()).
+            required = {path for path, _, _ in deps}
+            if librt_internal:
+                required.add("internal/librt_internal_api.c")
+            missing = required - runtime_objects.keys()
+            assert not missing, f"Runtime sources missing from object cache: {sorted(missing)}"
 
         setup_file = os.path.abspath(os.path.join(WORKDIR, "setup.py"))
         # We pass the C file information to the build script via setup.py unfortunately
@@ -350,6 +378,8 @@ class TestRun(MypycDataSuite):
                     False,  # install_librt - use cached version instead
                     experimental_features,
                     librt_internal,
+                    include_runtime_files,
+                    runtime_objects,
                 )
             )
 
