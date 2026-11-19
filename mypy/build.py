@@ -1765,29 +1765,50 @@ def read_changed_since_cache_file(options: Options, stdout: TextIO) -> set[str] 
 
 
 def read_cached_modules(options: Options) -> dict[str, str]:
-    """Map the path of each module in the cache to the module's id."""
+    """Map the path of each module of the last cached build to the module's id.
+
+    The modules are those the fine-grained deps snapshot lists, which are exactly the
+    last build's: the cache keeps the metadata of modules from earlier builds too, which
+    may claim the same files. A path two modules claim is left out.
+    """
     metastore = create_metastore(options, parallel_worker=False)
-    modules = {}
     try:
-        for name in metastore.list_all():
-            if name.startswith("@") or not name.endswith((".meta.ff", ".meta.json")):
-                continue
-            try:
-                data = metastore.read(name)
-            except OSError:
-                continue
-            meta: CacheMeta | None
-            if name.endswith(".meta.ff"):
-                if data[0] != cache_version() or data[1] != CACHE_VERSION:
-                    continue
-                meta = CacheMeta.read(ReadBuffer(data[2:]), data_file="")
-            else:
-                meta = CacheMeta.deserialize(json_loads(data), data_file="")
-            if meta is not None:
-                modules[meta.path] = meta.id
+        try:
+            snapshot = json_loads(metastore.read(DEPS_META_FILE))["snapshot"]
+        except (OSError, KeyError, ValueError):
+            return {}
+        suffix = ".meta.ff" if options.fixed_format_cache else ".meta.json"
+        claims: dict[str, list[str]] = {}
+        for id, source_hash in snapshot.items():
+            prefix = os.path.join(*id.split("."))
+            # A module's metadata is named for it as a module or as a package; one of an
+            # earlier build may have the other name, but not the source hash snapshotted.
+            found = []
+            for name in (prefix + suffix, os_path_join(prefix, "__init__") + suffix):
+                meta = read_cached_meta(metastore, name)
+                if meta is not None and meta.id == id and meta.hash == source_hash:
+                    found.append(meta)
+            if len(found) == 1:
+                claims.setdefault(found[0].path, []).append(id)
     finally:
         metastore.close()
-    return modules
+    return {path: ids[0] for path, ids in claims.items() if len(ids) == 1}
+
+
+def read_cached_meta(metastore: MetadataStore, name: str) -> CacheMeta | None:
+    """The cache metadata named name, if it is there and of this mypy's format."""
+    try:
+        data = metastore.read(name)
+    except OSError:
+        return None
+    if name.endswith(".meta.ff"):
+        if len(data) < 2 or data[0] != cache_version() or data[1] != CACHE_VERSION:
+            return None
+        return CacheMeta.read(ReadBuffer(data[2:]), data_file="")
+    try:
+        return CacheMeta.deserialize(json_loads(data), data_file="")
+    except ValueError:
+        return None
 
 
 def read_quickstart_file(

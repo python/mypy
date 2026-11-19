@@ -392,6 +392,26 @@ Found 1 error in 1 file (checked 4 source files)
 $ dmypy stop
 Daemon stopped
 
+-- The cache keeps an earlier build's metadata: pkg/a.py was module pkg.a, then a. Only the
+-- modules of the last build, as its deps snapshot lists them, give a file its module.
+[case testDaemonChangedSinceCacheStaleModule]
+$ {python} -c "import os; os.makedirs('pkg')"
+$ {python} -c "print('')" >pkg/__init__.py
+$ {python} -c "print('x = 1')" >pkg/a.py
+$ {python} -c "print('from a import x')" >c.py
+$ mypy --local-partial-types --cache-fine-grained --follow-imports=error --no-sqlite-cache --python-version=3.11 -- pkg/__init__.py pkg/a.py
+Success: no issues found in 2 source files
+$ {python} -c "import os; os.remove('pkg/__init__.py')"
+$ mypy --local-partial-types --cache-fine-grained --follow-imports=error --no-sqlite-cache --python-version=3.11 -- pkg/a.py c.py
+Success: no issues found in 2 source files
+$ {python} -c "open('changed.txt', 'w').close()"
+$ dmypy start -- --local-partial-types --follow-imports=error --use-fine-grained-cache --no-sqlite-cache --python-version=3.11 --changed-since-cache-file changed.txt
+Daemon started
+$ dmypy check pkg/a.py c.py
+Success: no issues found in 2 source files
+$ dmypy stop
+Daemon stopped
+
 [case testDaemonSuggest]
 $ dmypy start --log-file log.txt -- --follow-imports=error --no-error-summary
 Daemon started
