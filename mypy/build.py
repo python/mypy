@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 import types
-from collections.abc import Callable, Iterator, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor, wait
 from heapq import heappop, heappush
 from textwrap import dedent
@@ -1751,13 +1751,54 @@ def read_plugins_snapshot(manager: BuildManager) -> dict[str, str] | None:
     return snapshot
 
 
-def read_changed_since_cache_file(options: Options, stdout: TextIO) -> set[str] | None:
+class ChangedSinceCache:
+    """The files --changed-since-cache-file names, however mypy spells their paths.
+
+    mypy keeps a source's path in the form it was given, usually relative, and gives a
+    module found through an import its absolute path with symlinks resolved. So a path is
+    looked up joined with the working directory, and the file's paths are held in that
+    form and resolved. A file that a source names through a symlink by an absolute path
+    must be listed the same way.
+    """
+
+    def __init__(self, paths: Iterable[str]) -> None:
+        # Read once: os.path.abspath() calls getcwd() each time.
+        self.cwd = os.getcwd()
+        self.paths: set[str] = set()
+        for path in paths:
+            self.paths.add(self.key(path))
+            self.paths.add(os.path.realpath(path))
+        self.packages = {
+            os.path.dirname(path)
+            for path in self.paths
+            if os.path.basename(path) in ("__init__.py", "__init__.pyi")
+        }
+
+    def key(self, path: str) -> str:
+        return os.path.normpath(os.path.join(self.cwd, path))
+
+    def __contains__(self, path: str) -> bool:
+        return self.key(path) in self.paths
+
+    def under_changed_package(self, path: str) -> bool:
+        """Is the file in a directory, or below one, whose __init__ changed?"""
+        dir = os.path.dirname(self.key(path))
+        while True:
+            if dir in self.packages:
+                return True
+            parent = os.path.dirname(dir)
+            if parent == dir:
+                return False
+            dir = parent
+
+
+def read_changed_since_cache_file(options: Options, stdout: TextIO) -> ChangedSinceCache | None:
     """The paths that may differ from those the cache was generated from, if known."""
     if not options.changed_since_cache_file:
         return None
     try:
         with open(options.changed_since_cache_file) as f:
-            return {os.path.normpath(line.rstrip("\n")) for line in f if line.strip()}
+            return ChangedSinceCache(line.rstrip("\n") for line in f if line.strip())
     except OSError as e:
         # Without it, every file is looked at, as without the option.
         print(f"Warning: Failed to load changed-since-cache file: {str(e)}\n", file=stdout)

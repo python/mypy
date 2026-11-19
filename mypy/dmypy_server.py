@@ -339,6 +339,7 @@ class Server:
                         fscache=self.fscache,
                         program="mypy-daemon",
                         header=argparse.SUPPRESS,
+                        known_modules=self.trusted_cached_modules(),
                     )
             # Signal that we need to restart if the options have changed
             if not options.compare_stable(self.options_snapshot):
@@ -378,33 +379,21 @@ class Server:
         directory above it, has changed since: so the first check of a daemon trusting its
         cache need not crawl up each file's directories to find its module.
         """
-        if self.fine_grained_manager or not self.options.use_fine_grained_cache:
-            return None
-        # The build warns, if need be, of a file it cannot read.
-        changed = mypy.build.read_changed_since_cache_file(self.options, io.StringIO())
+        changed = self.first_check_changes()
         if changed is None:
             return None
-        changed_packages = {
-            os.path.dirname(path)
-            for path in changed
-            if os.path.basename(path) in ("__init__.py", "__init__.pyi")
-        }
-
-        def under_changed_package(path: str) -> bool:
-            dir = os.path.dirname(path)
-            while True:
-                if dir in changed_packages:
-                    return True
-                parent = os.path.dirname(dir)
-                if parent == dir:
-                    return False
-                dir = parent
-
         return {
             path: module
             for path, module in mypy.build.read_cached_modules(self.options).items()
-            if path not in changed and not under_changed_package(path)
+            if path not in changed and not changed.under_changed_package(path)
         }
+
+    def first_check_changes(self) -> mypy.build.ChangedSinceCache | None:
+        """For a first check trusting its cache, the files that may differ from it."""
+        if self.fine_grained_manager or not self.options.use_fine_grained_cache:
+            return None
+        # The build warns, if need be, of a file it cannot read.
+        return mypy.build.read_changed_since_cache_file(self.options, io.StringIO())
 
     def cmd_recheck(
         self,
@@ -504,7 +493,8 @@ class Server:
     ) -> dict[str, Any]:
         self.fswatcher = FileSystemWatcher(self.fscache)
         t0 = time.time()
-        self.update_sources(sources)
+        trusted = self.first_check_changes()
+        self.update_sources(sources, trusted)
         t1 = time.time()
         try:
             result = mypy.build.build(sources=sources, options=self.options, fscache=self.fscache)
@@ -521,7 +511,7 @@ class Server:
         original_sources_len = len(sources)
         if self.following_imports():
             sources = find_all_sources_in_build(self.fine_grained_manager.graph, sources)
-            self.update_sources(sources)
+            self.update_sources(sources, trusted)
 
         self.previous_sources = sources
 
@@ -574,7 +564,11 @@ class Server:
 
             if self.following_imports():
                 # We need to do another update to any new files found by following imports.
-                messages = self.fine_grained_increment_follow_imports(sources)
+                # A file the cache is trusted for has not changed: the update above looked
+                # at all that may have.
+                messages = self.fine_grained_increment_follow_imports(
+                    sources, trusted=trusted, changed_paths=set() if trusted is not None else None
+                )
 
             t4 = time.time()
             self.fine_grained_manager.manager.add_stats(
@@ -655,9 +649,17 @@ class Server:
         return messages
 
     def fine_grained_increment_follow_imports(
-        self, sources: list[BuildSource], explicit_export_types: bool = False
+        self,
+        sources: list[BuildSource],
+        explicit_export_types: bool = False,
+        trusted: mypy.build.ChangedSinceCache | None = None,
+        changed_paths: AbstractSet[str] | None = None,
     ) -> list[str]:
-        """Like fine_grained_increment, but follow imports."""
+        """Like fine_grained_increment, but follow imports.
+
+        changed_paths, if given, are the paths known to have changed, which fswatcher is
+        then not asked for.
+        """
         t0 = time.time()
 
         # TODO: Support file events
@@ -669,8 +671,9 @@ class Server:
 
         orig_modules = list(graph.keys())
 
-        self.update_sources(sources)
-        changed_paths = self.fswatcher.find_changed()
+        self.update_sources(sources, trusted)
+        if changed_paths is None:
+            changed_paths = self.fswatcher.find_changed()
         manager.search_paths = compute_search_paths(sources, manager.options, manager.data_dir)
 
         t1 = time.time()
@@ -919,11 +922,23 @@ class Server:
             messages = [self.formatter.colorize(m) for m in messages]
         return messages
 
-    def update_sources(self, sources: list[BuildSource]) -> None:
+    def update_sources(
+        self, sources: list[BuildSource], trusted: mypy.build.ChangedSinceCache | None = None
+    ) -> None:
+        """Watch the sources' files.
+
+        A .py[i] file the cache is trusted for, which trusted does not name, is a file, as
+        when the cache was made, so is not looked at.
+        """
         paths = [source.path for source in sources if source.path is not None]
         if self.following_imports():
             # Filter out directories (used for namespace packages).
-            paths = [path for path in paths if self.fscache.isfile(path)]
+            paths = [
+                path
+                for path in paths
+                if (trusted is not None and path.endswith((".py", ".pyi")) and path not in trusted)
+                or self.fscache.isfile(path)
+            ]
         self.fswatcher.add_watched_paths(paths)
 
     def update_changed(
