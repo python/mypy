@@ -1691,3 +1691,50 @@ def run(x: list[T], fn: Callable[[T], S]) -> list[Optional[S]]: ...
 
 def worker(d: int) -> Optional[int]: ...
 res: list[Optional[int]] = run([1, 2, 3], worker)  # OK
+
+[case testInferenceContextSequenceOfLiteralPairs]
+from enum import Enum, auto
+from typing import Iterable, Literal, Sequence
+
+class Color(Enum):
+    RED = auto()
+    BLUE = auto()
+
+class Shape(Enum):
+    CIRCLE = auto()
+    TRIANGLE = auto()
+    SQUARE = auto()
+
+Pair = tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]
+
+def consume(pairs: Sequence[Pair]) -> None: ...
+def consume_iterable(pairs: Iterable[Pair]) -> None: ...
+def consume_list(pairs: list[Pair]) -> None: ...
+
+consume([(Color.BLUE, Shape.TRIANGLE)])
+consume([(Color.RED, Shape.CIRCLE), (Color.BLUE, Shape.TRIANGLE)])
+consume([(Color.BLUE, Shape.CIRCLE)])  # E: List item 0 has incompatible type "tuple[Color, Shape]"; expected "tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]"
+consume_iterable({(Color.BLUE, Shape.TRIANGLE)})
+consume_list([(Color.BLUE, Shape.TRIANGLE)])
+
+narrowed: Sequence[Pair]
+narrowed = [(Color.BLUE, Shape.TRIANGLE)]
+reveal_type(narrowed)  # N: Revealed type is "builtins.list[tuple[Literal[__main__.Color.RED], Literal[__main__.Shape.CIRCLE]] | tuple[Literal[__main__.Color.BLUE], Literal[__main__.Shape.TRIANGLE]]]"
+
+pairs = [(Color.BLUE, Shape.TRIANGLE)]
+pairs.append((Color.RED, Shape.SQUARE))
+[builtins fixtures/primitives.pyi]
+
+[case testInferenceContextSequenceOfLiteralCallbacks]
+from typing import Callable, Literal, Sequence
+
+Callback = Callable[[], Literal[1]] | Callable[[], Literal[2]]
+
+def consume(callbacks: Sequence[Callback]) -> None: ...
+
+consume([lambda: 1])
+
+values: Sequence[object]
+values = [1]
+reveal_type(values)  # N: Revealed type is "builtins.list[builtins.int]"
+[builtins fixtures/primitives.pyi]

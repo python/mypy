@@ -1705,6 +1705,8 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         callable_node: Expression | None,
         callable_name: str | None,
         object_type: Type | None,
+        *,
+        erase_return_last_known_values: bool = False,
     ) -> tuple[Type, Type]:
         """Type check a call that targets a callable value.
 
@@ -1868,6 +1870,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 initial_formal_to_actual,
                 need_refresh,
                 context,
+                erase_return_last_known_values=erase_return_last_known_values,
             )
             if need_refresh:
                 # Argument kinds etc. may have changed due to
@@ -2324,6 +2327,8 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         initial_formal_to_actual: list[list[int]],
         need_refresh: bool,
         context: Context,
+        *,
+        erase_return_last_known_values: bool,
     ) -> CallableType:
         """Infer the type arguments for a generic callee type.
 
@@ -2378,7 +2383,19 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     context,
                 )
                 if inferred_callee is not None:
-                    return inferred_callee
+                    expected = self.type_context[-1]
+                    if not erase_return_last_known_values or expected is None:
+                        return inferred_callee
+                    # Container literals erase last-known values from their result. Fall back
+                    # if the narrower result only satisfies the expected type before erasure.
+                    result = inferred_callee.ret_type
+                    erased_result = remove_instance_last_known_values(result)
+                    if (
+                        erased_result == result
+                        or is_subtype(erased_result, expected, options=self.chk.options)
+                        or not is_subtype(result, expected, options=self.chk.options)
+                    ):
+                        return inferred_callee
 
             if not callee_type.is_generic():
                 # Fast path: return context inferred all type arguments.
@@ -5479,11 +5496,16 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             name=tag,
             variables=[tv],
         )
-        out = self.check_call(
+        out = self.check_callable_call(
             constructor,
             [(i.expr if isinstance(i, StarExpr) else i) for i in e.items],
             [(nodes.ARG_STAR if isinstance(i, StarExpr) else nodes.ARG_POS) for i in e.items],
             e,
+            arg_names=None,
+            callable_node=None,
+            callable_name=None,
+            object_type=None,
+            erase_return_last_known_values=True,
         )[0]
         return remove_instance_last_known_values(out)
 
