@@ -24,10 +24,12 @@ from mypy.nodes import (
     ARG_STAR2,
     SYMBOL_FUNCBASE_TYPES,
     Decorator,
+    EllipsisExpr,
     Expression,
     FuncBase,
     FuncDef,
     FuncItem,
+    NameExpr,
     OverloadedFuncDef,
     StrExpr,
     SymbolNode,
@@ -69,9 +71,11 @@ from mypy.types import (
     flatten_nested_unions,
     get_proper_type,
     get_proper_types,
+    has_type_vars,
     instance_cache,
     remove_dups,
 )
+from mypy.types_utils import is_overlapping_none
 from mypy.typestate import BIND_SELF_CACHE_MAX_SIZE, type_state
 from mypy.typetraverser import TypeTraverserVisitor
 from mypy.typevars import fill_typevars
@@ -666,6 +670,44 @@ def callable_corresponding_argument(
         return by_name
 
     return by_name if by_name is not None else by_pos
+
+
+def default_call_site_type_vars(
+    defn: FuncItem, typ: CallableType, i: int, body_is_trivial: bool
+) -> list[TypeVarLikeType]:
+    """Find type variables that might make a default value need a call site check.
+
+    These are the type variables in the declared type of the argument that are bound
+    at call sites: those of the function itself, and for a method, those of the
+    enclosing class (see CallableType.default_types).
+
+    Return an empty list if the default value clearly doesn't need a call site check.
+    This is a cheap approximation that doesn't need the type of the default value.
+    """
+    initializer = defn.arguments[i].initializer
+    if initializer is None:
+        return []
+    if body_is_trivial and isinstance(initializer, EllipsisExpr):
+        return []
+    arg_type = typ.arg_types[i]
+    if not has_type_vars(arg_type):
+        return []
+    if (
+        isinstance(initializer, NameExpr)
+        and initializer.fullname == "builtins.None"
+        and is_overlapping_none(arg_type)
+    ):
+        # The very common "x: T | None = None" is valid for all T.
+        return []
+    own_ids = {tv.id for tv in typ.variables}
+    is_method = bool(defn.info)
+    result = {}
+    for tv in get_all_type_vars(arg_type):
+        # Class type variables have positive ids. Others not bound by this function
+        # belong to an enclosing function, so calls to this function can't solve them.
+        if tv.id in own_ids or (is_method and tv.id.raw_id > 0):
+            result[tv.id] = tv
+    return list(result.values())
 
 
 def used_default_types(

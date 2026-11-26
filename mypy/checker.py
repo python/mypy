@@ -77,7 +77,7 @@ from typing import (
 )
 
 import mypy.checkexpr
-from mypy import errorcodes as codes, join, message_registry, nodes, operators
+from mypy import applytype, errorcodes as codes, join, message_registry, nodes, operators
 from mypy.binder import ConditionalTypeBinder, Frame, get_declaration
 from mypy.checker_shared import CheckerScope, TypeCheckerSharedApi, TypeRange
 from mypy.checker_state import checker_state
@@ -106,6 +106,7 @@ from mypy.errors import (
     report_internal_error,
 )
 from mypy.expandtype import expand_type
+from mypy.infer import infer_type_arguments
 from mypy.literals import Key, extract_var_from_literal_hash, literal, literal_hash
 from mypy.maptype import map_instance_to_supertype
 from mypy.meet import is_overlapping_types, meet_types
@@ -138,6 +139,7 @@ from mypy.nodes import (
     MDEF,
     NOT_ABSTRACT,
     SYMBOL_FUNCBASE_TYPES,
+    Argument,
     AssertStmt,
     AssignmentExpr,
     AssignmentStmt,
@@ -242,6 +244,7 @@ from mypy.typeops import (
     can_have_shared_disjoint_base,
     coerce_to_literal,
     custom_special_method,
+    default_call_site_type_vars,
     erase_def_to_union_or_bound,
     erase_to_bound,
     erase_to_union_or_bound,
@@ -1885,15 +1888,24 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
     def check_default_params(self, item: FuncItem, body_is_trivial: bool | None = None) -> None:
         if body_is_trivial is None:
             body_is_trivial = is_trivial_body(item.body)
+        typ = item.type
+        if not isinstance(typ, CallableType) or len(typ.arg_types) != len(item.arguments):
+            typ = None
+        default_types: list[Type | None] = [None] * len(item.arguments)
         # Although initializers are checked as part of the top-level, we do not
         # show errors in them if they appear in an unannotated function.
         self.dynamic_funcs.append(item.is_dynamic())
-        for param in item.arguments:
+        for i, param in enumerate(item.arguments):
             if param.initializer is None:
                 continue
             if body_is_trivial and isinstance(param.initializer, EllipsisExpr):
                 continue
-            if self.can_skip_diagnostics:
+            type_vars = (
+                default_call_site_type_vars(item, typ, i, body_is_trivial)
+                if typ is not None
+                else []
+            )
+            if self.can_skip_diagnostics and not type_vars:
                 continue
             name = param.variable.name
             msg = "Incompatible default for "
@@ -1914,16 +1926,113 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 ]
             else:
                 notes = None
+            error_msg = ErrorMessage(msg, code=codes.ASSIGNMENT)
+            if type_vars:
+                default_types[i] = self.check_generic_default_param(
+                    param, type_vars, error_msg, notes
+                )
+                continue
             self.check_simple_assignment(
                 param.variable.type,
                 param.initializer,
                 context=param.initializer,
-                msg=ErrorMessage(msg, code=codes.ASSIGNMENT),
+                msg=error_msg,
                 lvalue_name="parameter",
                 rvalue_name="default",
                 notes=notes,
             )
         self.dynamic_funcs.pop()
+        if typ is not None:
+            # Record the types of default values that need to be checked at call sites.
+            # Note that we modify the function type in place, since there may be other
+            # references to it.
+            typ.set_default_types(default_types)
+
+    def check_generic_default_param(
+        self,
+        param: Argument,
+        type_vars: list[TypeVarLikeType],
+        msg: ErrorMessage,
+        notes: list[str] | None,
+    ) -> Type | None:
+        """Check default value of a parameter whose declared type has type variables.
+
+        The default value doesn't need to match the declared type for all values of
+        the given type variables (see default_call_site_type_vars()), since it is
+        checked at call sites instead (see CallableType.default_types). We only give
+        an error here if it can never match, e.g. because of an upper bound.
+
+        Return the type of the default value if it needs to be checked at call sites.
+        """
+        assert param.initializer is not None and param.variable.type is not None
+        declared_type = param.variable.type
+        # First try the declared type as context, as for regular defaults.
+        with self.msg.filter_errors() as watcher:
+            default_type = self.expr_checker.accept(
+                param.initializer, type_context=declared_type, always_allow_any=True
+            )
+        if not watcher.has_new_errors() and is_subtype(
+            default_type, declared_type, options=self.options
+        ):
+            return None
+        # Otherwise infer without the context (e.g. the context T gives errors for [1]).
+        with self.msg.filter_errors(save_filtered_errors=True) as watcher:
+            default_type = self.expr_checker.accept(param.initializer)
+        if is_subtype(default_type, declared_type, options=self.options) or has_any_type(
+            default_type
+        ):
+            # The type is less precise without the context (e.g. a lambda gets Any
+            # parameters), so we can't rely on it. Check it like a regular default.
+            if not self.can_skip_diagnostics:
+                self.check_simple_assignment(
+                    declared_type,
+                    param.initializer,
+                    context=param.initializer,
+                    msg=msg,
+                    lvalue_name="parameter",
+                    rvalue_name="default",
+                    notes=notes,
+                )
+            return None
+        if not self.can_skip_diagnostics:
+            # Report only errors not caused by the context.
+            self.msg.add_errors(watcher.filtered_errors())
+        if not self.can_be_subtype_of_generic(default_type, declared_type, type_vars):
+            if not self.can_skip_diagnostics:
+                self.check_subtype(
+                    default_type,
+                    declared_type,
+                    param.initializer,
+                    msg,
+                    "default has type",
+                    "parameter has type",
+                    notes=notes,
+                )
+            return None
+        return default_type
+
+    def can_be_subtype_of_generic(
+        self, typ: Type, generic: Type, type_vars: list[TypeVarLikeType]
+    ) -> bool:
+        """Is typ a subtype of generic for some values of the given type variables?"""
+        args, _ = infer_type_arguments(type_vars, generic, typ, is_supertype=True)
+        failed = False
+
+        def report(*args: object) -> None:
+            nonlocal failed
+            failed = True
+
+        # Use a dummy callable to check type variable bounds and values.
+        dummy = CallableType(
+            [generic],
+            [ARG_POS],
+            [None],
+            AnyType(TypeOfAny.special_form),
+            self.named_type("builtins.function"),
+            variables=type_vars,
+        )
+        applied = applytype.apply_generic_arguments(dummy, args, report, context=dummy)
+        return not failed and is_subtype(typ, applied.arg_types[0], options=self.options)
 
     def is_forward_op_method(self, method_name: str) -> bool:
         return method_name in operators.reverse_op_methods

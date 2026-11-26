@@ -54,6 +54,31 @@ def f() -> str:
 ==
 main:3: error: Incompatible return value type (got "str", expected "int")
 
+[case testGenericDefaultChanged]
+import m
+def g() -> None:
+    reveal_type(m.f())
+    m.C[int]().put()
+[file m.py]
+from typing import Generic, TypeVar
+T = TypeVar('T')
+def f(x: T = 1) -> T:
+    return x
+class C(Generic[T]):
+    def put(self, x: T = 1) -> None: ...
+[file m.py.2]
+from typing import Generic, TypeVar
+T = TypeVar('T')
+def f(x: T = "x") -> T:
+    return x
+class C(Generic[T]):
+    def put(self, x: T = "x") -> None: ...
+[out]
+main:3: note: Revealed type is "builtins.int"
+==
+main:3: note: Revealed type is "builtins.str"
+main:4: error: Default value for argument "x" to "put" of "C" has incompatible type "str"; expected "int"
+
 [case testReprocessTopLevel]
 import m
 m.f(1)

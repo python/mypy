@@ -8305,3 +8305,36 @@ main:2: error: Name "a" is not defined
 main:1: error: Starred assignment target must be in a list or tuple
 main:1: error: Name "b" is not defined
 main:2: error: Name "a" is not defined
+
+[case testIncrementalGenericDefault]
+import a
+[file a.py]
+import b
+def f() -> None:
+    reveal_type(b.Map[str, int]().get("x"))
+[file a.py.2]
+import b
+def f() -> None:
+    reveal_type(b.Map[str, int]().get("x"))
+    reveal_type(b.g())
+    b.G[str]().put()
+[file b.py]
+from typing import Generic, TypeVar
+K = TypeVar('K')
+V = TypeVar('V')
+T = TypeVar('T')
+
+class Map(Generic[K, V]):
+    def get(self, key: K, default: T = None) -> V | T: ...
+
+def g(x: T = 1) -> T:
+    return x
+
+class G(Generic[T]):
+    def put(self, x: T = None) -> None: ...
+[out]
+tmp/a.py:3: note: Revealed type is "builtins.int | None"
+[out2]
+tmp/a.py:3: note: Revealed type is "builtins.int | None"
+tmp/a.py:4: note: Revealed type is "builtins.int"
+tmp/a.py:5: error: Default value for argument "x" to "put" of "G" has incompatible type "None"; expected "str"
