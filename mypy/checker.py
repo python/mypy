@@ -766,6 +766,11 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self.deferred_nodes.append(DeferredNode(node, enclosing_class))
 
     def handle_cannot_determine_type(self, name: str, context: Context) -> None:
+        if not self.defer_current_node():
+            self.msg.cannot_determine_type(name, context)
+
+    def defer_current_node(self) -> bool:
+        """Defer the current function, if possible. Return True if it was deferred."""
         node = self.scope.top_level_function()
         if self.pass_num < self.last_pass and isinstance(node, FuncDef):
             # Don't report an error yet. Just defer. Note that we don't defer
@@ -778,8 +783,8 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # function. Any inferred types could be bogus, because there's at
             # least one type that we don't know.
             self.current_node_deferred = True
-        else:
-            self.msg.cannot_determine_type(name, context)
+            return True
+        return False
 
     def accept(self, stmt: Statement) -> None:
         """Type check a node in the given type context."""
