@@ -668,6 +668,38 @@ def callable_corresponding_argument(
     return by_name if by_name is not None else by_pos
 
 
+def used_default_types(
+    left: NormalizedCallableType, right: NormalizedCallableType
+) -> list[tuple[int, Type, Type | None]]:
+    """Find default values of left needing a call site check, used when called as right.
+
+    Return a list of (argument index, default value type, default value type of right).
+    The last item is not None if right also records one for the corresponding argument.
+    Calls through right treat that one as passed, so ours only needs to match it.
+    """
+    if left.default_types is None:
+        return []
+    if right.is_ellipsis_args:
+        # We don't know which arguments are omitted when calling right.
+        return []
+    result = []
+    left_formals = left.formal_arguments(include_star_args=True)
+    right_formals = right.formal_arguments(include_star_args=True)
+    for i, default_type in enumerate(left.default_types):
+        if default_type is None:
+            continue
+        right_default_type = None
+        right_arg = callable_corresponding_argument(right, left_formals[i])
+        if right_arg is not None:
+            if right_arg.required:
+                # The default value is never used.
+                continue
+            if right.default_types is not None and right_arg in right_formals:
+                right_default_type = right.default_types[right_formals.index(right_arg)]
+        result.append((i, default_type, right_default_type))
+    return result
+
+
 def simple_literal_type(t: ProperType | None) -> Instance | None:
     """Extract the underlying fallback Instance type for a simple Literal"""
     if isinstance(t, Instance) and t.last_known_value is not None:

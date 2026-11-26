@@ -1193,6 +1193,21 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                         res.extend(
                             infer_callable_arguments_constraints(template, cactual, self.direction)
                         )
+                    if self.direction == SUBTYPE_OF:
+                        # Default values used when calling template as actual act like
+                        # passed arguments (see CallableType.default_types), unless actual
+                        # has call site checked default values of its own.
+                        for (
+                            i,
+                            default_type,
+                            actual_default_type,
+                        ) in mypy.typeops.used_default_types(template, cactual):
+                            if actual_default_type is None:
+                                res.extend(
+                                    infer_constraints(
+                                        template.arg_types[i], default_type, SUPERTYPE_OF
+                                    )
+                                )
             else:
                 prefix = param_spec.prefix
                 prefix_len = len(prefix.arg_types)
