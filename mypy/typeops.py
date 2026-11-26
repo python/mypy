@@ -490,6 +490,7 @@ def bind_self(
                 arg_names=func.arg_names[1:],
                 variables=variables,
                 is_bound=True,
+                default_types=func.default_types[1:] if func.default_types is not None else None,
             )
             items.append(res)
             if bound_args is not None:
@@ -507,6 +508,7 @@ def bind_self(
         arg_names=func.arg_names[1:],
         variables=variables,
         is_bound=True,
+        default_types=func.default_types[1:] if func.default_types is not None else None,
     )
     return cast(F, res)
 
@@ -614,6 +616,7 @@ def bind_self_fast(method: F, original_type: Type | None = None) -> F:
         arg_kinds=method.arg_kinds[1:],
         arg_names=method.arg_names[1:],
         is_bound=True,
+        default_types=method.default_types[1:] if method.default_types is not None else None,
     )
 
 

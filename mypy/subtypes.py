@@ -2284,6 +2284,7 @@ def union_function_signatures(
         arg_names=new_names,
         ret_type=ret_type,
         variables=variables,
+        default_types=new_callable.default_types,
     )
 
 

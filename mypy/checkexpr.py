@@ -1845,12 +1845,16 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     new_arg_type = callee.ret_type.copy_modified(
                         fallback=self.chk.named_generic_type("builtins.tuple", [any_type])
                     )
-                    callee = callee.copy_modified(arg_types=[new_arg_type])
+                    callee = callee.copy_modified(
+                        arg_types=[new_arg_type], default_types=callee.default_types
+                    )
                 elif isinstance(callee.ret_type, Instance):
                     new_arg_type = map_instance_to_supertype(
                         callee.ret_type, self.chk.lookup_typeinfo("builtins.tuple")
                     )
-                    callee = callee.copy_modified(arg_types=[new_arg_type])
+                    callee = callee.copy_modified(
+                        arg_types=[new_arg_type], default_types=callee.default_types
+                    )
 
         if initial_callee.is_generic():
             need_refresh = any(
@@ -3550,6 +3554,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             ret_type=union_return,
             variables=variables,
             implicit=True,
+            default_types=None,
         )
 
     def erased_signature_similarity(
@@ -5922,6 +5927,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 arg_types=[AnyType(TypeOfAny.special_form)] * len(arg_kinds),
                 arg_kinds=arg_kinds,
                 arg_names=e.arg_names.copy(),
+                default_types=None,
             )
 
         if ARG_STAR in arg_kinds or ARG_STAR2 in arg_kinds:
@@ -5935,7 +5941,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
 
         # Type of lambda must have correct argument names, to prevent false
         # negatives when lambdas appear in `ParamSpec` context.
-        return callable_ctx.copy_modified(arg_names=e.arg_names), callable_ctx
+        return callable_ctx.copy_modified(arg_names=e.arg_names, default_types=None), callable_ctx
 
     def visit_super_expr(self, e: SuperExpr) -> Type:
         """Type check a super expression (non-lvalue)."""

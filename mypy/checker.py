@@ -1148,7 +1148,10 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 # Prevent extra noise from inconsistent use of @classmethod by copying
                 # the first arg from the method being checked against.
                 if sig1.arg_types and defn.info:
-                    impl = impl.copy_modified(arg_types=[sig1.arg_types[0]] + impl.arg_types[1:])
+                    impl = impl.copy_modified(
+                        arg_types=[sig1.arg_types[0]] + impl.arg_types[1:],
+                        default_types=impl.default_types,
+                    )
 
                 # Is the overload alternative's arguments subtypes of the implementation's?
                 if not is_callable_compatible(
@@ -2045,6 +2048,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 arg_types=[reverse_type.arg_types[0]] * 2,
                 arg_kinds=[ARG_POS] * 2,
                 arg_names=[reverse_type.arg_names[0], "_"],
+                default_types=None,
             )
         assert len(reverse_type.arg_types) >= 2
 
@@ -2182,11 +2186,13 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             arg_types=[forward_base_erased, forward_item.arg_types[0]],
             arg_kinds=[nodes.ARG_POS] * 2,
             arg_names=[None] * 2,
+            default_types=None,
         )
         reverse_tweaked = reverse_type.copy_modified(
             arg_types=[reverse_type.arg_types[1], reverse_type.arg_types[0]],
             arg_kinds=[nodes.ARG_POS] * 2,
             arg_names=[None] * 2,
+            default_types=None,
         )
 
         reverse_base_erased = reverse_type.arg_types[0]

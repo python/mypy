@@ -1204,6 +1204,7 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                     arg_types=cactual.arg_types[:prefix_len],
                     arg_kinds=cactual.arg_kinds[:prefix_len],
                     arg_names=cactual.arg_names[:prefix_len],
+                    default_types=None,
                 )
                 res.extend(
                     infer_callable_arguments_constraints(prefix, cactual_prefix, self.direction)

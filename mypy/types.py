@@ -1965,11 +1965,14 @@ class ParametersBase(ProperType):
     arg_types: list[Type]
     arg_kinds: list[ArgKind]
     arg_names: list[str | None]
+    default_types: list[Type | None] | None
 
     __slots__ = (
         "arg_types",  # Types of function arguments
         "arg_kinds",  # ARG_ constants
         "arg_names",  # Argument names; None if not a keyword argument
+        # Types of default values to check at call sites (see CallableType)
+        "default_types",
     )
 
     def var_arg(self) -> FormalArgument | None:
@@ -2116,6 +2119,37 @@ class ParametersBase(ProperType):
         """Replace *args with the given arguments."""
         raise NotImplementedError
 
+    def set_default_types(self, default_types: Sequence[Type | None] | None) -> None:
+        """Set default_types, normalizing a list of all None to None."""
+        self.default_types = None
+        if default_types is not None and any(t is not None for t in default_types):
+            assert len(default_types) == len(self.arg_types)
+            self.default_types = list(default_types)
+
+    def copied_default_types(
+        self,
+        arg_types: Sequence[Type] | None,
+        arg_kinds: list[ArgKind] | None,
+        arg_names: Sequence[str | None] | None,
+    ) -> list[Type | None] | None:
+        """Return the default_types for a copy_modified() call that doesn't pass them.
+
+        Callers that change the arguments must pass default_types explicitly, since only
+        they know how to keep it aligned (the overloads of copy_modified() enforce this).
+        We drop it at runtime for third-party plugins that don't do this yet.
+        """
+        if arg_types is not None or arg_kinds is not None or arg_names is not None:
+            return None
+        return self.default_types
+
+    def default_types_after_var_arg_replaced(self, count: int) -> list[Type | None] | None:
+        """Return the default_types after *args is replaced with count arguments."""
+        if self.default_types is None:
+            return None
+        i = self.arg_kinds.index(ARG_STAR)
+        # The new arguments can't have default values, and neither can *args.
+        return [*self.default_types[:i], *[None] * count, *self.default_types[i + 1 :]]
+
 
 class Parameters(ParametersBase):
     """Type that represents the parameters to a function.
@@ -2156,6 +2190,7 @@ class Parameters(ParametersBase):
         self.is_ellipsis_args = is_ellipsis_args
         self.variables = variables or []
         self.imprecise_arg_kinds = imprecise_arg_kinds
+        self.default_types = None
 
     def copy_modified(
         self,
@@ -2316,6 +2351,7 @@ class CallableType(ParametersBase, FunctionLike):
         imprecise_arg_kinds: bool = False,
         unpack_kwargs: bool = False,
         instance_type: ProperType | None = None,
+        default_types: Sequence[Type | None] | None = None,
     ) -> None:
         super().__init__(line, column)
         assert len(arg_types) == len(arg_kinds) == len(arg_names)
@@ -2351,6 +2387,66 @@ class CallableType(ParametersBase, FunctionLike):
         self.type_is = type_is
         self.unpack_kwargs = unpack_kwargs
         self.instance_type = instance_type
+        # If the declared type of an argument contains type variables, its default
+        # value doesn't have to match it for all their values, e.g. "default: T = None".
+        # Instead, we record the type of the default value here, aligned with the
+        # arguments, and check it (and use it for inference) at each call site that
+        # omits the argument. Other entries are None; if all are, the attribute itself
+        # is None (see set_default_types()). Type queries skip this attribute.
+        self.set_default_types(default_types)
+
+    @overload
+    def copy_modified(
+        self,
+        *,
+        ret_type: Type | None = None,
+        fallback: Instance = ...,
+        name: str | None = ...,
+        definition: SymbolNode | None = ...,
+        variables: Sequence[TypeVarLikeType] = ...,
+        line: int = ...,
+        column: int = ...,
+        is_ellipsis_args: bool = ...,
+        implicit: bool = ...,
+        special_sig: str | None = ...,
+        from_type_type: bool = ...,
+        is_bound: bool = ...,
+        type_guard: Type | None = ...,
+        type_is: Type | None = ...,
+        from_concatenate: bool = ...,
+        imprecise_arg_kinds: bool = ...,
+        unpack_kwargs: bool = ...,
+        instance_type: ProperType | None = ...,
+        default_types: Sequence[Type | None] | None = ...,
+    ) -> Self: ...
+
+    @overload
+    def copy_modified(
+        self,
+        arg_types: Sequence[Type] | None = None,
+        arg_kinds: list[ArgKind] | None = None,
+        arg_names: Sequence[str | None] | None = None,
+        ret_type: Type | None = None,
+        fallback: Instance = ...,
+        name: str | None = ...,
+        definition: SymbolNode | None = ...,
+        variables: Sequence[TypeVarLikeType] = ...,
+        line: int = ...,
+        column: int = ...,
+        is_ellipsis_args: bool = ...,
+        implicit: bool = ...,
+        special_sig: str | None = ...,
+        from_type_type: bool = ...,
+        is_bound: bool = ...,
+        type_guard: Type | None = ...,
+        type_is: Type | None = ...,
+        from_concatenate: bool = ...,
+        imprecise_arg_kinds: bool = ...,
+        unpack_kwargs: bool = ...,
+        instance_type: ProperType | None = ...,
+        *,
+        default_types: Sequence[Type | None] | None,
+    ) -> Self: ...
 
     def copy_modified(
         self,
@@ -2375,7 +2471,10 @@ class CallableType(ParametersBase, FunctionLike):
         imprecise_arg_kinds: Bogus[bool] = _dummy,
         unpack_kwargs: Bogus[bool] = _dummy,
         instance_type: Bogus[ProperType | None] = _dummy,
+        default_types: Bogus[Sequence[Type | None] | None] = _dummy,
     ) -> Self:
+        if default_types is _dummy:
+            default_types = self.copied_default_types(arg_types, arg_kinds, arg_names)
         modified = CallableType(
             arg_types=arg_types if arg_types is not None else self.arg_types,
             arg_kinds=arg_kinds if arg_kinds is not None else self.arg_kinds,
@@ -2406,6 +2505,7 @@ class CallableType(ParametersBase, FunctionLike):
             ),
             unpack_kwargs=unpack_kwargs if unpack_kwargs is not _dummy else self.unpack_kwargs,
             instance_type=instance_type if instance_type is not _dummy else self.instance_type,
+            default_types=default_types,
         )
         # Optimization: Only NewTypes are supported as subtypes since
         # the class is effectively final, so we can use a cast safely.
@@ -2531,6 +2631,7 @@ class CallableType(ParametersBase, FunctionLike):
             arg_types=[*self.arg_types[:i], *types, *self.arg_types[i + 1 :]],
             arg_kinds=[*self.arg_kinds[:i], *kinds, *self.arg_kinds[i + 1 :]],
             arg_names=[*self.arg_names[:i], *names, *self.arg_names[i + 1 :]],
+            default_types=self.default_types_after_var_arg_replaced(len(types)),
         )
 
     def with_unpacked_kwargs(self) -> NormalizedCallableType:
@@ -2545,12 +2646,16 @@ class CallableType(ParametersBase, FunctionLike):
         new_arg_kinds = self.arg_kinds[:-1] + extra_kinds
         new_arg_names = self.arg_names[:-1] + list(last_type.items)
         new_arg_types = self.arg_types[:-1] + list(last_type.items.values())
+        new_default_types = None
+        if self.default_types is not None:
+            new_default_types = self.default_types[:-1] + [None] * len(last_type.items)
         return NormalizedCallableType(
             self.copy_modified(
                 arg_kinds=new_arg_kinds,
                 arg_names=new_arg_names,
                 arg_types=new_arg_types,
                 unpack_kwargs=False,
+                default_types=new_default_types,
             )
         )
 
@@ -2579,6 +2684,7 @@ class CallableType(ParametersBase, FunctionLike):
                 and self.type_guard == other.type_guard
                 and self.type_is == other.type_is
                 and self.fallback == other.fallback
+                and self.default_types == other.default_types
             )
         else:
             return NotImplemented
@@ -2607,6 +2713,7 @@ class CallableType(ParametersBase, FunctionLike):
             "instance_type": (
                 self.instance_type.serialize() if self.instance_type is not None else None
             ),
+            "default_types": serialize_default_types(self.default_types),
         }
 
     @classmethod
@@ -2636,6 +2743,7 @@ class CallableType(ParametersBase, FunctionLike):
                 if data["instance_type"] is not None
                 else None
             ),
+            default_types=deserialize_default_types(data["default_types"]),
         )
 
     def write(self, data: WriteBuffer) -> None:
@@ -2661,6 +2769,7 @@ class CallableType(ParametersBase, FunctionLike):
         write_type_list(data, self.variables)
         write_type_opt(data, self.type_guard)
         write_type_opt(data, self.type_is)
+        write_default_types(data, self.default_types)
         write_tag(data, END_TAG)
 
     @classmethod
@@ -2694,6 +2803,7 @@ class CallableType(ParametersBase, FunctionLike):
             imprecise_arg_kinds=imprecise_arg_kinds,
             unpack_kwargs=unpack_kwargs,
             instance_type=instance_type,
+            default_types=read_default_types(data),
         )
         assert read_tag(data) == END_TAG
         return ret
@@ -4601,6 +4711,40 @@ def write_type_list(data: WriteBuffer, value: Sequence[Type]) -> None:
     write_int_bare(data, len(value))
     for item in value:
         item.write(data)
+
+
+def serialize_default_types(
+    default_types: list[Type | None] | None,
+) -> list[JsonDict | str | None] | None:
+    if default_types is None:
+        return None
+    return [t.serialize() if t is not None else None for t in default_types]
+
+
+def deserialize_default_types(
+    data: list[JsonDict | str | None] | None,
+) -> list[Type | None] | None:
+    if data is None:
+        return None
+    return [deserialize_type(t) if t is not None else None for t in data]
+
+
+def read_default_types(data: ReadBuffer) -> list[Type | None] | None:
+    tag = read_tag(data)
+    if tag == LITERAL_NONE:
+        return None
+    assert tag == LIST_GEN
+    return [read_type_opt(data) for _ in range(read_int_bare(data))]
+
+
+def write_default_types(data: WriteBuffer, value: list[Type | None] | None) -> None:
+    if value is None:
+        write_tag(data, LITERAL_NONE)
+        return
+    write_tag(data, LIST_GEN)
+    write_int_bare(data, len(value))
+    for item in value:
+        write_type_opt(data, item)
 
 
 def read_type_map(data: ReadBuffer) -> dict[str, Type]:

@@ -281,6 +281,10 @@ class TypeFixer(TypeVisitor[None]):
             ct.type_is.accept(self)
         if ct.instance_type is not None:
             ct.instance_type.accept(self)
+        if ct.default_types is not None:
+            for dt in ct.default_types:
+                if dt is not None:
+                    dt.accept(self)
 
     def visit_overloaded(self, t: Overloaded) -> None:
         for ct in t.items:

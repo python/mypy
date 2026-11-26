@@ -856,7 +856,24 @@ def join_similar_callables(t: CallableType, s: CallableType) -> CallableType:
         instance_type=instance_type,
         fallback=fallback,
         name=None,
+        default_types=join_default_types(t, s),
     )
+
+
+def join_default_types(t: CallableType, s: CallableType) -> list[Type | None] | None:
+    """Join the call site checked default value types of similar callables.
+
+    A call through the join that omits an argument may get the default value of either
+    callable. If only one of them needs a call site check, the other one is always valid.
+    """
+    if t.default_types is None:
+        return s.default_types
+    if s.default_types is None:
+        return t.default_types
+    return [
+        ts if tt is None else tt if ts is None else join_types(tt, ts)
+        for tt, ts in zip(t.default_types, s.default_types)
+    ]
 
 
 def safe_join(t: Type, s: Type) -> Type:

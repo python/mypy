@@ -342,6 +342,12 @@ def snapshot_optional_type(typ: Type | None) -> SnapshotItem:
         return ("<not set>",)
 
 
+def snapshot_default_types(default_types: list[Type | None] | None) -> SnapshotItem:
+    if default_types is None:
+        return ("<not set>",)
+    return tuple(snapshot_optional_type(t) for t in default_types)
+
+
 def snapshot_types(types: Sequence[Type]) -> SnapshotItem:
     return tuple(snapshot_type(item) for item in types)
 
@@ -473,6 +479,7 @@ class SnapshotTypeVisitor(TypeVisitor[SnapshotItem]):
             snapshot_optional_type(typ.type_guard),
             snapshot_optional_type(typ.type_is),
             snapshot_optional_type(typ.instance_type),
+            snapshot_default_types(typ.default_types),
         )
 
     def normalize_callable_variables(self, typ: CallableType) -> CallableType:

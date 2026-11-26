@@ -1265,7 +1265,22 @@ def meet_similar_callables(t: CallableType, s: CallableType) -> CallableType:
         instance_type=instance_type,
         fallback=fallback,
         name=None,
+        default_types=meet_default_types(t, s),
     )
+
+
+def meet_default_types(t: CallableType, s: CallableType) -> list[Type | None] | None:
+    """Meet the call site checked default value types of similar callables.
+
+    The default value of the meet must be valid wherever those of both callables are.
+    If one of them doesn't need a call site check, neither does the meet.
+    """
+    if t.default_types is None or s.default_types is None:
+        return None
+    return [
+        meet_types(tt, ts) if tt is not None and ts is not None else None
+        for tt, ts in zip(t.default_types, s.default_types)
+    ]
 
 
 def combine_arg_kinds_for_meet(t: CallableType, s: CallableType) -> list[ArgKind]:

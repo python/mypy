@@ -264,6 +264,7 @@ class TypeTranslator(TypeVisitor[Type]):
             ret_type=t.ret_type.accept(self),
             variables=self.translate_variables(t.variables),
             instance_type=instance_type,
+            default_types=t.default_types,
         )
 
     def visit_tuple_type(self, t: TupleType, /) -> Type:
