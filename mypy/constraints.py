@@ -251,6 +251,14 @@ def infer_constraints_for_callable(
                     )
                     c = infer_constraints(callee.arg_types[i], actual_type, SUPERTYPE_OF)
                     constraints.extend(c)
+    if callee.default_types is not None:
+        # Recorded default values of omitted arguments act like passed arguments
+        # (see CallableType.default_types).
+        for i, actuals in enumerate(formal_to_actual):
+            default_type = callee.default_types[i]
+            if default_type is not None and not actuals:
+                c = infer_constraints(callee.arg_types[i], default_type, SUPERTYPE_OF)
+                constraints.extend(c)
     if (
         param_spec
         and not any(c.type_var == param_spec.id for c in constraints)

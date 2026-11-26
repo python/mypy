@@ -1939,6 +1939,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     context,
                     object_type=object_type,
                 )
+                self.check_omitted_default_types(callee, formal_to_actual, context)
         else:
             self.check_argument_count(
                 callee,
@@ -1959,6 +1960,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 context,
                 object_type=object_type,
             )
+            self.check_omitted_default_types(callee, formal_to_actual, context)
 
         if (
             callee.is_type_obj()
@@ -2976,6 +2978,23 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     args[actual],
                     context,
                 )
+
+    def check_omitted_default_types(
+        self, callee: CallableType, formal_to_actual: list[list[int]], context: Context
+    ) -> None:
+        """Check default values of omitted arguments, if they need a call site check.
+
+        For example, if "C" is a generic class with "def put(self, x: T = 1)", we can
+        call "C[int]().put()" or "C[str]().put('x')", but not "C[str]().put()".
+        """
+        if callee.default_types is None:
+            return
+        for i, actuals in enumerate(formal_to_actual):
+            default_type = callee.default_types[i]
+            if default_type is None or actuals:
+                continue
+            if not is_subtype(default_type, callee.arg_types[i], options=self.chk.options):
+                self.msg.incompatible_default_argument(i + 1, callee, default_type, context)
 
     def check_arg(
         self,
