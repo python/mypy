@@ -907,8 +907,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     # Type check initialization expressions.
                     # TODO: initializers can infer types if they contain a walrus,
                     # it may be not safe to optimize them away completely.
-                    if not self.can_skip_diagnostics:
-                        self.check_default_params(fdef.func)
+                    self.check_default_params(fdef.func)
                     if self.recurse_into_functions or fdef.func.def_or_infer_vars:
                         with (
                             self.tscope.function_scope(fdef.func),
@@ -1370,8 +1369,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
     def visit_func_def(self, defn: FuncDef) -> None:
         # Type check initialization expressions as part of top-level.
-        if not self.can_skip_diagnostics:
-            self.check_default_params(defn)
+        self.check_default_params(defn)
         if defn.original_def:
             # Override previous definition (may affect externally visible types).
             new_type = self.function_type(defn)
@@ -1891,6 +1889,8 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             if param.initializer is None:
                 continue
             if body_is_trivial and isinstance(param.initializer, EllipsisExpr):
+                continue
+            if self.can_skip_diagnostics:
                 continue
             name = param.variable.name
             msg = "Incompatible default for "
@@ -5916,8 +5916,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 defn.type = typ.copy_modified(ret_type=ret_type)
 
         # Type check initialization expressions as part of top-level.
-        if not self.can_skip_diagnostics:
-            self.check_default_params(defn)
+        self.check_default_params(defn)
 
         if self.recurse_into_functions or e.func.def_or_infer_vars:
             with self.tscope.function_scope(e.func), self.set_recurse_into_functions():
