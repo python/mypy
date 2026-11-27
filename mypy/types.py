@@ -2070,14 +2070,7 @@ class ParametersBase(ProperType):
             # Already normalized.
             return self
 
-        # Boilerplate:
         var_arg_index = self.arg_kinds.index(ARG_STAR)
-        types_prefix = self.arg_types[:var_arg_index]
-        kinds_prefix = self.arg_kinds[:var_arg_index]
-        names_prefix = self.arg_names[:var_arg_index]
-        types_suffix = self.arg_types[var_arg_index + 1 :]
-        kinds_suffix = self.arg_kinds[var_arg_index + 1 :]
-        names_suffix = self.arg_names[var_arg_index + 1 :]
         no_name: str | None = None  # to silence mypy
 
         # Now we have something non-trivial to do.
@@ -2115,18 +2108,12 @@ class ParametersBase(ProperType):
             types_middle = unpacked.items[:unpack_index] + [new_unpack]
             kinds_middle = [ARG_POS] * unpack_index + [ARG_STAR]
             names_middle = [no_name] * unpack_index + [self.arg_names[var_arg_index]]
-        return self.copy_modified(
-            arg_types=types_prefix + types_middle + types_suffix,
-            arg_kinds=kinds_prefix + kinds_middle + kinds_suffix,
-            arg_names=names_prefix + names_middle + names_suffix,
-        )
+        return self.with_var_arg_replaced(types_middle, kinds_middle, names_middle)
 
-    def copy_modified(
-        self,
-        arg_types: Sequence[Type] | None = None,
-        arg_kinds: list[ArgKind] | None = None,
-        arg_names: Sequence[str | None] | None = None,
+    def with_var_arg_replaced(
+        self, types: list[Type], kinds: list[ArgKind], names: list[str | None]
     ) -> Self:
+        """Replace *args with the given arguments."""
         raise NotImplementedError
 
 
@@ -2194,6 +2181,17 @@ class Parameters(ParametersBase):
                 else self.imprecise_arg_kinds
             ),
         )
+
+    def with_var_arg_replaced(
+        self, types: list[Type], kinds: list[ArgKind], names: list[str | None]
+    ) -> Self:
+        i = self.arg_kinds.index(ARG_STAR)
+        modified = self.copy_modified(
+            arg_types=[*self.arg_types[:i], *types, *self.arg_types[i + 1 :]],
+            arg_kinds=[*self.arg_kinds[:i], *kinds, *self.arg_kinds[i + 1 :]],
+            arg_names=[*self.arg_names[:i], *names, *self.arg_names[i + 1 :]],
+        )
+        return cast(Self, modified)
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_parameters(self)
@@ -2524,6 +2522,16 @@ class CallableType(ParametersBase, FunctionLike):
                 if isinstance(p_type, Instance):
                     assert p_type.type.fullname == "builtins.tuple"
                     self.arg_types[star_index] = p_type.args[0]
+
+    def with_var_arg_replaced(
+        self, types: list[Type], kinds: list[ArgKind], names: list[str | None]
+    ) -> Self:
+        i = self.arg_kinds.index(ARG_STAR)
+        return self.copy_modified(
+            arg_types=[*self.arg_types[:i], *types, *self.arg_types[i + 1 :]],
+            arg_kinds=[*self.arg_kinds[:i], *kinds, *self.arg_kinds[i + 1 :]],
+            arg_names=[*self.arg_names[:i], *names, *self.arg_names[i + 1 :]],
+        )
 
     def with_unpacked_kwargs(self) -> NormalizedCallableType:
         if not self.unpack_kwargs:
