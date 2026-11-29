@@ -822,6 +822,20 @@ def _remove_redundant_union_items(items: list[Type], keep_erased: bool) -> list[
                     ):
                         continue
 
+                    # If tj is a concrete module (Instance with extra_attrs.mod_name), do not
+                    # remove proper_ti unless it refers to the same module.
+                    if (
+                        isinstance(proper_tj, Instance)
+                        and proper_tj.extra_attrs is not None
+                        and proper_tj.extra_attrs.mod_name is not None
+                        and not (
+                            isinstance(proper_ti, Instance)
+                            and proper_ti.extra_attrs is not None
+                            and proper_tj.extra_attrs.mod_name == proper_ti.extra_attrs.mod_name
+                        )
+                    ):
+                        continue
+
                     if is_proper_subtype(
                         ti, tj, keep_erased_types=keep_erased, ignore_promotions=True
                     ):
