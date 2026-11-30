@@ -128,6 +128,7 @@ from mypy.subtypes import (
     covers_at_runtime,
     find_member,
     has_any_type,
+    is_equivalent,
     is_same_type,
     is_subtype,
     merge_typevars_in_callables_by_name,
@@ -2378,6 +2379,43 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     context,
                 )
                 if inferred_callee is not None:
+                    # The synthetic constructors for literals use the return type's
+                    # arguments as their type variables, in the same order.
+                    if initial_callee_type.name in ("<dict>", "<list>", "<set>", "<tuple>"):
+                        assert isinstance(context, (DictExpr, ListExpr, SetExpr, TupleExpr))
+                        contextual = get_proper_type(callee_type.ret_type)
+                        inferred = get_proper_type(inferred_callee.ret_type)
+                        assert isinstance(contextual, Instance) and isinstance(inferred, Instance)
+                        type_args = tuple(
+                            old if literal_context_became_ambiguous(old, new, context, i) else new
+                            for i, (old, new) in enumerate(zip(contextual.args, inferred.args))
+                        )
+                        if type_args != inferred.args:
+                            # The two-sided context can still work, and changing it can
+                            # affect inference for other items in the same literal.
+                            with (
+                                self.msg.filter_errors(save_filtered_errors=True) as errors,
+                                self.chk.local_type_map,
+                            ):
+                                inferred_arg_types = self.infer_arg_types_in_context(
+                                    inferred_callee, args, arg_kinds, formal_to_actual
+                                )
+                                self.check_argument_types(
+                                    inferred_arg_types,
+                                    arg_kinds,
+                                    args,
+                                    inferred_callee,
+                                    formal_to_actual,
+                                    context,
+                                )
+                            if any(
+                                info.severity == "error"
+                                and not self.msg.errors.should_ignore_error(self.chk.path, info)
+                                for info in errors.filtered_errors()
+                            ):
+                                return self.apply_inferred_arguments(
+                                    initial_callee_type, type_args, context
+                                )
                     return inferred_callee
 
             if not callee_type.is_generic():
@@ -6989,6 +7027,52 @@ class HasAmbiguousUninhabitedComponentsQuery(types.BoolTypeQuery):
 
     def visit_uninhabited_type(self, t: UninhabitedType) -> bool:
         return t.ambiguous
+
+
+def literal_context_became_ambiguous(
+    old: Type, new: Type, context: DictExpr | ListExpr | SetExpr | TupleExpr, type_arg_index: int
+) -> bool:
+    """Check if the inferred union adds conflicting contexts for a nested literal."""
+    old = get_proper_type(old)
+    new = get_proper_type(new)
+    if not (
+        isinstance(old, UnionType)
+        and isinstance(new, UnionType)
+        and len(old.items) < len(new.items)
+    ):
+        return False
+    old_items = get_proper_types(old.items)
+    new_items = get_proper_types(new.items)
+    if not all(item in new_items for item in old_items):
+        return False
+    old_instances = [item for item in old_items if isinstance(item, Instance)]
+    kinds: dict[str, type[Expression]] = {
+        "builtins.dict": DictExpr,
+        "builtins.list": ListExpr,
+        "builtins.set": SetExpr,
+    }
+    added_kinds: set[type[Expression]] = set()
+    for item in new_items:
+        if item in old_items:
+            continue
+        if not isinstance(item, Instance) or item.type.fullname not in kinds:
+            return False
+        # Keep the original context only if each added arm is mutually assignable
+        # with the one original arm of that container kind.
+        matching = [instance for instance in old_instances if instance.type == item.type]
+        if len(matching) != 1 or not is_equivalent(item, matching[0]):
+            return False
+        added_kinds.add(kinds[item.type.fullname])
+
+    elements: Iterable[Expression]
+    if isinstance(context, DictExpr):
+        if type_arg_index == 0:
+            elements = (key for key, _ in context.items if key is not None)
+        else:
+            elements = (value for key, value in context.items if key is not None)
+    else:
+        elements = context.items
+    return any(type(element) in added_kinds for element in elements)
 
 
 def solid_inferred_type(typ: Type | None, type_vars: set[TypeVarLikeType]) -> bool:

@@ -767,7 +767,6 @@ class Errors:
         return any(w.on_error(file, info) for w in self.get_watchers())
 
     def add_error_info(self, info: ErrorInfo, *, file: str | None = None) -> None:
-        lines = info.origin_span
         file = file or self.file
         # process the stack of ErrorWatchers before modifying any internal state
         # in case we need to filter out the error entirely
@@ -775,22 +774,8 @@ class Errors:
         # might incorrectly update the sets of ignored or only_once messages
         if self._filter_error(file, info):
             return
-        if not info.blocker:  # Blockers cannot be ignored
-            if file in self.ignored_lines:
-                # Check each line in this context for "type: ignore" comments.
-                # line == end_line for most nodes, so we only loop once.
-                for scope_line in lines:
-                    if self.is_ignored_error(scope_line, info, self.ignored_lines[file]):
-                        err_code = info.code or codes.MISC
-                        if not self.is_error_code_enabled(err_code):
-                            # Error code is disabled - don't mark the current
-                            # "type: ignore" comment as used.
-                            return
-                        # Annotation requests us to ignore all errors on this line.
-                        self.used_ignored_lines[file][scope_line].append(err_code.code)
-                        return
-            if file in self.ignored_files:
-                return
+        if self.should_ignore_error(file, info, record_used_ignore=True):
+            return
         if info.only_once:
             if info.message in self.only_once_messages:
                 return
@@ -857,6 +842,23 @@ class Errors:
             return
         self.only_once_messages.add(message)
         self.note_for_info(file, info, message, None, only_once=True)
+
+    def should_ignore_error(
+        self, file: str, info: ErrorInfo, *, record_used_ignore: bool = False
+    ) -> bool:
+        """Check suppression across the error's origin span and file."""
+        if info.blocker:
+            return False
+        if (ignores := self.ignored_lines.get(file)) is not None:
+            for line in info.origin_span:
+                if self.is_ignored_error(line, info, ignores):
+                    if record_used_ignore:
+                        code = info.code or codes.MISC
+                        # Disabled error codes do not count as using a type: ignore.
+                        if self.is_error_code_enabled(code):
+                            self.used_ignored_lines[file][line].append(code.code)
+                    return True
+        return file in self.ignored_files
 
     def is_ignored_error(self, line: int, info: ErrorInfo, ignores: dict[int, list[str]]) -> bool:
         if info.blocker:
