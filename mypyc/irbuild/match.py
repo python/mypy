@@ -20,6 +20,7 @@ from mypy.types import Instance, LiteralType, TupleType, get_proper_type
 from mypyc.ir.ops import BasicBlock, Value
 from mypyc.ir.rtypes import object_rprimitive
 from mypyc.irbuild.builder import IRBuilder
+from mypyc.irbuild.for_helpers import AssignmentCollector, accept_loop_state
 from mypyc.primitives.dict_ops import (
     dict_copy,
     dict_del_item,
@@ -66,7 +67,15 @@ class MatchVisitor(TraverserVisitor):
         self.final_block = BasicBlock()
 
         self.match = match_node
-        self.subject = builder.accept(match_node.subject)
+
+        # Patterns and guards may rebind the variable holding the subject (as in
+        # "case [x, y]" when matching on x), so the subject may need to be copied.
+        assignments = AssignmentCollector()
+        for pattern, guard in zip(match_node.patterns, match_node.guards):
+            pattern.accept(assignments)
+            if guard is not None:
+                guard.accept(assignments)
+        self.subject = accept_loop_state(builder, match_node.subject, assignments.symbols)
 
     def build_match_body(self, index: int) -> None:
         self.builder.activate_block(self.code_block)
