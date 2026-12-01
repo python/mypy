@@ -273,6 +273,50 @@ class BadFrozenDerived(NormalBase):  # E: Frozen dataclass cannot inherit from a
 
 [builtins fixtures/dataclasses.pyi]
 
+[case testDataclassesInconsistentFreezingWithTransformDecorator]
+# https://github.com/python/mypy/issues/22578
+# A class decorated with both a dataclass_transform decorator (like
+# cappa.command) and an explicit @dataclass decorator must use the explicit
+# @dataclass arguments, not the transform spec's defaults.
+from dataclasses import dataclass
+from typing import Callable, Optional, Type, TypeVar
+from typing_extensions import dataclass_transform
+
+T = TypeVar("T")
+
+@dataclass_transform()
+def command(*, name: Optional[str] = None) -> Callable[[Type[T]], Type[T]]:
+    def transform(cls: Type[T]) -> Type[T]:
+        return cls
+    return transform
+
+@dataclass(frozen=True)
+class FrozenBase:
+    x: int
+
+@command(name="init")
+@dataclass(frozen=True)
+class GoodFrozen(FrozenBase):
+    y: int
+
+reveal_type(GoodFrozen)  # N: Revealed type is "def (x: builtins.int, y: builtins.int) -> __main__.GoodFrozen"
+
+@command(name="bad")
+@dataclass
+class BadNonFrozen(FrozenBase):  # E: Non-frozen dataclass cannot inherit from a frozen dataclass
+    y: int
+
+@dataclass
+class NormalBase:
+    x: int
+
+@command(name="bad2")
+@dataclass(frozen=True)
+class BadFrozen(NormalBase):  # E: Frozen dataclass cannot inherit from a non-frozen dataclass
+    y: int
+
+[builtins fixtures/dataclasses.pyi]
+
 [case testDataclassesFields]
 from dataclasses import dataclass, field
 
