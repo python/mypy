@@ -618,10 +618,10 @@ section of the command line docs.
     :type: boolean
     :default: True
 
-    Effectively disables checking of optional
-    types and ``None`` values. With this option, mypy doesn't
-    generally check the use of ``None`` values -- it is treated
-    as compatible with every type.
+    Setting this option to ``false`` effectively disables checking of optional
+    types and ``None`` values, making ``None`` compatible with every type. This
+    is equivalent to :option:`--no-strict-optional`. See :ref:`optional types
+    <strict_optional>` for details on these checks.
 
     .. warning::
 
