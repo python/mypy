@@ -311,6 +311,19 @@ PyObject *CPyType_FromTemplate(PyObject *template,
 
     assert(t->ht_type.tp_base != NULL);
 
+    // Instances must be large enough to hold the fields of the base class, or the
+    // base class would write past the end of the object. PyType_Ready doesn't check
+    // this, so we do it here to catch unsupported builtin base classes. Traits are
+    // skipped, since they are never instantiated and may use sizeof(PyObject) as a
+    // placeholder size.
+    if (t->ht_type.tp_basicsize < t->ht_type.tp_base->tp_basicsize
+            && t->ht_type.tp_basicsize != sizeof(PyObject)) {
+        PyErr_Format(PyExc_TypeError,
+                     "mypyc: instance layout of '%s' is too small for base class '%s'",
+                     template_->tp_name, t->ht_type.tp_base->tp_name);
+        goto error;
+    }
+
     // XXX: This is a terrible hack to work around a cpython check on
     // the mro. It was needed for mypy.stats. I need to investigate
     // what is actually going on here.
