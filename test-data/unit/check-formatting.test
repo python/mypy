@@ -388,7 +388,33 @@ class Good:
 '{:{}OMG{}}'.format(Bad(), 'too', 'dynamic')
 
 x: Union[Good, Bad]
-'{:OMG}'.format(x)  # E: Unrecognized format specification "OMG"
+'{:OMG}'.format(x)  # E: Item "Bad" of "Good | Bad" does not support format specification "OMG"
+[builtins fixtures/primitives.pyi]
+
+[case testFormatCallCustomFormatSpecUnion]
+from typing import Any, Optional, Union
+class Bad:
+    ...
+class Good:
+    def __format__(self, spec: str) -> str: ...
+class AlsoGood:
+    def __format__(self, spec: str) -> str: ...
+A = Optional[Good]
+
+x: Optional[Good]
+y: Union[Good, Bad, int]
+z: A
+t: Union[Good, Any]
+u: Union[Good, AlsoGood]
+'{:%d}'.format(x)  # E: Item "None" of "Good | None" does not support format specification "%d"
+'{:%Y}'.format(y)  # E: Item "Bad" of "Good | Bad | int" does not support format specification "%Y" # E: Item "int" of "Good | Bad | int" does not support format specification "%Y"
+'{:%d}'.format(z)  # E: Item "None" of "Good | None" does not support format specification "%d"
+'{!s:%d}'.format(x)  # E: Unrecognized format specification "%d"
+'{:%d}'.format(t)
+'{:%d}'.format(u)
+
+if x is not None:
+    '{:%d}'.format(x)
 [builtins fixtures/primitives.pyi]
 
 [case testFormatCallFormatTypes]
