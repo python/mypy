@@ -1130,7 +1130,7 @@ format into the specified directory.
 
     Causes mypy to generate an HTML type checking coverage report.
     For details on interpreting its line colors and hover text, see
-    :option:`--html-report`.
+    :option:`--html-report <mypy --html-report>`.
 
     To generate this report, you must either manually install the `lxml`_
     library or specify mypy installation with the setuptools extra
