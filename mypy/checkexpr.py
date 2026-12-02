@@ -120,6 +120,7 @@ from mypy.plugin import (
     MethodSigContext,
     Plugin,
 )
+from mypy.semanal import is_trivial_body
 from mypy.semanal_enum import ENUM_BASES
 from mypy.solve import solve_constraints
 from mypy.state import state
@@ -152,6 +153,7 @@ from mypy.typeanal import (
 from mypy.typeops import (
     callable_type,
     custom_special_method,
+    default_call_site_type_vars,
     erase_to_union_or_bound,
     false_only,
     fixup_partial_type,
@@ -1829,6 +1831,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             callee.arg_names,
             lambda i: self.accept(args[i]),
         )
+        self.wait_for_default_types(callee, formal_to_actual, context)
 
         if callee.special_sig == "tuple" and len(args) == 1:
             with self.msg.filter_errors():
@@ -2978,6 +2981,46 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     args[actual],
                     context,
                 )
+
+    def wait_for_default_types(
+        self, callee: CallableType, formal_to_actual: list[list[int]], context: Context
+    ) -> None:
+        """Defer the current function if we need default value types not recorded yet.
+
+        They are recorded in callee.default_types when the definition of the callee is
+        checked. Most function bodies are checked after that, but top-level code and
+        methods that infer attributes (e.g. __init__) may be checked before it. We only
+        wait if an omitted argument might need a call site check (see
+        default_call_site_type_vars()). If we can't defer (at top level), we report an
+        error rather than silently ignoring the default value.
+        """
+        defn = callee.definition
+        if isinstance(defn, Decorator):
+            defn = defn.func
+        if not isinstance(defn, FuncDef) or not defn.default_types_pending:
+            return
+        if callee.default_types is not None:
+            return
+        # The arguments of callee may not be aligned with the definition (e.g. for
+        # a bound method), so we match the omitted arguments by name.
+        omitted = {
+            callee.arg_names[i]
+            for i, actuals in enumerate(formal_to_actual)
+            if not actuals and callee.arg_kinds[i].is_optional()
+        }
+        if not omitted:
+            return
+        typ = defn.type
+        if not isinstance(typ, CallableType) or len(typ.arg_types) != len(defn.arguments):
+            return
+        body_is_trivial = is_trivial_body(defn.body)
+        if any(
+            (None in omitted or arg.variable.name in omitted)
+            and default_call_site_type_vars(defn, typ, i, body_is_trivial)
+            for i, arg in enumerate(defn.arguments)
+        ):
+            if not self.chk.defer_current_node():
+                self.msg.cannot_determine_type(defn.name, context)
 
     def check_omitted_default_types(
         self, callee: CallableType, formal_to_actual: list[list[int]], context: Context

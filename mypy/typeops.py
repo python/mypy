@@ -682,7 +682,8 @@ def default_call_site_type_vars(
     enclosing class (see CallableType.default_types).
 
     Return an empty list if the default value clearly doesn't need a call site check.
-    This is a cheap approximation that doesn't need the type of the default value.
+    This is a cheap approximation that doesn't need the type of the default value, so
+    that callers can decide whether they need to wait for it.
     """
     initializer = defn.arguments[i].initializer
     if initializer is None:

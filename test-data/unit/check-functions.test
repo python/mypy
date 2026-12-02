@@ -877,6 +877,73 @@ class C(Generic[T]):
             return x
 [builtins fixtures/tuple.pyi]
 
+[case testGenericDefaultDeferredCaller]
+from typing import TypeVar
+T = TypeVar('T')
+
+class C:
+    def __init__(self) -> None:
+        # This is checked along with the top level, before the definitions below.
+        self.x = f()
+        self.y = D().m()
+
+class D:
+    def m(self, x: T = "a") -> T:
+        return x
+
+def f(x: T = 1) -> T:
+    return x
+
+def g(c: C) -> None:
+    reveal_type(c.x)  # N: Revealed type is "builtins.int"
+    reveal_type(c.y)  # N: Revealed type is "builtins.str"
+[builtins fixtures/tuple.pyi]
+
+[case testGenericDefaultNoDeferralIfAlwaysValid]
+from typing import Optional, Sequence, TypeVar
+T = TypeVar('T')
+
+class C:
+    def __init__(self) -> None:
+        # These calls shouldn't make us wait for the definitions below.
+        self.a = first([1, 2])
+        self.b = second("x", extra=["y"])
+
+c = C()
+reveal_type(c.a)  # N: Revealed type is "builtins.int"
+reveal_type(c.b)  # N: Revealed type is "builtins.str"
+
+def first(xs: Sequence[T], default: Optional[T] = None) -> T:
+    return xs[0]
+def second(x: T, flag: bool = False, extra: Sequence[T] = ()) -> T:
+    return x
+[builtins fixtures/tuple.pyi]
+
+[case testGenericDefaultImportCycleTopLevel]
+import b
+[file a.py]
+import b
+from typing import TypeVar
+T = TypeVar('T')
+
+def h(x: T = 1) -> T:
+    return x
+
+# This module is checked first. We can't defer at top level, so we can't wait for
+# the default value of g to be checked.
+x: int = b.g()  # E: Cannot determine type of "g"
+y: int = b.g(1)
+[file b.py]
+import a
+from typing import TypeVar
+T = TypeVar('T')
+
+reveal_type(a.h())  # N: Revealed type is "builtins.int"
+
+def g(x: T = 1) -> T:
+    return x
+[builtins fixtures/tuple.pyi]
+
 [case testGenericDefaultPartial]
 import functools
 from typing import TypeVar

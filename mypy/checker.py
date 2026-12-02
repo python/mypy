@@ -1950,8 +1950,11 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         if typ is not None:
             # Record the types of default values that need to be checked at call sites.
             # Note that we modify the function type in place, since there may be other
-            # references to it.
+            # references to it, and callers may have to wait for this (see
+            # ExpressionChecker.wait_for_default_types()).
             typ.set_default_types(default_types)
+        if isinstance(item, FuncDef):
+            item.default_types_pending = False
 
     def check_generic_default_param(
         self,

@@ -1008,6 +1008,8 @@ class SemanticAnalyzer(
         return f"{fullname}#{self.current_overload_item}"
 
     def analyze_func_def(self, defn: FuncDef) -> None:
+        # The type checker will record the types of default values in the function type.
+        defn.default_types_pending = True
         if self.push_type_args(defn.type_args, defn) is None:
             self.defer(defn)
             return
