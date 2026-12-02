@@ -461,6 +461,7 @@ class SnapshotTypeVisitor(TypeVisitor[SnapshotItem]):
             snapshot_types(typ.arg_types),
             tuple(encode_optional_str(name) for name in typ.arg_names),
             tuple(k.value for k in typ.arg_kinds),
+            snapshot_default_types(typ.default_types),
         )
 
     def visit_callable_type(self, typ: CallableType) -> SnapshotItem:

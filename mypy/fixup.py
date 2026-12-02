@@ -361,6 +361,10 @@ class TypeFixer(TypeVisitor[None]):
                 argt.accept(self)
         for var in p.variables:
             var.accept(self)
+        if p.default_types is not None:
+            for dt in p.default_types:
+                if dt is not None:
+                    dt.accept(self)
 
     def visit_unbound_type(self, o: UnboundType) -> None:
         for a in o.args:

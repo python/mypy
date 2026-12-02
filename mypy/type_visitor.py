@@ -243,7 +243,9 @@ class TypeTranslator(TypeVisitor[Type]):
         return t
 
     def visit_parameters(self, t: Parameters, /) -> Type:
-        return t.copy_modified(arg_types=self.translate_type_list(t.arg_types))
+        return t.copy_modified(
+            arg_types=self.translate_type_list(t.arg_types), default_types=t.default_types
+        )
 
     def visit_type_var_tuple(self, t: TypeVarTupleType, /) -> Type:
         return t

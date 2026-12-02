@@ -8338,3 +8338,40 @@ tmp/a.py:3: note: Revealed type is "builtins.int | None"
 tmp/a.py:3: note: Revealed type is "builtins.int | None"
 tmp/a.py:4: note: Revealed type is "builtins.int"
 tmp/a.py:5: error: Default value for argument "x" to "put" of "G" has incompatible type "None"; expected "str"
+
+[case testIncrementalGenericDefaultParamSpec]
+import a
+[file a.py]
+import b
+[file a.py.2]
+import b
+reveal_type(b.g())
+b.g(1)
+b.w()
+b.w(1)
+[file b.py]
+from typing import Callable, Generic, TypeVar
+from typing_extensions import ParamSpec
+T = TypeVar('T')
+R = TypeVar('R')
+P = ParamSpec('P')
+
+def deco(f: Callable[P, R]) -> Callable[P, R]: ...
+
+@deco
+def g(x: T = None) -> T:
+    return x
+
+class Wrapper(Generic[P, R]):
+    def __init__(self, f: Callable[P, R]) -> None: ...
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R: ...
+
+class B(Generic[T]):
+    def put(self, value: T = None) -> T: ...
+
+w = Wrapper(B[int]().put)
+[builtins fixtures/paramspec.pyi]
+[out]
+[out2]
+tmp/a.py:2: note: Revealed type is "None"
+tmp/a.py:4: error: Default value for argument "value" to "__call__" of "Wrapper" has incompatible type "None"; expected "int"

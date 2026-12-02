@@ -2119,6 +2119,12 @@ class ParametersBase(ProperType):
         """Replace *args with the given arguments."""
         raise NotImplementedError
 
+    def default_types_or_nones(self) -> list[Type | None]:
+        """Return default_types, or a list of None for each argument if it is None."""
+        if self.default_types is None:
+            return [None] * len(self.arg_types)
+        return self.default_types
+
     def set_default_types(self, default_types: Sequence[Type | None] | None) -> None:
         """Set default_types, normalizing a list of all None to None."""
         self.default_types = None
@@ -2177,6 +2183,7 @@ class Parameters(ParametersBase):
         variables: Sequence[TypeVarLikeType] | None = None,
         is_ellipsis_args: bool = False,
         imprecise_arg_kinds: bool = False,
+        default_types: Sequence[Type | None] | None = None,
         line: int = -1,
         column: int = -1,
     ) -> None:
@@ -2190,7 +2197,31 @@ class Parameters(ParametersBase):
         self.is_ellipsis_args = is_ellipsis_args
         self.variables = variables or []
         self.imprecise_arg_kinds = imprecise_arg_kinds
-        self.default_types = None
+        # This is preserved when a ParamSpec captures the parameters of a callable.
+        self.set_default_types(default_types)
+
+    @overload
+    def copy_modified(
+        self,
+        *,
+        variables: Sequence[TypeVarLikeType] = ...,
+        is_ellipsis_args: bool = ...,
+        imprecise_arg_kinds: bool = ...,
+        default_types: Sequence[Type | None] | None = ...,
+    ) -> Parameters: ...
+
+    @overload
+    def copy_modified(
+        self,
+        arg_types: Sequence[Type] | None = None,
+        arg_kinds: list[ArgKind] | None = None,
+        arg_names: Sequence[str | None] | None = None,
+        *,
+        variables: Sequence[TypeVarLikeType] = ...,
+        is_ellipsis_args: bool = ...,
+        imprecise_arg_kinds: bool = ...,
+        default_types: Sequence[Type | None] | None,
+    ) -> Parameters: ...
 
     def copy_modified(
         self,
@@ -2201,7 +2232,10 @@ class Parameters(ParametersBase):
         variables: Bogus[Sequence[TypeVarLikeType]] = _dummy,
         is_ellipsis_args: Bogus[bool] = _dummy,
         imprecise_arg_kinds: Bogus[bool] = _dummy,
+        default_types: Bogus[Sequence[Type | None] | None] = _dummy,
     ) -> Parameters:
+        if default_types is _dummy:
+            default_types = self.copied_default_types(arg_types, arg_kinds, arg_names)
         return Parameters(
             arg_types=arg_types if arg_types is not None else self.arg_types,
             arg_kinds=arg_kinds if arg_kinds is not None else self.arg_kinds,
@@ -2215,6 +2249,7 @@ class Parameters(ParametersBase):
                 if imprecise_arg_kinds is not _dummy
                 else self.imprecise_arg_kinds
             ),
+            default_types=default_types,
         )
 
     def with_var_arg_replaced(
@@ -2225,6 +2260,7 @@ class Parameters(ParametersBase):
             arg_types=[*self.arg_types[:i], *types, *self.arg_types[i + 1 :]],
             arg_kinds=[*self.arg_kinds[:i], *kinds, *self.arg_kinds[i + 1 :]],
             arg_names=[*self.arg_names[:i], *names, *self.arg_names[i + 1 :]],
+            default_types=self.default_types_after_var_arg_replaced(len(types)),
         )
         return cast(Self, modified)
 
@@ -2239,6 +2275,7 @@ class Parameters(ParametersBase):
             "arg_names": self.arg_names,
             "variables": [tv.serialize() for tv in self.variables],
             "imprecise_arg_kinds": self.imprecise_arg_kinds,
+            "default_types": serialize_default_types(self.default_types),
         }
 
     @classmethod
@@ -2252,6 +2289,7 @@ class Parameters(ParametersBase):
             data["arg_names"],
             variables=[cast(TypeVarLikeType, deserialize_type(v)) for v in data["variables"]],
             imprecise_arg_kinds=data["imprecise_arg_kinds"],
+            default_types=deserialize_default_types(data["default_types"]),
         )
 
     def write(self, data: WriteBuffer) -> None:
@@ -2261,6 +2299,7 @@ class Parameters(ParametersBase):
         write_str_opt_list(data, self.arg_names)
         write_type_list(data, self.variables)
         write_bool(data, self.imprecise_arg_kinds)
+        write_default_types(data, self.default_types)
         write_tag(data, END_TAG)
 
     @classmethod
@@ -2273,6 +2312,7 @@ class Parameters(ParametersBase):
             read_str_opt_list(data),
             variables=read_type_var_likes(data),
             imprecise_arg_kinds=read_bool(data),
+            default_types=read_default_types(data),
         )
         assert read_tag(data) == END_TAG
         return ret
@@ -2294,6 +2334,7 @@ class Parameters(ParametersBase):
                 and self.arg_names == other.arg_names
                 and self.arg_kinds == other.arg_kinds
                 and self.is_ellipsis_args == other.is_ellipsis_args
+                and self.default_types == other.default_types
             )
         else:
             return NotImplemented

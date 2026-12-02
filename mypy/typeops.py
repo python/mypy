@@ -721,8 +721,9 @@ def used_default_types(
     """
     if left.default_types is None:
         return []
-    if right.is_ellipsis_args:
-        # We don't know which arguments are omitted when calling right.
+    if right.is_ellipsis_args or right.param_spec() is not None:
+        # We don't know which arguments are omitted when calling right. In particular,
+        # a ParamSpec captures the default values along with the arguments.
         return []
     result = []
     left_formals = left.formal_arguments(include_star_args=True)

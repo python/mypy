@@ -867,7 +867,10 @@ class TypeMeetVisitor(TypeVisitor[ProperType]):
             from mypy.join import join_types
 
             return t.copy_modified(
-                arg_types=[join_types(s_a, t_a) for s_a, t_a in zip(self.s.arg_types, t.arg_types)]
+                arg_types=[
+                    join_types(s_a, t_a) for s_a, t_a in zip(self.s.arg_types, t.arg_types)
+                ],
+                default_types=meet_default_types(self.s, t),
             )
         else:
             return self.default(self.s)
@@ -1269,7 +1272,9 @@ def meet_similar_callables(t: CallableType, s: CallableType) -> CallableType:
     )
 
 
-def meet_default_types(t: CallableType, s: CallableType) -> list[Type | None] | None:
+def meet_default_types(
+    t: CallableType | Parameters, s: CallableType | Parameters
+) -> list[Type | None] | None:
     """Meet the call site checked default value types of similar callables.
 
     The default value of the meet must be valid wherever those of both callables are.

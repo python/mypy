@@ -895,6 +895,11 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                                 instance_arg.arg_types[len(prefix.arg_types) :],
                                 instance_arg.arg_kinds[len(prefix.arg_kinds) :],
                                 instance_arg.arg_names[len(prefix.arg_names) :],
+                                default_types=(
+                                    instance_arg.default_types[len(prefix.arg_types) :]
+                                    if instance_arg.default_types is not None
+                                    else None
+                                ),
                             )
                             res.append(Constraint(mapped_arg, SUBTYPE_OF, suffix))
                             res.append(Constraint(mapped_arg, SUPERTYPE_OF, suffix))
@@ -961,6 +966,11 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                                 mapped_arg.arg_types[len(prefix.arg_types) :],
                                 mapped_arg.arg_kinds[len(prefix.arg_kinds) :],
                                 mapped_arg.arg_names[len(prefix.arg_names) :],
+                                default_types=(
+                                    mapped_arg.default_types[len(prefix.arg_types) :]
+                                    if mapped_arg.default_types is not None
+                                    else None
+                                ),
                             )
                             res.append(Constraint(template_arg, SUBTYPE_OF, suffix))
                             res.append(Constraint(template_arg, SUPERTYPE_OF, suffix))
@@ -1243,6 +1253,11 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                         arg_names=cactual.arg_names[prefix_len:],
                         variables=cactual.variables if not type_state.infer_polymorphic else [],
                         imprecise_arg_kinds=cactual.imprecise_arg_kinds,
+                        default_types=(
+                            cactual.default_types[prefix_len:]
+                            if cactual.default_types is not None
+                            else None
+                        ),
                     )
                 else:
                     if len(param_spec.prefix.arg_types) <= len(cactual_ps.prefix.arg_types):

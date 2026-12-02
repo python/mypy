@@ -83,6 +83,7 @@ class TypeShallowCopier(TypeVisitor[ProperType]):
             t.arg_names,
             variables=t.variables,
             is_ellipsis_args=t.is_ellipsis_args,
+            default_types=t.default_types,
         )
         return self.copy_common(t, dup)
 

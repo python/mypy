@@ -705,7 +705,10 @@ G[int]().get()  # E: Default value for argument "default" to "get" of "G" has in
 
 [case testGenericDefaultOverloadAndDecorator]
 from typing import Callable, TypeVar, overload
+from typing_extensions import ParamSpec
 T = TypeVar('T')
+R = TypeVar('R')
+P = ParamSpec('P')
 F = TypeVar('F', bound=Callable[..., object])
 
 @overload
@@ -718,12 +721,60 @@ reveal_type(f("x"))  # N: Revealed type is "None"
 reveal_type(f("x", 1))  # N: Revealed type is "builtins.int"
 
 def deco1(f: F) -> F: ...
+def deco2(f: Callable[P, R]) -> Callable[P, R]: ...
 
 @deco1
 def g1(x: T = None) -> T:
     return x
+@deco2
+def g2(x: T = None) -> T:
+    return x
 reveal_type(g1())  # N: Revealed type is "None"
 reveal_type(g1(1))  # N: Revealed type is "builtins.int"
+reveal_type(g2())  # N: Revealed type is "None"
+reveal_type(g2(1))  # N: Revealed type is "builtins.int"
+[builtins fixtures/paramspec.pyi]
+
+[case testGenericDefaultParamSpec]
+from typing import Callable, Generic, TypeVar
+from typing_extensions import Concatenate, ParamSpec
+T = TypeVar('T')
+R = TypeVar('R')
+P = ParamSpec('P')
+
+def deco(f: Callable[P, R]) -> Callable[P, R]: ...
+def add_arg(f: Callable[P, R]) -> Callable[Concatenate[int, P], R]: ...
+
+class A(Generic[T]):
+    @deco
+    def put(self, value: T = None) -> None: ...
+
+A[int]().put()  # E: Default value for argument "value" to "put" of "A" has incompatible type "None"; expected "int"
+A[int]().put(1)
+A[None]().put()
+
+@add_arg
+def f(x: T = None) -> T:
+    return x
+reveal_type(f(0))  # N: Revealed type is "None"
+reveal_type(f(0, "a"))  # N: Revealed type is "builtins.str"
+
+class Wrapper(Generic[P, R]):
+    def __init__(self, f: Callable[P, R]) -> None: ...
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R: ...
+
+class B(Generic[T]):
+    def put(self, value: T = None) -> T: ...
+
+w = Wrapper(B[int]().put)
+w()  # E: Default value for argument "value" to "__call__" of "Wrapper" has incompatible type "None"; expected "int"
+w(1)
+Wrapper(B[None]().put)()
+
+def run(f: Callable[..., R]) -> R: ...
+def g(x: T = None) -> T:
+    return x
+reveal_type(run(g))  # N: Revealed type is "Any"
 [builtins fixtures/paramspec.pyi]
 
 [case testGenericDefaultImportCycle]
