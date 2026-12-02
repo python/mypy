@@ -620,7 +620,8 @@ section of the command line docs.
 
     Setting this option to ``false`` effectively disables checking of optional
     types and ``None`` values, making ``None`` compatible with every type. This
-    is equivalent to :option:`--no-strict-optional`. See :ref:`optional types
+    is equivalent to the :option:`--no-strict-optional
+    <mypy --no-strict-optional>` option. See :ref:`optional types
     <strict_optional>` for details on these checks.
 
     .. warning::
