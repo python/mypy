@@ -47,6 +47,7 @@ from mypy.nodes import (
     REVEAL_LOCALS,
     REVEAL_TYPE,
     UNBOUND_IMPORTED,
+    VAR_NO_INFO,
     ArgKind,
     AssertTypeExpr,
     AssignmentExpr,
@@ -466,6 +467,16 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     return var_type.last_known_value
                 if var.name in {"True", "False"}:
                     return self.infer_literal_expr_type(var.name == "True", "builtins.bool")
+                if (
+                    var_type.type.fullname == "enum.auto"
+                    and var.info is not VAR_NO_INFO
+                    and var.info.is_enum
+                    and var.name in var.info.enum_members
+                ):
+                    enum_type = Instance(var.info, [])
+                    return enum_type.copy_modified(
+                        last_known_value=LiteralType(var.name, fallback=enum_type)
+                    )
             return var.type
         else:
             if not var.is_ready and self.chk.in_checked_function():

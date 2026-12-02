@@ -2985,6 +2985,30 @@ def f(x: SE | None) -> None:
 [builtins fixtures/primitives.pyi]
 
 
+[case testEnumAutoMemberInvertedInClassBody]
+from enum import Flag, auto
+
+class Example(Flag):
+    def __invert__(self) -> "Example": ...
+    USER = auto()
+    MACHINE = auto()
+    reveal_type(MACHINE)  # N: Revealed type is "Literal[__main__.Example.MACHINE]?"
+    HUMAN = ~MACHINE
+
+reveal_type(Example.HUMAN)  # N: Revealed type is "Literal[__main__.Example.HUMAN]?"
+[builtins fixtures/primitives.pyi]
+
+[case testEnumAutoOutsideClassBody]
+from enum import auto
+
+x = auto()
+reveal_type(x)  # N: Revealed type is "enum.auto"
+
+def f() -> None:
+    y = auto()
+    reveal_type(y)  # N: Revealed type is "enum.auto"
+[builtins fixtures/primitives.pyi]
+
 [case testCallableEnumNarrowing]
 # See: https://github.com/python/mypy/issues/17222
 
