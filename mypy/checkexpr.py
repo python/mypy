@@ -19,7 +19,7 @@ from mypy.checker_shared import ExpressionCheckerSharedApi
 from mypy.checkmember import analyze_member_access, has_operator
 from mypy.checkstrformat import StringFormatterChecker
 from mypy.constant_fold import constant_fold_expr
-from mypy.constraints import Constraint, infer_constraints_for_callable
+from mypy.constraints import SUBTYPE_OF, SUPERTYPE_OF, Constraint, infer_constraints_for_callable
 from mypy.erasetype import erase_type, remove_instance_last_known_values, replace_meta_vars
 from mypy.errors import ErrorInfo, ErrorWatcher, report_internal_error
 from mypy.expandtype import (
@@ -2301,6 +2301,18 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 context=self.argument_infer_context(),
                 extra_constraints=constraints,
             )
+
+        # If the return context fixes a type variable exactly (T <: X and T :> X, as from
+        # an invariant position), the solution can still be a noisier union such as A | X,
+        # since union simplification keeps A if it's a subtype of X only through Any.
+        # Use X in that case.
+        inferred_args = list(inferred_args)
+        for i, tv in enumerate(type_vars):
+            arg = get_proper_type(inferred_args[i])
+            if isinstance(arg, UnionType):
+                exact = exact_constraint_target(tv, ret_constraints)
+                if exact is not None and is_subtype(arg, exact):
+                    inferred_args[i] = exact
 
         # Only use two-side inference if it is fully successful,
         # otherwise, fallback to return type context as a tiebreaker.
@@ -6989,6 +7001,21 @@ class HasAmbiguousUninhabitedComponentsQuery(types.BoolTypeQuery):
 
     def visit_uninhabited_type(self, t: UninhabitedType) -> bool:
         return t.ambiguous
+
+
+def exact_constraint_target(
+    type_var: TypeVarLikeType, constraints: list[Constraint]
+) -> Type | None:
+    """Find X such that the constraints include both T <: X and T :> X for type variable T."""
+    uppers = [c.target for c in constraints if c.type_var == type_var.id and c.op == SUBTYPE_OF]
+    for c in constraints:
+        if (
+            c.type_var == type_var.id
+            and c.op == SUPERTYPE_OF
+            and any(is_same_type(c.target, upper) for upper in uppers)
+        ):
+            return c.target
+    return None
 
 
 def solid_inferred_type(typ: Type | None, type_vars: set[TypeVarLikeType]) -> bool:
