@@ -2652,12 +2652,28 @@ class LowLevelIRBuilder:
         result_type: RType | None = None,
         can_borrow: bool = False,
     ) -> Value | None:
+        matching = self.find_matching_c_op(candidates, [arg.type for arg in args], can_borrow)
+        if matching:
+            return self.call_c(matching, args, line, result_type)
+        return None
+
+    def find_matching_c_op(
+        self,
+        candidates: list[CFunctionDescription],
+        arg_types: list[RType],
+        can_borrow: bool = False,
+    ) -> CFunctionDescription | None:
+        """Find the op that matching_call_c() would call with args of the given types.
+
+        This is useful for checking if a specialized op is available before evaluating
+        the arguments.
+        """
         matching: CFunctionDescription | None = None
         for desc in candidates:
-            if len(desc.arg_types) != len(args):
+            if len(desc.arg_types) != len(arg_types):
                 continue
             if all(
-                is_subtype(actual.type, formal) for actual, formal in zip(args, desc.arg_types)
+                is_subtype(actual, formal) for actual, formal in zip(arg_types, desc.arg_types)
             ) and (not desc.is_borrowed or can_borrow):
                 if matching:
                     assert matching.priority != desc.priority, "Ambiguous:\n1) {}\n2) {}".format(
@@ -2667,10 +2683,7 @@ class LowLevelIRBuilder:
                         matching = desc
                 else:
                     matching = desc
-        if matching:
-            target = self.call_c(matching, args, line, result_type)
-            return target
-        return None
+        return matching
 
     def primitive_op(
         self,
