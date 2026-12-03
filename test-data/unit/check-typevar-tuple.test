@@ -2988,6 +2988,19 @@ def ge1_to_2(shape: Ge1) -> tuple[int, int]:
     return shape
 [builtins fixtures/tuple.pyi]
 
+[case testVariadicTupleUnpackingWithGenericIteratorMethod]
+from typing import Any, TypeVar, Unpack
+
+T = TypeVar("T")
+
+class Iter:
+    def __iter__(self) -> Iter: ...
+    def __next__(self, default: T | None = None) -> tuple[Unpack[tuple[Any, ...]], T]: ...
+
+def f(it: Iter) -> None:
+    out: tuple[Unpack[tuple[Any, ...]], int] = (*it, 1)
+[builtins fixtures/tuple.pyi]
+
 [case testVariadicTupleSubtypingWithAnyExtra]
 from typing import Any, Unpack
 
