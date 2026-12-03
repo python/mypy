@@ -556,14 +556,15 @@ def transform_call_expr(builder: IRBuilder, expr: CallExpr) -> Value:
         ):
             item_type = builder.type_to_rtype(analyzed.types[0])
             vec_type = RVec(item_type)
-            capacity = _get_vec_capacity(builder, expr)
             if len(expr.args) == 0 or (len(expr.args) == 1 and expr.arg_kinds == [ARG_NAMED]):
                 # vec[T]() or vec[T](capacity=N)
+                capacity = _get_vec_capacity(builder, expr)
                 return vec_create(builder.builder, vec_type, 0, expr.line, capacity=capacity)
             elif (len(expr.args) == 1 and expr.arg_kinds == [ARG_POS]) or (
                 len(expr.args) == 2 and expr.arg_kinds == [ARG_POS, ARG_NAMED]
             ):
                 # vec[T](items) or vec[T](items, capacity=N)
+                capacity = _get_vec_capacity(builder, expr)
                 return translate_vec_create_from_iterable(
                     builder, vec_type, expr.args[0], capacity=capacity
                 )

@@ -581,6 +581,23 @@ def test_cap_negative() -> None:
     with assertRaises(ValueError):
         vec[i64]([1], capacity=-1)
 
+cap_calls = 0
+
+def get_cap() -> i64:
+    global cap_calls
+    cap_calls += 1
+    return 5
+
+def test_cap_evaluated_once_with_star_args() -> None:
+    # This doesn't use a fast path, and the generic call isn't supported.
+    # Capacity must still be evaluated only once.
+    global cap_calls
+    cap_calls = 0
+    a = [[1, 2]]
+    with assertRaises(TypeError, "cannot create 'vec' instances"):
+        vec[i64](*a, capacity=get_cap())
+    assert cap_calls == 1
+
 def extend_vec(v: vec[i64], v2: vec[i64]) -> vec[i64]:
     return extend(v, v2)
 
