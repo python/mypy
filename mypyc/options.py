@@ -120,6 +120,7 @@ class CompilerOptions:
         depends_on_librt_internal: bool = False,
         experimental_features: bool = False,
         strict_traceback_checks: bool = False,
+        strict_accept_checks: bool = False,
         target_python: TargetPython | None = None,
     ) -> None:
         self.strip_asserts = strip_asserts
@@ -172,3 +173,6 @@ class CompilerOptions:
         # tests to make sure that no new code which leads to incorrect tracebacks is
         # added.
         self.strict_traceback_checks = strict_traceback_checks
+        # If enabled, assert that no AST node is transformed into IR more than once,
+        # since that usually means it's evaluated twice at runtime. Only for tests.
+        self.strict_accept_checks = strict_accept_checks

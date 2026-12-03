@@ -298,6 +298,7 @@ class TestRun(MypycDataSuite):
                 depends_on_librt_internal=librt_internal,
                 experimental_features=experimental_features,
                 strict_traceback_checks=True,
+                strict_accept_checks=True,
             )
             result = emitmodule.parse_and_typecheck(
                 sources=sources,

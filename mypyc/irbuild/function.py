@@ -678,7 +678,9 @@ def handle_non_ext_method(
     class_ir = builder.mapper.type_to_ir[cdef.info]
     name = FAST_PREFIX + fdef.name
     if name in class_ir.method_decls:
-        func_ir, func_reg = gen_func_item(builder, fdef, name, sig, cdef, make_ext_method=True)
+        # This is a second copy of the method, so it transforms the same nodes again.
+        with builder.allow_duplicate_accepts():
+            func_ir, func_reg = gen_func_item(builder, fdef, name, sig, cdef, make_ext_method=True)
         class_ir.methods[name] = func_ir
         builder.functions.append(func_ir)
 
