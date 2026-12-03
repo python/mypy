@@ -29,6 +29,12 @@ Ubuntu 18.04, for example:
 
     $ sudo apt install python3-dev
 
+On openSUSE, use:
+
+.. code-block::
+
+    $ sudo zypper install python3-devel
+
 Windows
 *******
 
