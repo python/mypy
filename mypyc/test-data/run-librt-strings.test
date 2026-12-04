@@ -146,6 +146,33 @@ def test_bytes_writer_set_item() -> None:
     assert w[1024 + 5] == 66
     assert w[0] == 255
 
+def test_bytes_writer_set_item_evaluation_order() -> None:
+    log: list[str] = []
+
+    def writer(w: BytesWriter, name: str) -> BytesWriter:
+        log.append(name)
+        return w
+
+    def index(i: int, name: str) -> int:
+        log.append(name)
+        return i
+
+    def value(v: int) -> int:
+        log.append("value")
+        return v
+
+    w = BytesWriter()
+    w.write(b"abc")
+    # The rvalue is evaluated once, before the target
+    writer(w, "w")[index(1, "i")] = value(66)
+    assert log == ["value", "w", "i"]
+    assert w.getvalue() == b"aBc"
+
+    log.clear()
+    writer(w, "w1")[index(0, "i1")] = writer(w, "w2")[index(2, "i2")] = value(67)
+    assert log == ["value", "w1", "i1", "w2", "i2"]
+    assert w.getvalue() == b"CBC"
+
 def test_bytes_writer_append_grow() -> None:
     w = BytesWriter()
     for i in range(16384):
