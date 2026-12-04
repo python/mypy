@@ -543,7 +543,7 @@ def test_multiply() -> None:
     assert type(result) == str
 
 [case testStringFormattingCStyle]
-from typing import Tuple
+from typing import Any, Tuple
 
 var = 'mypyc'
 num = 20
@@ -587,6 +587,26 @@ def test_basics() -> None:
     inf_num = float('inf')
     assert '%s, %s' % (nan_num, inf_num) == 'nan, inf'
     assert '%f, %f' % (nan_num, inf_num) == 'nan, inf'
+
+log: list[str] = []
+
+def logged(x: Any, name: str) -> Any:
+    log.append(name)
+    return x
+
+def logged_str(x: str, name: str) -> str:
+    log.append(name)
+    return x
+
+def test_unsupported_item_evaluated_once() -> None:
+    # An item that the fast path doesn't support causes a fallback to generic
+    # formatting. Items before it must not be evaluated twice.
+    log.clear()
+    assert '%s %d' % (logged_str('x', 'a'), logged(1.5, 'b')) == 'x 1'
+    assert log == ['a', 'b']
+    log.clear()
+    assert '%s %d' % (logged_str('x', 'a'), logged(True, 'b')) == 'x 1'
+    assert log == ['a', 'b']
 [typing fixtures/typing-full.pyi]
 
 [case testFStrings]
