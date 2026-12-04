@@ -6657,6 +6657,82 @@ if True:
         def f3(g: D) -> D: ...
 def f3(g): ...  # E: Name "f3" already defined on line 32
 
+[case testOverloadIfUnrelatedStmtBeforeRedefinition]
+# flags: --python-version 3.10
+import sys
+from typing import TypeVar
+T = TypeVar("T")
+def dec(f: T) -> T: return f
+
+# A conditional definition of a function, an unrelated statement, a later
+# decorated redefinition, and one more statement after it.
+if sys.version_info < (3, 9):
+    @dec
+    def f() -> int: return 1
+x = 0
+@dec
+def f() -> int: return 1
+y = 0
+
+if sys.version_info < (3, 9):
+    @dec
+    def g() -> int: return 1
+if int():
+    bad: int = ""  # E: Incompatible types in assignment (expression has type "str", variable has type "int")
+@dec
+def g() -> int: return 1
+z = 0
+
+if sys.version_info < (3, 9):
+    @dec
+    def h() -> int: return 1
+if int():
+    SEP = "a"
+else:
+    SEP = "b"
+@dec
+def h() -> int: return 1
+reveal_type(SEP)  # N: Revealed type is "builtins.str"
+[builtins fixtures/ops.pyi]
+
+[case testOverloadIfUnrelatedStmtBeforeRedefinition_old_parser]
+# flags: --python-version 3.10
+import sys
+from typing import TypeVar
+T = TypeVar("T")
+def dec(f: T) -> T: return f
+
+# A conditional definition of a function, an unrelated statement, a later
+# decorated redefinition, and one more statement after it.
+if sys.version_info < (3, 9):
+    @dec
+    def f() -> int: return 1
+x = 0
+@dec
+def f() -> int: return 1
+y = 0
+
+if sys.version_info < (3, 9):
+    @dec
+    def g() -> int: return 1
+if int():
+    bad: int = ""  # E: Incompatible types in assignment (expression has type "str", variable has type "int")
+@dec
+def g() -> int: return 1
+z = 0
+
+if sys.version_info < (3, 9):
+    @dec
+    def h() -> int: return 1
+if int():
+    SEP = "a"
+else:
+    SEP = "b"
+@dec
+def h() -> int: return 1
+reveal_type(SEP)  # N: Revealed type is "builtins.str"
+[builtins fixtures/ops.pyi]
+
 [case testOverloadingWithParamSpec]
 from typing import TypeVar, Callable, Any, overload
 from typing_extensions import ParamSpec, Concatenate
