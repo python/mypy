@@ -891,6 +891,52 @@ i(b, a, b)
 i(a, b, b) # E: Argument 1 to "i" has incompatible type "list[int]"; expected "list[str]"
 [builtins fixtures/list.pyi]
 
+[case testUnionOfTypeVarsInference]
+from typing import TypeVar
+from typing_extensions import TypeGuard, TypeIs
+
+S = TypeVar('S')
+T = TypeVar('T')
+Y = TypeVar('Y')
+Z = TypeVar('Z')
+
+def k(x: S | T) -> None: ...
+k(1)
+
+def k2(x: S | T, y: S | T) -> None: ...
+k2(1, 'a')
+
+def k3(x: S | T, y: S | T, z: int) -> None: ...
+k3(1, 'a', 1)
+k3(z=1, y='a', x=1)
+k3(1, 'a', 'bad')  # E: Argument 3 to "k3" has incompatible type "str"; expected "int"
+
+def k4(x: S | T, y: S | T) -> list[int]: return [1]
+reveal_type(k4(1, 'a'))  # N: Revealed type is "builtins.list[builtins.int]"
+
+def k5(x: T | S, y: S | Y, z: int) -> list[int]: return [1]
+reveal_type(k5(1, 'a', 1))  # N: Revealed type is "builtins.list[builtins.int]"
+
+def k6(x: S | T, y: Y | Z) -> list[int]: return [1]
+reveal_type(k6(1, 'a'))  # N: Revealed type is "builtins.list[builtins.int]"
+
+def k7(x: S | T, y: S, z: int) -> list[int]: return [1]
+reveal_type(k7(1, 'a', 1))  # N: Revealed type is "builtins.list[builtins.int]"
+k7('a', 'a', 1)
+
+def k8(x: S | T, y: S | str, z: int) -> list[int]: return [1]
+reveal_type(k8(1, 'a', 1))  # N: Revealed type is "builtins.list[builtins.int]"
+
+def is_int(x: S | T) -> TypeGuard[int]: ...
+def classify(x: object, y: S | T) -> TypeIs[int]: ...
+
+def check_narrowing(x: object, y: object) -> None:
+    if is_int(x):
+        reveal_type(x)  # N: Revealed type is "builtins.int"
+    if classify(y, 'a'):
+        reveal_type(y)  # N: Revealed type is "builtins.int"
+[builtins fixtures/list.pyi]
+
 [case testCallableListJoinInference]
 from typing import Any, Callable
 
