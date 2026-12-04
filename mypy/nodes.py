@@ -1115,6 +1115,7 @@ class FuncDef(FuncItem, SymbolNode, Statement):
         "deprecated",
         "original_first_arg",
         "has_type_comments",
+        "default_types_pending",
     )
 
     __match_args__ = ("name", "arguments", "type", "body")
@@ -1160,6 +1161,10 @@ class FuncDef(FuncItem, SymbolNode, Statement):
         # Record if the function definition has any type comments (including per-argument).
         # This is only available with the native parser (and always False otherwise).
         self.has_type_comments = False
+        # Is the type checker yet to record the default_types of the function type?
+        # Set by semantic analysis and cleared by the type checker, so it is never
+        # set for deserialized or plugin-generated functions.
+        self.default_types_pending = False
 
     @property
     def name(self) -> str:

@@ -1084,6 +1084,7 @@ def _meet_replace_sigs(sigs: list[CallableType]) -> CallableType:
         arg_names=list(args.keys()),
         arg_types=[typ for typ, _ in args.values()],
         arg_kinds=[kind for _, kind in args.values()],
+        default_types=None,
     )
 
 
@@ -1116,6 +1117,7 @@ def replace_function_sig_callback(ctx: FunctionSigContext) -> CallableType:
         ret_type=obj_type,
         fallback=ctx.default_signature.fallback,
         name=f"{ctx.default_signature.name} of {inst_type_str}",
+        default_types=None,
     )
 
 

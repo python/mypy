@@ -183,7 +183,8 @@ def array_setitem_callback(ctx: mypy.plugin.MethodSigContext) -> CallableType:
                 # Note: arg_type can only be None if index_type is invalid, in which case we use
                 # the default signature and let mypy report an error about it.
                 return ctx.default_signature.copy_modified(
-                    arg_types=ctx.default_signature.arg_types[:1] + [arg_type]
+                    arg_types=ctx.default_signature.arg_types[:1] + [arg_type],
+                    default_types=ctx.default_signature.default_types,
                 )
     return ctx.default_signature
 

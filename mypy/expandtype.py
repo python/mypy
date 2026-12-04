@@ -269,6 +269,8 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
                     arg_types=self.expand_types(t.prefix.arg_types) + repl.prefix.arg_types,
                     arg_kinds=t.prefix.arg_kinds + repl.prefix.arg_kinds,
                     arg_names=t.prefix.arg_names + repl.prefix.arg_names,
+                    # The arguments of a prefix can't have default values.
+                    default_types=None,
                 ),
             )
         elif isinstance(repl, Parameters):
@@ -280,6 +282,11 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
                     t.prefix.arg_names + repl.arg_names,
                     variables=[*t.prefix.variables, *repl.variables],
                     imprecise_arg_kinds=repl.imprecise_arg_kinds,
+                    default_types=(
+                        [None] * len(t.prefix.arg_types) + repl.default_types
+                        if repl.default_types is not None
+                        else None
+                    ),
                 )
             elif t.flavor == ParamSpecFlavor.ARGS:
                 assert all(k.is_positional() for k in t.prefix.arg_kinds)
@@ -418,7 +425,9 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
             arg_types = self.interpolate_args_for_unpack(t, var_arg.typ)
         else:
             arg_types = self.expand_types(t.arg_types)
-        expanded = t.copy_modified(arg_types=arg_types)
+        expanded = t.copy_modified(
+            arg_types=arg_types, default_types=self.expand_default_types(t.default_types)
+        )
         if needs_normalization:
             expanded = expanded.with_normalized_var_args()
         return expanded
@@ -477,6 +486,15 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
                     type_is=(t.type_is.accept(self) if t.type_is is not None else None),
                     imprecise_arg_kinds=(t.imprecise_arg_kinds or repl.imprecise_arg_kinds),
                     variables=[*repl.variables, *t.variables],
+                    # Keep the default types captured by the ParamSpec.
+                    default_types=(
+                        [
+                            *self.expand_default_types(t.default_types_or_nones()[:-2]),
+                            *repl.default_types_or_nones(),
+                        ]
+                        if t.default_types is not None or repl.default_types is not None
+                        else None
+                    ),
                 )
                 var_arg = expanded.var_arg()
                 if var_arg is not None and isinstance(var_arg.typ, UnpackType):
@@ -500,6 +518,14 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
                     ret_type=t.ret_type.accept(self),
                     from_concatenate=t.from_concatenate or bool(repl.prefix.arg_types),
                     imprecise_arg_kinds=(t.imprecise_arg_kinds or prefix.imprecise_arg_kinds),
+                    default_types=(
+                        [
+                            *self.expand_default_types(t.default_types[:-2]),
+                            *[None] * (len(prefix.arg_types) + 2),
+                        ]
+                        if t.default_types is not None
+                        else None
+                    ),
                 )
 
         var_arg = t.var_arg()
@@ -519,10 +545,22 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
             type_guard=t.type_guard.accept(self) if t.type_guard is not None else None,
             type_is=t.type_is.accept(self) if t.type_is is not None else None,
             instance_type=instance_type,
+            default_types=self.expand_default_types(t.default_types),
         )
         if needs_normalization and self.normalize_callables:
             return expanded.with_normalized_var_args()
         return expanded
+
+    @overload
+    def expand_default_types(self, types: list[Type | None]) -> list[Type | None]: ...
+    @overload
+    def expand_default_types(
+        self, types: list[Type | None] | None
+    ) -> list[Type | None] | None: ...
+    def expand_default_types(self, types: list[Type | None] | None) -> list[Type | None] | None:
+        if types is None:
+            return None
+        return [t.accept(self) if t is not None else None for t in types]
 
     def visit_overloaded(self, t: Overloaded) -> Type:
         items: list[CallableType] = []

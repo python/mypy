@@ -1162,8 +1162,7 @@ from typing import cast
 
 def f[T](
     x: T =
-        T  # E: Name "T" is not defined \
-           # E: Incompatible default for parameter "x" (default has type "TypeVar", parameter has type "T")
+        T  # E: Name "T" is not defined
 ) -> T:
     return x
 
