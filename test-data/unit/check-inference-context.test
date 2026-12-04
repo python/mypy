@@ -1651,6 +1651,69 @@ cs: list[C]
 b = first(cs)  # OK
 reveal_type(b)  # N: Revealed type is "__main__.C"
 
+[case testInferenceContextNestedDictWithGradualCallableUnion]
+from typing import Any, Callable, TypeVar
+
+T = TypeVar("T")
+CallableOne = Callable[[T], None]
+CallableTwo = Callable[[T, bool], None]
+CallableUnion = CallableOne[T] | CallableTwo[T]
+CallableUnionDict = dict[str, CallableUnion[T]] | None
+
+def f(data: int, flag: bool) -> None: ...
+def bad(data: int, flag: str) -> None: ...
+
+test_dict: dict[type, CallableUnionDict[Any]] = {int: {"test": f}}
+test_list: list[CallableUnionDict[Any]] = [{"test": f}, None]
+bad_dict: dict[type, CallableUnionDict[Any]] = {int: {"test": bad}}  # E: Dict entry 0 has incompatible type "str": "Callable[[int, str], None]"; expected "str": "Callable[[Any], None] | Callable[[Any, bool], None]"
+
+def check_pretyped_inner(inner: dict[str, CallableUnion[int]]) -> None:
+    outer: dict[type, CallableUnionDict[Any]] = reveal_type({int: inner})  # N: Revealed type is "builtins.dict[builtins.type, builtins.dict[builtins.str, (def (Any)) | (def (Any, builtins.bool))] | None]"
+    mixed: dict[type, CallableUnionDict[Any]] = {int: {"test": f}, str: inner}
+[builtins fixtures/dict.pyi]
+
+[case testInferenceContextNestedLiteralWithGenericSibling]
+from typing import Any, Callable, Iterable, TypeVar
+
+T = TypeVar("T")
+
+def sorted(xs: Iterable[T], *, key: Callable[[T], int]) -> list[T]: ...
+
+def f(xs: list[Any]) -> list[list[int] | None]:
+    return [[], sorted(xs, key=lambda x: x.sort_key())]  # E: "int" has no attribute "sort_key"
+[builtins fixtures/list.pyi]
+
+[case testInferenceContextNestedLiteralWithIgnoredSiblingError]
+# flags: --warn-unused-ignores
+from typing import Any, Callable, Iterable, TypeVar
+
+T = TypeVar("T")
+
+def sorted(xs: Iterable[T], *, key: Callable[[T], int]) -> list[T]: ...
+
+def f(xs: list[Any], obj: object) -> list[list[int] | None]:
+    return [
+        [],
+        sorted(xs, key=lambda x: x.sort_key()),  # E: "int" has no attribute "sort_key"
+        [1] if obj.dynamic else None,  # type: ignore[attr-defined]
+    ]
+[builtins fixtures/list.pyi]
+
+[case testInferenceContextNestedListWithGradualCallableUnion]
+from typing import Any, Callable
+
+def f(x: int) -> None: ...
+
+x: list[list[Callable[[Any], None] | int] | None] = [[f]]
+[builtins fixtures/list.pyi]
+
+[case testInferenceContextNestedListWithGradualUnion]
+from typing import Any
+
+def g(xs: list[int]) -> None:
+    x: list[list[list[Any] | int] | None] = [[xs]]
+[builtins fixtures/list.pyi]
+
 [case testInferenceContextBothSidesNarrow]
 from typing import TypeVar, Generic
 
@@ -1691,3 +1754,50 @@ def run(x: list[T], fn: Callable[[T], S]) -> list[Optional[S]]: ...
 
 def worker(d: int) -> Optional[int]: ...
 res: list[Optional[int]] = run([1, 2, 3], worker)  # OK
+
+[case testInferenceContextSequenceOfLiteralPairs]
+from enum import Enum, auto
+from typing import Iterable, Literal, Sequence
+
+class Color(Enum):
+    RED = auto()
+    BLUE = auto()
+
+class Shape(Enum):
+    CIRCLE = auto()
+    TRIANGLE = auto()
+    SQUARE = auto()
+
+Pair = tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]
+
+def consume(pairs: Sequence[Pair]) -> None: ...
+def consume_iterable(pairs: Iterable[Pair]) -> None: ...
+def consume_list(pairs: list[Pair]) -> None: ...
+
+consume([(Color.BLUE, Shape.TRIANGLE)])
+consume([(Color.RED, Shape.CIRCLE), (Color.BLUE, Shape.TRIANGLE)])
+consume([(Color.BLUE, Shape.CIRCLE)])  # E: List item 0 has incompatible type "tuple[Color, Shape]"; expected "tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]"
+consume_iterable({(Color.BLUE, Shape.TRIANGLE)})
+consume_list([(Color.BLUE, Shape.TRIANGLE)])
+
+narrowed: Sequence[Pair]
+narrowed = [(Color.BLUE, Shape.TRIANGLE)]
+reveal_type(narrowed)  # N: Revealed type is "builtins.list[tuple[Literal[__main__.Color.RED], Literal[__main__.Shape.CIRCLE]] | tuple[Literal[__main__.Color.BLUE], Literal[__main__.Shape.TRIANGLE]]]"
+
+pairs = [(Color.BLUE, Shape.TRIANGLE)]
+pairs.append((Color.RED, Shape.SQUARE))
+[builtins fixtures/primitives.pyi]
+
+[case testInferenceContextSequenceOfLiteralCallbacks]
+from typing import Callable, Literal, Sequence
+
+Callback = Callable[[], Literal[1]] | Callable[[], Literal[2]]
+
+def consume(callbacks: Sequence[Callback]) -> None: ...
+
+consume([lambda: 1])
+
+values: Sequence[object]
+values = [1]
+reveal_type(values)  # N: Revealed type is "builtins.list[builtins.int]"
+[builtins fixtures/primitives.pyi]
