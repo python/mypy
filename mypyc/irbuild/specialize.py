@@ -213,6 +213,11 @@ Specializer = Callable[["IRBuilder", CallExpr, RefExpr], Value | None]
 # They take four arguments: the IRBuilder, the base expression (target object),
 # the list of argument expressions (positional arguments to the dunder), and the
 # context expression (e.g., IndexExpr) for error reporting.
+#
+# A specializer must return None before evaluating any expressions if it doesn't
+# apply, since the caller then evaluates them using the generic code path. A
+# __setitem__ specializer gets the assigned value as the last argument, and it must
+# evaluate it first, before the base and the index, to match Python semantics.
 DunderSpecializer = Callable[["IRBuilder", Expression, list[Expression], Expression], Value | None]
 
 # Dictionary containing all configured specializers.
@@ -1898,18 +1903,19 @@ def translate_bytes_writer_set_item(
     if len(args) != 2:
         return None
 
-    # Get the BytesWriter object
+    # Evaluate the value first, then the BytesWriter object and the index, as Python
+    # evaluates the rvalue of an assignment before the target.
+    value = builder.accept(args[1])
     obj = builder.accept(base_expr)
-
-    # Get the index and value arguments. Convert them before checking the index,
-    # since the conversions can call __index__, which can change the length or the
-    # buffer of the writer.
     index = builder.accept(args[0])
+
+    # Convert the index and value before checking the index, since the conversions
+    # can call __index__, which can change the length or the buffer of the writer.
     if is_int_rprimitive(index.type):
         index = coerce_int_index_to_int64(builder, index, ctx_expr.line)
     else:
         index = builder.coerce(index, int64_rprimitive, ctx_expr.line)
-    value = builder.coerce(builder.accept(args[1]), uint8_rprimitive, ctx_expr.line)
+    value = builder.coerce(value, uint8_rprimitive, ctx_expr.line)
 
     # Adjust the index (handle negative indices)
     adjusted_index = builder.primitive_op(
