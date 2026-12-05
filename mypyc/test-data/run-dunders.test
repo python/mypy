@@ -993,6 +993,88 @@ def test_unannotated_add_and_radd_2() -> None:
 
 # TODO: Inheritance
 
+[case testDundersNotImplementedWithDeclaredReturnType]
+from __future__ import annotations
+
+from typing import Any
+from testutil import assertRaises
+
+class C:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def __add__(self, x: object) -> C:
+        if isinstance(x, C):
+            return C(self.v + x.v)
+        return NotImplemented
+
+    def __rsub__(self, x: object) -> int:
+        if isinstance(x, int):
+            return x - self.v
+        return NotImplemented
+
+    def __iadd__(self, x: object) -> C:
+        if isinstance(x, int):
+            return C(self.v + x)
+        return NotImplemented
+
+    def __eq__(self, x: object) -> bool:
+        if isinstance(x, C):
+            return self.v == x.v
+        return NotImplemented
+
+    def __lt__(self, x: object) -> bool:
+        if isinstance(x, C):
+            return self.v < x.v
+        return NotImplemented
+
+class D:
+    def __radd__(self, x: object) -> C:
+        return C(42)
+
+    def __eq__(self, x: object) -> bool:
+        return isinstance(x, C)
+
+    def __gt__(self, x: object) -> bool:
+        return isinstance(x, C)
+
+def add(c: C, x: object) -> C:
+    return c + x
+
+def test_binary() -> None:
+    assert add(C(1), C(2)) == C(3)
+    assert add(C(1), D()) == C(42)
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'C' and 'int'"):
+        add(C(1), 1)
+    o: Any = C(1)
+    assert o.__add__(1) is NotImplemented
+
+def test_reverse() -> None:
+    assert 5 - C(2) == 3
+    with assertRaises(TypeError, "unsupported operand type(s) for -: 'str' and 'C'"):
+        "x" - C(2)
+
+def test_inplace() -> None:
+    c = C(1)
+    c += 2
+    assert c == C(3)
+    c += D()
+    assert c == C(42)
+    with assertRaises(TypeError, "unsupported operand type(s) for +=: 'C' and 'str'"):
+        c += "x"
+
+def test_compare() -> None:
+    c = C(1)
+    assert c == C(1)
+    assert c != C(2)
+    assert not (c == "x")
+    assert c != "x"
+    assert c == D()
+    assert c < C(2)
+    assert c < D()
+    with assertRaises(TypeError, "'<' not supported between instances of 'C' and 'int'"):
+        c < 1
+
 [case testDundersBinaryForwardOnlyNotImplemented]
 from typing import Any
 from testutil import assertRaises

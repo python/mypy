@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
-from mypy.nodes import ARG_STAR, ARG_STAR2, GDEF, ArgKind, FuncDef, RefExpr, SymbolNode, TypeInfo
+from mypy.nodes import (
+    ARG_STAR,
+    ARG_STAR2,
+    GDEF,
+    ArgKind,
+    FuncDef,
+    NameExpr,
+    RefExpr,
+    SymbolNode,
+    TypeInfo,
+)
+from mypy.sharedparse import BINARY_MAGIC_METHODS
+from mypy.traverser import all_return_statements
 from mypy.types import (
     AnyType,
     CallableType,
@@ -241,6 +253,15 @@ class Mapper:
             # However, it also prevents some optimizations.
             if fdef.name in ("__eq__", "__ne__", "__lt__", "__gt__", "__le__", "__ge__"):
                 ret = object_rprimitive
+
+        if fdef.name in BINARY_MAGIC_METHODS and any(
+            isinstance(s.expr, NameExpr) and s.expr.fullname == "builtins.NotImplemented"
+            for s in all_return_statements(fdef)
+        ):
+            # Like mypy, accept "return NotImplemented" whatever the declared return type.
+            # Converting it to that type would raise TypeError, instead of letting Python
+            # try the other operand.
+            ret = object_rprimitive
 
         return FuncSignature(args, ret)
 
