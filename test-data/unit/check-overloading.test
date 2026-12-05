@@ -5778,6 +5778,73 @@ reveal_type(f2(A()))  # N: Revealed type is "__main__.A"
 reveal_type(f2(C()))  # N: Revealed type is "__main__.A" \
     # E: Argument 1 to "f2" has incompatible type "C"; expected "A"
 
+[case testOverloadIfRedefinedWithDecoratorCrash]
+# Regression test for https://github.com/python/mypy/issues/22589
+# A decorated function defined under `if` and redefined later, also
+# decorated, used to crash in fix_function_overloads.
+import functools
+import sys
+
+if sys.version_info < (3, 9):
+    @functools.cache
+    def f() -> int:
+        return 1
+
+y = 0
+
+@functools.cache
+def f() -> int:
+    return 1
+
+z = 0
+[builtins fixtures/ops.pyi]
+
+[case testOverloadIfRedefinedWithDecoratorMissingError]
+# Regression test for https://github.com/python/mypy/issues/22589
+# The body of an unrelated `if` must not be dropped when a function
+# defined under `if` is redefined later with a decorator.
+import functools
+import sys
+
+if sys.version_info < (3, 9):
+    @functools.cache
+    def f() -> int:
+        return 1
+
+if True:
+    bad: int = "not an int"  # E: Incompatible types in assignment (expression has type "str", variable has type "int")
+
+@functools.cache
+def f() -> int:
+    return 1
+
+z = 0
+[builtins fixtures/ops.pyi]
+
+[case testOverloadIfRedefinedWithDecoratorFalsePositive]
+# Regression test for https://github.com/python/mypy/issues/22589
+# Names assigned in an unrelated `if`/`else` must stay defined when a
+# function defined under `if` is redefined later with a decorator.
+import functools
+import sys
+
+if sys.version_info < (3, 9):
+    @functools.cache
+    def f() -> int:
+        return 1
+
+if sys.platform == "win32":
+    SEP = "\\"
+else:
+    SEP = "/"
+
+@functools.cache
+def f() -> int:
+    return 1
+
+reveal_type(SEP)  # N: Revealed type is "builtins.str"
+[builtins fixtures/ops.pyi]
+
 [case testOverloadIfOldStyle]
 # flags: --always-false var_false --always-true var_true
 from typing import overload
