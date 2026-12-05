@@ -88,6 +88,12 @@ def meet_types(s: Type, t: Type) -> ProperType:
         # the below subtype check, so that extra_attrs will not get erased.
         if (s.extra_attrs or t.extra_attrs) and is_same_type(s, t):
             if s.extra_attrs and t.extra_attrs:
+                if (
+                    s.extra_attrs.mod_name
+                    and t.extra_attrs.mod_name
+                    and s.extra_attrs.mod_name != t.extra_attrs.mod_name
+                ):
+                    return UninhabitedType() if state.strict_optional else NoneType()
                 if len(s.extra_attrs.attrs) > len(t.extra_attrs.attrs):
                     # Return the one that has more precise information.
                     return s
