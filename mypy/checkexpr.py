@@ -4426,7 +4426,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             # This is the case even if the __add__ method is completely missing and the __radd__
             # method is defined.
 
-            variants_raw = [(op_name, left_op, left_type, right_expr)]
+            variants_raw = [(op_name, left_op, left_type, right_expr, False)]
         elif (
             (
                 # Checking (A implies B) using the logically equivalent (not A or B), where
@@ -4456,16 +4456,16 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             # __radd__ method of int if the LHS is a native int type.
 
             variants_raw = [
-                (rev_op_name, right_op, right_type, left_expr),
-                (op_name, left_op, left_type, right_expr),
+                (rev_op_name, right_op, right_type, left_expr, True),
+                (op_name, left_op, left_type, right_expr, False),
             ]
         else:
             # In all other cases, we do the usual thing and call __add__ first and
             # __radd__ second when doing "A() + B()".
 
             variants_raw = [
-                (op_name, left_op, left_type, right_expr),
-                (rev_op_name, right_op, right_type, left_expr),
+                (op_name, left_op, left_type, right_expr, False),
+                (rev_op_name, right_op, right_type, left_expr, True),
             ]
 
         # STEP 3:
@@ -4473,7 +4473,11 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         # all operator methods that are actually present, in the order that Python
         # attempts to invoke them.
 
-        variants = [(na, op, obj, arg) for (na, op, obj, arg) in variants_raw if op is not None]
+        variants = [
+            (na, op, obj, arg, is_reverse)
+            for (na, op, obj, arg, is_reverse) in variants_raw
+            if op is not None
+        ]
 
         # STEP 4:
         # We now try invoking each one. If an operation succeeds, end early and return
@@ -4482,9 +4486,17 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
 
         errors = []
         results = []
-        for name, method, obj, arg in variants:
+        for name, method, obj, arg, is_reverse in variants:
             with self.msg.filter_errors(save_filtered_errors=True) as local_errors:
-                result = self.check_method_call(name, obj, method, [arg], [ARG_POS], context)
+                if is_reverse:
+                    with self.msg.reverse_operator(
+                        context, operators.op_methods_to_symbols[op_name]
+                    ):
+                        result = self.check_method_call(
+                            name, obj, method, [arg], [ARG_POS], context
+                        )
+                else:
+                    result = self.check_method_call(name, obj, method, [arg], [ARG_POS], context)
             if local_errors.has_new_errors():
                 errors.append(local_errors.filtered_errors())
                 results.append(result)
