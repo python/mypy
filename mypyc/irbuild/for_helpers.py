@@ -781,14 +781,15 @@ class AssignmentCollector(TraverserVisitor):
         super().visit_mapping_pattern(o)
 
 
-def accept_loop_state(
+def accept_unaliased(
     builder: IRBuilder, expr: Expression, reassigned: AbstractSet[SymbolNode]
 ) -> Value:
-    """Evaluate the object to iterate over, or the end of a range.
+    """Evaluate an expression whose value is read again later.
 
-    Specialized loops read this value again on every iteration. If it's the register
-    of a local variable that the loop may assign to, copy it to a new register, since
-    the assignment must not affect the iteration (as in "for x in a: a = []").
+    If the value is the register of a local variable in "reassigned", copy it to a new
+    register, so that assigning to the variable doesn't change the value read later.
+    Examples are the iterable of a specialized loop ("for x in a: a = []") and the
+    subject of a match statement ("match x: case [x, y]: ...").
     """
     value = builder.accept(expr)
     if isinstance(value, Register):
@@ -817,7 +818,7 @@ def make_for_loop_generator(
     If "nested" is True, this is a nested iterator such as "e" in "enumerate(e)".
 
     "reassigned" contains the local variables that the loop may assign to
-    (see accept_loop_state).
+    (see accept_unaliased).
     """
 
     # Do an async loop if needed. async is always generic
@@ -832,7 +833,7 @@ def make_for_loop_generator(
     rtyp = builder.node_type(expr)
     if is_indexed_sequence_rprimitive(rtyp) or isinstance(rtyp, RVec):
         # Special case "for x in <seq>" for concrete sequence types.
-        expr_reg = accept_loop_state(builder, expr, reassigned)
+        expr_reg = accept_unaliased(builder, expr, reassigned)
         target_type = builder.get_sequence_type(expr)
 
         for_list = ForSequence(builder, index, body_block, loop_exit, line, nested)
@@ -841,7 +842,7 @@ def make_for_loop_generator(
 
     if is_dict_rprimitive(rtyp):
         # Special case "for k in <dict>".
-        expr_reg = accept_loop_state(builder, expr, reassigned)
+        expr_reg = accept_unaliased(builder, expr, reassigned)
         target_type = builder.get_dict_key_type(expr)
 
         for_dict = ForDictionaryKeys(builder, index, body_block, loop_exit, line, nested)
@@ -863,10 +864,10 @@ def make_for_loop_generator(
             # direction of comparison to do.
             if len(expr.args) == 1:
                 start_reg: Value = Integer(0)
-                end_reg = accept_loop_state(builder, expr.args[0], reassigned)
+                end_reg = accept_unaliased(builder, expr.args[0], reassigned)
             else:
                 start_reg = builder.accept(expr.args[0])
-                end_reg = accept_loop_state(builder, expr.args[1], reassigned)
+                end_reg = accept_unaliased(builder, expr.args[1], reassigned)
             if len(expr.args) == 3:
                 step = builder.extract_int(expr.args[2])
                 assert step is not None
@@ -912,7 +913,7 @@ def make_for_loop_generator(
             and is_indexed_sequence_rprimitive(builder.node_type(expr.args[0]))
         ):
             # Special case "for x in reversed(<list>)".
-            expr_reg = accept_loop_state(builder, expr.args[0], reassigned)
+            expr_reg = accept_unaliased(builder, expr.args[0], reassigned)
             target_type = builder.get_sequence_type(expr)
 
             for_list = ForSequence(builder, index, body_block, loop_exit, line, nested)
@@ -922,7 +923,7 @@ def make_for_loop_generator(
         # Special cases for dictionary iterator methods, like dict.items().
         rtype = builder.node_type(expr.callee.expr)
         if is_dict_rprimitive(rtype) and expr.callee.name in ("keys", "values", "items"):
-            expr_reg = accept_loop_state(builder, expr.callee.expr, reassigned)
+            expr_reg = accept_unaliased(builder, expr.callee.expr, reassigned)
             for_dict_type: type[ForGenerator] | None = None
             if expr.callee.name == "keys":
                 target_type = builder.get_dict_key_type(expr.callee.expr)

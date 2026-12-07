@@ -20,6 +20,7 @@ from mypy.types import Instance, LiteralType, TupleType, get_proper_type
 from mypyc.ir.ops import BasicBlock, LoadAddress, Value
 from mypyc.ir.rtypes import object_rprimitive
 from mypyc.irbuild.builder import IRBuilder
+from mypyc.irbuild.for_helpers import AssignmentCollector, accept_unaliased
 from mypyc.primitives.dict_ops import dict_copy, dict_del_item, supports_mapping_protocol
 from mypyc.primitives.generic_ops import generic_ssize_t_len_op
 from mypyc.primitives.list_ops import (
@@ -53,8 +54,6 @@ class MatchVisitor(TraverserVisitor):
     subject: Value
     match: MatchStmt
 
-    as_pattern: AsPattern | None = None
-
     def __init__(self, builder: IRBuilder, match_node: MatchStmt) -> None:
         self.builder = builder
 
@@ -63,7 +62,13 @@ class MatchVisitor(TraverserVisitor):
         self.final_block = BasicBlock()
 
         self.match = match_node
-        self.subject = builder.accept(match_node.subject)
+
+        assignments = AssignmentCollector()
+        for pattern, guard in zip(match_node.patterns, match_node.guards):
+            pattern.accept(assignments)
+            if guard is not None:
+                guard.accept(assignments)
+        self.subject = accept_unaliased(builder, match_node.subject, assignments.symbols)
 
     def build_match_body(self, index: int) -> None:
         self.builder.activate_block(self.code_block)
@@ -98,8 +103,6 @@ class MatchVisitor(TraverserVisitor):
 
         cond = self.builder.binary_op(self.subject, value, "==", pattern.expr.line)
 
-        self.bind_as_pattern(value)
-
         self.builder.add_bool_branch(cond, self.code_block, self.next_block)
 
     def visit_or_pattern(self, pattern: OrPattern) -> None:
@@ -110,11 +113,7 @@ class MatchVisitor(TraverserVisitor):
             self.code_block = BasicBlock()
             self.next_block = BasicBlock()
 
-            # Hack to ensure the as pattern is bound to each pattern in the
-            # "or" pattern, but not every subpattern
-            backup = self.as_pattern
             p.accept(self)
-            self.as_pattern = backup
 
             self.builder.activate_block(self.code_block)
             self.builder.goto(code_block)
@@ -138,8 +137,6 @@ class MatchVisitor(TraverserVisitor):
         )
 
         self.builder.add_bool_branch(cond, self.code_block, self.next_block)
-
-        self.bind_as_pattern(self.subject, new_block=True)
 
         if pattern.positionals:
             if pattern.class_ref.fullname in MATCHABLE_BUILTINS:
@@ -177,12 +174,13 @@ class MatchVisitor(TraverserVisitor):
 
     def visit_as_pattern(self, pattern: AsPattern) -> None:
         if pattern.pattern:
-            old_pattern = self.as_pattern
-            self.as_pattern = pattern
             pattern.pattern.accept(self)
-            self.as_pattern = old_pattern
 
-        elif pattern.name:
+            # Bind the name to the subject only once the subpattern has matched.
+            self.builder.activate_block(self.code_block)
+            self.code_block = BasicBlock()
+
+        if pattern.name:
             target = self.builder.get_assignment_target(pattern.name)
 
             self.builder.assign(target, self.subject, pattern.line)
@@ -306,20 +304,6 @@ class MatchVisitor(TraverserVisitor):
             self.builder.assign(target, rest, capture.line)
 
             self.builder.goto(self.code_block)
-
-    def bind_as_pattern(self, value: Value, new_block: bool = False) -> None:
-        if self.as_pattern and self.as_pattern.pattern and self.as_pattern.name:
-            if new_block:
-                self.builder.activate_block(self.code_block)
-                self.code_block = BasicBlock()
-
-            target = self.builder.get_assignment_target(self.as_pattern.name)
-            self.builder.assign(target, value, self.as_pattern.pattern.line)
-
-            self.as_pattern = None
-
-            if new_block:
-                self.builder.goto(self.code_block)
 
     @contextmanager
     def enter_subpattern(self, subject: Value) -> Generator[None]:
