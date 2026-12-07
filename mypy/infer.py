@@ -85,7 +85,8 @@ def infer_function_type_arguments(
         isinstance(formal := get_proper_type(parameter), UnionType)
         or (
             # arg has a Callable with return type as UnionType
-            isinstance(formal, CallableType) and isinstance(get_proper_type(formal.ret_type), UnionType)
+            isinstance(formal, CallableType)
+            and isinstance(get_proper_type(formal.ret_type), UnionType)
         )
         for parameter in callee_type.arg_types
     ):
