@@ -1072,6 +1072,26 @@ def test_bytes_formatting_2() -> None:
     aa = b'\xe4\xbd\xa0\xe5\xa5\xbd%b' % b'\xe4\xbd\xa0\xe5\xa5\xbd'
     assert aa == b'\xe4\xbd\xa0\xe5\xa5\xbd\xe4\xbd\xa0\xe5\xa5\xbd'
     assert aa.decode() == '你好你好'
+
+bytes_log: list[str] = []
+
+def logged_bytes(x: bytes, name: str) -> bytes:
+    bytes_log.append(name)
+    return x
+
+def logged_any(x: Any, name: str) -> Any:
+    bytes_log.append(name)
+    return x
+
+def test_bytes_formatting_unsupported_item_evaluated_once() -> None:
+    # An item that the fast path doesn't support causes a fallback to generic
+    # formatting. Items before it must not be evaluated twice.
+    bytes_log.clear()
+    assert b'%b %b' % (logged_bytes(b'x', 'a'), logged_any(b'y', 'b')) == b'x y'
+    assert bytes_log == ['a', 'b']
+    bytes_log.clear()
+    assert b'%b %d' % (logged_bytes(b'x', 'a'), logged_any(2, 'b')) == b'x 2'
+    assert bytes_log == ['a', 'b']
 [typing fixtures/typing-full.pyi]
 
 

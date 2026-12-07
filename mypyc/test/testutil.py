@@ -272,6 +272,7 @@ def infer_ir_build_options_from_test_name(name: str) -> CompilerOptions | None:
     options = CompilerOptions(
         strip_asserts="StripAssert" in name,
         strict_traceback_checks=True,
+        strict_accept_checks=True,
         target_python=infer_target_python_from_test_name(name),
     )
     if has_test_name_tag(name, "experimental"):

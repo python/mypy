@@ -8790,6 +8790,64 @@ def test_assignment_in_setattr() -> None:
     assert obj.attr == 1
     assert obj.assigned
 
+[case testObjectSetAttrEvaluatesArgumentsOnce]
+from mypy_extensions import mypyc_attr
+
+log: list[str] = []
+
+def obj_arg(o: object) -> object:
+    log.append("obj")
+    return o
+
+def name_arg(name: str) -> str:
+    log.append("name")
+    return name
+
+def value_arg() -> int:
+    log.append("value")
+    return 1
+
+@mypyc_attr(native_class=False)
+class Target:
+    pass
+
+class Native:
+    def __setattr__(self, key: str, val: object) -> None:
+        super().__setattr__(key, val)
+
+    def set(self, o: object) -> None:
+        object.__setattr__(obj_arg(o), name_arg("a"), value_arg())
+
+class Exc(Exception):
+    def set(self, o: object) -> None:
+        object.__setattr__(obj_arg(o), name_arg("a"), value_arg())
+
+@mypyc_attr(native_class=False)
+class NonNative:
+    def set(self, o: object) -> None:
+        object.__setattr__(obj_arg(o), name_arg("a"), value_arg())
+
+def test_native_class() -> None:
+    log.clear()
+    t = Target()
+    Native().set(t)
+    assert log == ["obj", "name", "value"]
+    assert getattr(t, "a") == 1
+
+def test_class_with_builtin_base() -> None:
+    log.clear()
+    t = Target()
+    Exc().set(t)
+    assert log == ["obj", "name", "value"]
+    assert getattr(t, "a") == 1
+
+def test_non_native_class() -> None:
+    log.clear()
+    t = Target()
+    NonNative().set(t)
+    assert log == ["obj", "name", "value"]
+    assert getattr(t, "a") == 1
+
 [case testDelAttrWithDeletableAttr]
 from testutil import assertRaises
 

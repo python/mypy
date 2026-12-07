@@ -157,6 +157,7 @@ from mypyc.irbuild.util import bytes_from_str, get_func_def, is_constant
 from mypyc.irbuild.vec import vec_set_item
 from mypyc.options import CompilerOptions
 from mypyc.primitives.dict_ops import dict_get_item_op, dict_set_item_op
+from mypyc.primitives.exc_ops import no_err_occurred_op
 from mypyc.primitives.generic_ops import iter_op, next_op, py_setattr_op
 from mypyc.primitives.list_ops import (
     list_get_item_int64_op,
@@ -253,6 +254,10 @@ class IRBuilder:
         # keep the names unique within the module
         self.generated_class_names: set[str] = set()
         self.options = options
+        # Nodes passed to accept() so far, if strict_accept_checks is enabled (test only)
+        self.accepted_nodes: set[Statement | Expression] | None = (
+            set() if options.strict_accept_checks else None
+        )
 
         # Keep track of the number of lambdas instantiated so we avoid name conflicts.
         self.lambda_counter = 0
@@ -350,18 +355,38 @@ class IRBuilder:
         self.builder.set_module(module_name, module_path)
 
     @overload
-    def accept(self, node: Expression, *, can_borrow: bool = False) -> Value: ...
+    def accept(
+        self, node: Expression, *, can_borrow: bool = False, allow_duplicate: bool = False
+    ) -> Value: ...
 
     @overload
-    def accept(self, node: Statement) -> None: ...
+    def accept(self, node: Statement, *, allow_duplicate: bool = False) -> None: ...
 
-    def accept(self, node: Statement | Expression, *, can_borrow: bool = False) -> Value | None:
+    def accept(
+        self,
+        node: Statement | Expression,
+        *,
+        can_borrow: bool = False,
+        allow_duplicate: bool = False,
+    ) -> Value | None:
         """Transform an expression or a statement.
 
         If can_borrow is true, prefer to generate a borrowed reference.
         Borrowed references are faster since they don't require reference count
         manipulation, but they are only safe to use in specific contexts.
+
+        If allow_duplicate is true, node may have been transformed before, since we
+        intentionally generate another copy of the code (only matters if
+        strict_accept_checks is enabled, see allow_duplicate_accepts()).
         """
+        if self.accepted_nodes is not None:
+            if allow_duplicate:
+                with self.allow_duplicate_accepts():
+                    if isinstance(node, Expression):
+                        return self.accept(node, can_borrow=can_borrow)
+                    self.accept(node)
+                    return None
+            self.check_not_accepted(node)
         with self.catch_errors(node.line):
             if isinstance(node, Expression):
                 self.expression_depth += 1
@@ -394,6 +419,31 @@ class IRBuilder:
                 except UnsupportedException:
                     pass
                 return None
+
+    @contextmanager
+    def allow_duplicate_accepts(self) -> Iterator[None]:
+        """Allow transforming nodes that were transformed before (strict_accept_checks).
+
+        Use this when intentionally generating another copy of some code, such as a
+        second version of a function. Nodes transformed in the block are still checked
+        against each other, so that a node evaluated twice within the copy is caught.
+        """
+        old = self.accepted_nodes
+        if old is not None:
+            self.accepted_nodes = set()
+        try:
+            yield
+        finally:
+            self.accepted_nodes = old
+
+    def check_not_accepted(self, node: Statement | Expression) -> None:
+        """Assert that node hasn't been transformed before (strict_accept_checks only)."""
+        assert self.accepted_nodes is not None
+        assert node not in self.accepted_nodes, (
+            f"{type(node).__name__} accepted twice "
+            f"({self.module_path}, line {node.line}), so it may be evaluated twice"
+        )
+        self.accepted_nodes.add(node)
 
     def flush_keep_alives(self, line: int, *, scope: int = KEEP_ALIVE_SHORT_LIVED) -> None:
         self.builder.flush_keep_alives(line, scope=scope)
@@ -1041,6 +1091,7 @@ class IRBuilder:
         self.add(Branch(ritem, error_block, ok_block, Branch.IS_ERROR))
 
         self.activate_block(error_block)
+        self.call_c(no_err_occurred_op, [], line)
         self.add(
             RaiseStandardError(RaiseStandardError.VALUE_ERROR, "not enough values to unpack", line)
         )
@@ -1067,6 +1118,8 @@ class IRBuilder:
             self.add(Branch(ritem, error_block, ok_block, Branch.IS_ERROR))
 
             self.activate_block(error_block)
+            # PyIter_Next returns NULL also if the iterator raised an exception
+            self.call_c(no_err_occurred_op, [], line)
             self.add(
                 RaiseStandardError(
                     RaiseStandardError.VALUE_ERROR, "not enough values to unpack", line
@@ -1121,6 +1174,7 @@ class IRBuilder:
             self.add(Unreachable())
 
             self.activate_block(ok_block)
+            self.call_c(no_err_occurred_op, [], line)
 
         for litem, ritem in zip(target.items, values):
             self.assign(litem, ritem, line)

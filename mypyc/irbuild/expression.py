@@ -556,14 +556,15 @@ def transform_call_expr(builder: IRBuilder, expr: CallExpr) -> Value:
         ):
             item_type = builder.type_to_rtype(analyzed.types[0])
             vec_type = RVec(item_type)
-            capacity = _get_vec_capacity(builder, expr)
             if len(expr.args) == 0 or (len(expr.args) == 1 and expr.arg_kinds == [ARG_NAMED]):
                 # vec[T]() or vec[T](capacity=N)
+                capacity = _get_vec_capacity(builder, expr)
                 return vec_create(builder.builder, vec_type, 0, expr.line, capacity=capacity)
             elif (len(expr.args) == 1 and expr.arg_kinds == [ARG_POS]) or (
                 len(expr.args) == 2 and expr.arg_kinds == [ARG_POS, ARG_NAMED]
             ):
                 # vec[T](items) or vec[T](items, capacity=N)
+                capacity = _get_vec_capacity(builder, expr)
                 return translate_vec_create_from_iterable(
                     builder, vec_type, expr.args[0], capacity=capacity
                 )
@@ -1072,25 +1073,34 @@ def try_gen_slice_op(builder: IRBuilder, base: Value, index: SliceExpr) -> Value
         end_type = int_rprimitive
 
     # Both begin and end index must be int (or missing).
-    if is_any_int(begin_type) and is_any_int(end_type):
-        if index.begin_index:
-            begin = builder.accept(index.begin_index)
-        else:
-            begin = builder.load_int(0)
-        if index.end_index:
-            end = builder.accept(index.end_index)
-        else:
-            # Replace missing end index with the largest short integer
-            # (a sequence can't be longer).
-            end = builder.load_int(MAX_SHORT_INT)
-        if isinstance(base.type, RVec):
-            return vec_slice(builder.builder, base, begin, end, index.line)
-        if is_bytearray_rprimitive(base.type):
-            return builder.primitive_op(bytearray_slice_op, [base, begin, end], index.line)
-        candidates = [list_slice_op, tuple_slice_op, str_slice_op, bytes_slice_op]
-        return builder.builder.matching_call_c(candidates, [base, begin, end], index.line)
+    if not (is_any_int(begin_type) and is_any_int(end_type)):
+        return None
 
-    return None
+    op = None
+    if not isinstance(base.type, RVec) and not is_bytearray_rprimitive(base.type):
+        op = builder.builder.find_matching_c_op(
+            [list_slice_op, tuple_slice_op, str_slice_op, bytes_slice_op],
+            [base.type, begin_type, end_type],
+        )
+        if op is None:
+            return None
+
+    if index.begin_index:
+        begin = builder.accept(index.begin_index)
+    else:
+        begin = builder.load_int(0)
+    if index.end_index:
+        end = builder.accept(index.end_index)
+    else:
+        # Replace missing end index with the largest short integer
+        # (a sequence can't be longer).
+        end = builder.load_int(MAX_SHORT_INT)
+    if isinstance(base.type, RVec):
+        return vec_slice(builder.builder, base, begin, end, index.line)
+    if is_bytearray_rprimitive(base.type):
+        return builder.primitive_op(bytearray_slice_op, [base, begin, end], index.line)
+    assert op is not None
+    return builder.call_c(op, [base, begin, end], index.line)
 
 
 def transform_conditional_expr(builder: IRBuilder, expr: ConditionalExpr) -> Value:
