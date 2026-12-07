@@ -78,7 +78,17 @@ def infer_function_type_arguments(
         # Combining extra constraints may shadow precise constraints by imprecise ones.
         if any(isinstance(v, ParamSpecType) for v in callee_type.variables):
             constraints = filter_imprecise_kinds(constraints)
-    if any(isinstance(get_proper_type(formal), UnionType) for formal in callee_type.arg_types):
+    # https://github.com/python/mypy/issues/22451
+    # To solve this, args as UnionTypes or arg of Callable with return type as UnionType handling is added
+    if any(
+        # args are UnionTypes
+        isinstance(formal := get_proper_type(parameter), UnionType)
+        or (
+            # arg has a Callable with return type as UnionType
+            isinstance(formal, CallableType) and isinstance(get_proper_type(formal.ret_type), UnionType)
+        )
+        for parameter in callee_type.arg_types
+    ):
         constraints.extend(
             _infer_union_constraints(
                 callee_type, arg_types, arg_kinds, formal_to_actual, constraints
@@ -122,6 +132,15 @@ def _infer_union_constraints(
             continue
         # Get the type of the argument mapped to this parameter
         actual = get_proper_type(arg_types[matches[0]])
+        if isinstance(formal, CallableType) and isinstance(actual, CallableType):
+            return_type = get_proper_type(formal.ret_type)
+            if not isinstance(return_type, UnionType):
+                continue
+            if actual.variables:
+                return []
+            # Callable returns supply lower bounds in the same direction as direct arguments.
+            formal = return_type
+            actual = get_proper_type(actual.ret_type)
         if not isinstance(formal, UnionType) or not isinstance(actual, Instance):
             return []
         # Checks if Union of TypeVars and some other non-TypeVars type,

@@ -937,6 +937,24 @@ def check_narrowing(x: object, y: object) -> None:
         reveal_type(y)  # N: Revealed type is "builtins.int"
 [builtins fixtures/list.pyi]
 
+[case testUnionOfTypeVarsInferenceInCallback]
+from typing import Callable, TypeVar, Union
+
+S = TypeVar('S')
+T = TypeVar('T')
+U = TypeVar('U')
+Result = Union[S, T]
+
+def g(f: Callable[..., S | T]) -> None: ...
+def with_parameter(f: Callable[[U], Result[S, T]]) -> None: ...
+def with_concrete_arm(f: Callable[..., S | T], other: Callable[..., S | int]) -> None: ...
+
+def f(x: int) -> int: return x
+
+g(f)
+with_parameter(f)
+with_concrete_arm(f, f)
+
 [case testCallableListJoinInference]
 from typing import Any, Callable
 
