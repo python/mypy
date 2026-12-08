@@ -4949,9 +4949,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 return self.nonliteral_tuple_index_helper(left_type, slic)
             stride = stride_raw
 
-        fallback = self.chk.named_generic_type(
-            "builtins.tuple", [AnyType(TypeOfAny.special_form)]
-        )
+        fallback = self.chk.named_generic_type("builtins.tuple", [AnyType(TypeOfAny.special_form)])
         items: list[Type] = []
         for b, e, s in itertools.product(begin, end, stride):
             if s == 0:
