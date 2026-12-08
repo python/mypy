@@ -17,9 +17,9 @@ m: object
 
 match m:
     case 1:
-        reveal_type(m)  # N: Revealed type is "Literal[1]"
+        reveal_type(m)  # N: Revealed type is "builtins.object"
     case 2:
-        reveal_type(m)  # N: Revealed type is "Literal[2]"
+        reveal_type(m)  # N: Revealed type is "builtins.object"
     case other:
         reveal_type(other)  # N: Revealed type is "builtins.object"
 
@@ -68,7 +68,7 @@ m: object
 
 match m:
     case b.b:
-        reveal_type(m)  # N: Revealed type is "builtins.int"
+        reveal_type(m)  # N: Revealed type is "builtins.object"
 [file b.py]
 b: int
 
@@ -139,7 +139,7 @@ m: Sequence[object]
 
 match m:
     case [1, True]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.int]"
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.object]"
 
 [case testMatchSequencePatternNarrowsOuter]
 # flags: --strict-equality --warn-unreachable
@@ -148,7 +148,7 @@ m: object
 
 match m:
     case [1, True]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.int]"
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.object]"
 
 [case testMatchSequencePatternAlreadyNarrowerInner]
 # flags: --strict-equality --warn-unreachable
@@ -166,7 +166,7 @@ m: Sequence[object]
 
 match m:
     case [1, True]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.int]"
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.object]"
 
 [case testMatchSequencePatternAlreadyNarrowerBoth]
 # flags: --strict-equality --warn-unreachable
@@ -184,7 +184,7 @@ m: Sequence[Sequence[object]]
 
 match m:
     case [[1], [True]]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.int]]"
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.object]]"
 
 [case testMatchNestedSequencePatternNarrowsOuter]
 # flags: --strict-equality --warn-unreachable
@@ -193,7 +193,7 @@ m: object
 
 match m:
     case [[1], [True]]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.int]]"
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.object]]"
 
 [case testMatchSequencePatternDoesntNarrowInvariant]
 # flags: --strict-equality --warn-unreachable
@@ -312,7 +312,7 @@ m: Tuple[object, object]
 
 match m:
     case [1, "str"]:
-        reveal_type(m)  # N: Revealed type is "tuple[Literal[1], Literal['str']]"
+        reveal_type(m)  # N: Revealed type is "tuple[builtins.object, Literal['str']]"
 [builtins fixtures/list.pyi]
 
 [case testMatchSequencePatternTupleStarred]
@@ -1616,7 +1616,7 @@ m: object
 
 match m:
     case 1 | 2 as n:
-        reveal_type(n)  # N: Revealed type is "Literal[1] | Literal[2]"
+        reveal_type(n)  # N: Revealed type is "builtins.object"
 
 [case testMatchAsPatternAlreadyNarrower]
 # flags: --strict-equality --warn-unreachable
@@ -1634,7 +1634,7 @@ m: object
 
 match m:
     case 1 | 2:
-        reveal_type(m)  # N: Revealed type is "Literal[1] | Literal[2]"
+        reveal_type(m)  # N: Revealed type is "builtins.object"
 
 [case testMatchOrPatternNarrowsStr]
 # flags: --strict-equality --warn-unreachable
@@ -1650,7 +1650,7 @@ m: object
 
 match m:
     case 1 | "foo":
-        reveal_type(m)  # N: Revealed type is "Literal[1] | Literal['foo']"
+        reveal_type(m)  # N: Revealed type is "builtins.object"
 
 [case testMatchOrPatternCapturesMissing]
 # flags: --strict-equality --warn-unreachable
@@ -4019,3 +4019,107 @@ def enum_then_dummy_class(arg: DummyClass | Literal[MyEnum.RELEVANT]):
         case _:
             pass  # E: Statement is unreachable
 [builtins fixtures/tuple.pyi]
+
+-- Equality narrowing of union subjects --
+
+[case testMatchLiteralPatternNarrowsUnionSubject]
+# flags: --strict-equality --warn-unreachable
+m: int | str
+
+match m:
+    case 1:
+        reveal_type(m)  # N: Revealed type is "Literal[1]"
+    case 2:
+        reveal_type(m)  # N: Revealed type is "Literal[2]"
+    case other:
+        reveal_type(other)  # N: Revealed type is "builtins.int | builtins.str"
+
+[case testMatchValuePatternNarrowsUnionSubject]
+# flags: --strict-equality --warn-unreachable
+import b
+m: int | str
+
+match m:
+    case b.b:
+        reveal_type(m)  # N: Revealed type is "builtins.int"
+[file b.py]
+b: int
+
+[case testMatchSequencePatternNarrowsInnerUnionItem]
+# flags: --strict-equality --warn-unreachable
+from typing import Sequence
+m: Sequence[int | str]
+
+match m:
+    case [1, True]:
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.int]"
+
+[case testMatchSequencePatternNarrowsOuterStr]
+# flags: --strict-equality --warn-unreachable
+from typing import Sequence
+m: object
+
+match m:
+    case ["a", "b"]:
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.str]"
+
+[case testMatchSequencePatternAlreadyNarrowerOuterUnionItem]
+# flags: --strict-equality --warn-unreachable
+from typing import Sequence
+m: Sequence[int | str]
+
+match m:
+    case [1, True]:
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.int]"
+
+[case testMatchNestedSequencePatternNarrowsInnerUnionItem]
+# flags: --strict-equality --warn-unreachable
+from typing import Sequence
+m: Sequence[Sequence[int | str]]
+
+match m:
+    case [[1], [True]]:
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.int]]"
+
+[case testMatchNestedSequencePatternNarrowsOuterStr]
+# flags: --strict-equality --warn-unreachable
+from typing import Sequence
+m: object
+
+match m:
+    case [["a"], ["b"]]:
+        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.str]]"
+
+[case testMatchSequencePatternTupleNarrowsUnionItem]
+# flags: --strict-equality --warn-unreachable
+from typing import Tuple
+m: Tuple[int | str, object]
+
+match m:
+    case [1, "str"]:
+        reveal_type(m)  # N: Revealed type is "tuple[Literal[1], Literal['str']]"
+[builtins fixtures/list.pyi]
+
+[case testMatchAsPatternCapturesOrUnionSubject]
+# flags: --strict-equality --warn-unreachable
+m: int | str
+
+match m:
+    case 1 | 2 as n:
+        reveal_type(n)  # N: Revealed type is "Literal[1] | Literal[2]"
+
+[case testMatchOrPatternNarrowsUnionSubject]
+# flags: --strict-equality --warn-unreachable
+m: int | str
+
+match m:
+    case 1 | 2:
+        reveal_type(m)  # N: Revealed type is "Literal[1] | Literal[2]"
+
+[case testMatchOrPatternNarrowsUnionUnionSubject]
+# flags: --strict-equality --warn-unreachable
+m: int | str
+
+match m:
+    case 1 | "foo":
+        reveal_type(m)  # N: Revealed type is "Literal[1] | Literal['foo']"

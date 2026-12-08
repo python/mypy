@@ -9968,6 +9968,13 @@ CLOSED_VALUE_EQUALITY_DOMAINS: Final = {
 
 VALUE_EQUALITY_DOMAINS: Final = {**OPEN_VALUE_EQUALITY_DOMAINS, **CLOSED_VALUE_EQUALITY_DOMAINS}
 
+# values in these domains can also equal unrelated types (1 == Decimal(1),
+# memoryview(b"a") == array("b", [97])), so x == 1 doesn't make x an int.
+# Not true for str: a str only equals str instances.
+CROSS_TYPE_VALUE_EQUALITY_DOMAIN_NAMES: Final = frozenset(
+    {"builtins.numeric", "builtins.bytes", "typing.Mapping", "typing.AbstractSet"}
+)
+
 
 class EqualityDomainInfo:
     def __init__(self, type_names: set[str], enum_type_names: set[str]) -> None:
@@ -10015,9 +10022,14 @@ def is_equality_ambiguous_for_narrowing(left: Type, right: Type) -> bool:
     left_info = equality_value_info(left)
     right_info = equality_value_info(right)
 
+    if is_wider_than_cross_type_equality_domain(
+        left, left_info, right, right_info
+    ) or is_wider_than_cross_type_equality_domain(right, right_info, left, left_info):
+        return True
+
     if left_info.is_top or right_info.is_top:
-        # Only open-domain enum values can make a top-like type ambiguous.
-        # Closed domains can be narrowed to their complete known set instead.
+        # Other domains were handled above; a top type can still hold the plain value
+        # of a str enum (object == StrEnum.A may be "a").
         other_info = right_info if left_info.is_top else left_info
         return any(
             domain in OPEN_VALUE_EQUALITY_DOMAIN_NAMES and domain_info.enum_type_names
@@ -10049,6 +10061,21 @@ def is_equality_ambiguous_for_narrowing(left: Type, right: Type) -> bool:
             return True
 
     return False
+
+
+def is_wider_than_cross_type_equality_domain(
+    t: Type, info: EqualityValueInfo, other: Type, other_info: EqualityValueInfo
+) -> bool:
+    """Can t hold a value outside other's domain that still equals it?
+
+    E.g. object or SupportsIndex can hold 1.0, which equals 1.
+    """
+    if not any(
+        domain in CROSS_TYPE_VALUE_EQUALITY_DOMAIN_NAMES and domain not in info.domains
+        for domain in other_info.domains
+    ):
+        return False
+    return info.is_top or is_overlapping_types(t, other)
 
 
 def equality_value_info(t: Type) -> EqualityValueInfo:

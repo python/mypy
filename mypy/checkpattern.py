@@ -320,6 +320,14 @@ class PatternChecker(PatternVisitor[PatternType]):
         elif isinstance(current_type, Instance) and self.chk.type_is_iterable(current_type):
             inner_type = self.chk.iterable_item_type(current_type, o)
             inner_types = [inner_type] * len(o.patterns)
+        elif (
+            isinstance(current_type, TypeVarType)
+            and isinstance(bound := get_proper_type(current_type.upper_bound), Instance)
+            and self.chk.type_is_iterable(bound)
+        ):
+            # Use the bound's item type, so [1, 2] can narrow items to int.
+            inner_type = self.chk.iterable_item_type(bound, o)
+            inner_types = [inner_type] * len(o.patterns)
         else:
             inner_type = self.chk.named_type("builtins.object")
             inner_types = [inner_type] * len(o.patterns)

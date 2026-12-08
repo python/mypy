@@ -2614,7 +2614,7 @@ class BE(bytes, Enum):
 
 def f1(x: object) -> None:
     if x == BE.A:
-        reveal_type(x)  # N: Revealed type is "Literal[__main__.BE.A]"
+        reveal_type(x)  # N: Revealed type is "builtins.object"
     else:
         reveal_type(x)  # N: Revealed type is "builtins.object"
 
@@ -4017,6 +4017,70 @@ def f7(number: float, x: Custom | int):
         reveal_type(x)  # N: Revealed type is "__main__.Custom | builtins.int"
 [builtins fixtures/primitives.pyi]
 
+[case testNarrowingEqualityObjectAgainstMultiTypeValueDomain]
+# flags: --strict-equality --warn-unreachable
+# 1 == 1.0 == True and b"a" == bytearray(b"a"), so no narrowing.
+def f(x: object, i: int, fl: float) -> None:
+    if x == 1:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    if x == 1.0:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    if x == True:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    if x == i:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    if x == fl:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    if x == b"a":
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    if 1 == x:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    if x != 1:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+    else:
+        reveal_type(x)  # N: Revealed type is "builtins.object"
+[builtins fixtures/primitives.pyi]
+
+[case testNarrowingEqualityWideTypeAgainstMultiTypeValueDomain]
+# flags: --strict-equality --warn-unreachable
+from typing import Literal, Protocol, Sequence
+
+class SupportsBool(Protocol):
+    def __bool__(self) -> bool: ...
+
+# Could be a bytearray / float equal to the value.
+def wide(s: Sequence[int], n: SupportsBool) -> None:
+    if s == b"a":
+        reveal_type(s)  # N: Revealed type is "typing.Sequence[builtins.int]"
+    if n == 1:
+        reveal_type(n)  # N: Revealed type is "__main__.SupportsBool"
+
+# Still narrows here.
+def narrow(lit: Literal[1, 2] | None, i_s: int | str, s: str, o: object) -> None:
+    if lit == 1:
+        reveal_type(lit)  # N: Revealed type is "Literal[1]"
+    else:
+        reveal_type(lit)  # N: Revealed type is "Literal[2] | None"
+    if i_s == 1:
+        reveal_type(i_s)  # N: Revealed type is "builtins.int"
+    if s == 1:  # E: Non-overlapping equality check (left operand type: "str", right operand type: "Literal[1]")
+        reveal_type(s)  # E: Statement is unreachable
+    if o == "a":
+        reveal_type(o)  # N: Revealed type is "Literal['a']?"
+[builtins fixtures/primitives.pyi]
+
+[case testNarrowingMatchValuePatternObjectAgainstMultiTypeValueDomain_python3_10]
+# flags: --strict-equality --warn-unreachable
+def f(x: object) -> None:
+    match x:
+        case 1:
+            reveal_type(x)  # N: Revealed type is "builtins.object"
+        case b"a":
+            reveal_type(x)  # N: Revealed type is "builtins.object"
+        case 1 as y:
+            reveal_type(y)  # N: Revealed type is "builtins.object"
+[builtins fixtures/primitives.pyi]
+
 [case testNarrowingAnyNegativeIntersection-xfail]
 # flags: --strict-equality --warn-unreachable
 # https://github.com/python/mypy/issues/20597
@@ -4083,9 +4147,9 @@ def main(
         reveal_type(v_memoryview)  # N: Revealed type is "builtins.memoryview"
 
     if v_object == v_bytes:
-        reveal_type(v_object)  # N: Revealed type is "builtins.bytes"
+        reveal_type(v_object)  # N: Revealed type is "builtins.object"
     if v_object == b"asdf":
-        reveal_type(v_object)  # N: Revealed type is "Literal[b'asdf']?"
+        reveal_type(v_object)  # N: Revealed type is "builtins.object"
     if v_any == v_bytes:
         reveal_type(v_any)  # N: Revealed type is "Any"
     if v_any == b"asdf":
@@ -4129,9 +4193,9 @@ def main(
         reveal_type(v_memoryview)  # N: Revealed type is "builtins.memoryview"
 
     if v_object == v_bytes:
-        reveal_type(v_object)  # N: Revealed type is "builtins.bytes"
+        reveal_type(v_object)  # N: Revealed type is "builtins.object"
     if v_object == b"asdf":
-        reveal_type(v_object)  # N: Revealed type is "Literal[b'asdf']?"
+        reveal_type(v_object)  # N: Revealed type is "builtins.object"
     if v_any == v_bytes:
         reveal_type(v_any)  # N: Revealed type is "Any"
     if v_any == b"asdf":
@@ -4190,14 +4254,14 @@ def f1(whatever: object, uid: UserId):
     # The general principle is that we should not be able to produce a value of NewType
     # without there being explicit wrapping somewhere
     if whatever == uid:
-        reveal_type(whatever)  # N: Revealed type is "builtins.int"
+        reveal_type(whatever)  # N: Revealed type is "builtins.object"
         reveal_type(uid)  # N: Revealed type is "__main__.UserId"
 
 class Other: ...
 
 def f2(whatever: object, uid: UserId | Other):
     if whatever == uid:
-        reveal_type(whatever)  # N: Revealed type is "builtins.int | __main__.Other"
+        reveal_type(whatever)  # N: Revealed type is "builtins.object"
         reveal_type(uid)  # N: Revealed type is "__main__.UserId | __main__.Other"
 [builtins fixtures/primitives.pyi]
 
