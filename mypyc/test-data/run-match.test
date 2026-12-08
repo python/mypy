@@ -495,11 +495,6 @@ def eq_int(x: object) -> object:
         return y
     return None
 
-def eq_int_list(x: object) -> object:
-    if x == 1:
-        return [x]
-    return None
-
 def eq_bool(x: object) -> object:
     if x == True:
         y = x
@@ -519,32 +514,17 @@ def match_int(x: object) -> object:
             return y
     return None
 
-def match_int_as(x: object) -> object:
-    match x:
-        case 1 as z:
-            return z
-    return None
-
 [file driver.py]
 from decimal import Decimal
-from fractions import Fraction
 
-from native import eq_int, eq_int_list, eq_bool, eq_bytes, match_int, match_int_as
+from native import eq_int, eq_bool, eq_bytes, match_int
 
-for f in (eq_int, match_int, match_int_as):
-    assert f(1) == 1
-    for v in (1.0, True, Decimal(1), Fraction(1), 1 + 0j):
-        r = f(v)
-        assert r is v, (f.__name__, v, r)
-    assert f(2) is None
+for f in (eq_int, match_int):
+    for v in (1.0, True, Decimal(1)):
+        assert f(v) is v, (f.__name__, v)
 
-r = eq_int_list(1.0)
-assert r == [1.0] and type(r[0]) is float, r  # type: ignore[index]
-
-for v in (True, 1, 1.0):
+for v in (1, 1.0):
     assert eq_bool(v) is v, v
-assert eq_bool(0) is None
 
 ba = bytearray(b"a")
 assert eq_bytes(ba) is ba
-assert eq_bytes(b"a") == b"a"

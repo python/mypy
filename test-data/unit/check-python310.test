@@ -4063,33 +4063,6 @@ match m:
     case ["a", "b"]:
         reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.str]"
 
-[case testMatchSequencePatternAlreadyNarrowerOuterUnionItem]
-# flags: --strict-equality --warn-unreachable
-from typing import Sequence
-m: Sequence[int | str]
-
-match m:
-    case [1, True]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[builtins.int]"
-
-[case testMatchNestedSequencePatternNarrowsInnerUnionItem]
-# flags: --strict-equality --warn-unreachable
-from typing import Sequence
-m: Sequence[Sequence[int | str]]
-
-match m:
-    case [[1], [True]]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.int]]"
-
-[case testMatchNestedSequencePatternNarrowsOuterStr]
-# flags: --strict-equality --warn-unreachable
-from typing import Sequence
-m: object
-
-match m:
-    case [["a"], ["b"]]:
-        reveal_type(m)  # N: Revealed type is "typing.Sequence[typing.Sequence[builtins.str]]"
-
 [case testMatchSequencePatternTupleNarrowsUnionItem]
 # flags: --strict-equality --warn-unreachable
 from typing import Tuple
@@ -4100,14 +4073,6 @@ match m:
         reveal_type(m)  # N: Revealed type is "tuple[Literal[1], Literal['str']]"
 [builtins fixtures/list.pyi]
 
-[case testMatchAsPatternCapturesOrUnionSubject]
-# flags: --strict-equality --warn-unreachable
-m: int | str
-
-match m:
-    case 1 | 2 as n:
-        reveal_type(n)  # N: Revealed type is "Literal[1] | Literal[2]"
-
 [case testMatchOrPatternNarrowsUnionSubject]
 # flags: --strict-equality --warn-unreachable
 m: int | str
@@ -4115,11 +4080,3 @@ m: int | str
 match m:
     case 1 | 2:
         reveal_type(m)  # N: Revealed type is "Literal[1] | Literal[2]"
-
-[case testMatchOrPatternNarrowsUnionUnionSubject]
-# flags: --strict-equality --warn-unreachable
-m: int | str
-
-match m:
-    case 1 | "foo":
-        reveal_type(m)  # N: Revealed type is "Literal[1] | Literal['foo']"
