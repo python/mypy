@@ -3790,8 +3790,10 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
     def concat_tuples(self, left: TupleType, right: TupleType) -> TupleType:
         """Concatenate two fixed length tuples."""
         assert not (find_unpack_in_list(left.items) and find_unpack_in_list(right.items))
+        item_type = AnyType(TypeOfAny.special_form)
         return TupleType(
-            items=left.items + right.items, fallback=self.named_type("builtins.tuple")
+            items=left.items + right.items,
+            fallback=self.chk.named_generic_type("builtins.tuple", [item_type]),
         )
 
     def visit_int_expr(self, e: IntExpr) -> Type:
@@ -4947,13 +4949,16 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 return self.nonliteral_tuple_index_helper(left_type, slic)
             stride = stride_raw
 
+        fallback = self.chk.named_generic_type(
+            "builtins.tuple", [AnyType(TypeOfAny.special_form)]
+        )
         items: list[Type] = []
         for b, e, s in itertools.product(begin, end, stride):
             if s == 0:
                 self.chk.fail("Slice step cannot be zero", slic)
-                items.append(self.named_type("builtins.tuple"))
+                items.append(fallback)
                 continue
-            item = left_type.slice(b, e, s, fallback=self.named_type("builtins.tuple"))
+            item = left_type.slice(b, e, s, fallback=fallback)
             if item is None:
                 left_variadic = get_variadic_item(left_type)
                 if left_variadic is not None:
