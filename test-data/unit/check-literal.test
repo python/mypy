@@ -3164,3 +3164,24 @@ bar: Literal[
 ]
 reveal_type(bar)  # N: Revealed type is "Literal['duration[s][pyarrow]'] | Literal['duration[ms][pyarrow]']"
 [builtins fixtures/primitives.pyi]
+
+[case testLiteralAliasDunderArgs]
+from typing import Literal, Union, Optional
+
+Key = Literal["a", "b", "c"]
+Single = Literal["a"]
+U = Union[int, str]
+O = Optional[int]
+reveal_type(Key.__args__)  # N: Revealed type is "builtins.tuple[Any, ...]"
+reveal_type(Single.__args__)  # N: Revealed type is "builtins.tuple[Any, ...]"
+reveal_type(U.__args__)  # N: Revealed type is "builtins.tuple[Any, ...]"
+reveal_type(O.__args__)  # N: Revealed type is "builtins.tuple[Any, ...]"
+Literal.__args__  # E: "<typing special form>" has no attribute "__args__"
+Key.__origin__  # E: "<typing special form>" has no attribute "__origin__"
+
+def f(k: Key) -> None: ...
+for key in Key.__args__:
+    reveal_type(key)  # N: Revealed type is "Any"
+    f(key)
+[builtins fixtures/for.pyi]
+[typing fixtures/typing-full.pyi]

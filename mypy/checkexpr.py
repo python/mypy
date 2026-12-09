@@ -5286,7 +5286,15 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             if alias_definition:
                 return AnyType(TypeOfAny.special_form)
             # The _SpecialForm type can be used in some runtime contexts (e.g. it may have __or__).
-            return self.named_type("typing._SpecialForm")
+            special_form = self.named_type("typing._SpecialForm")
+            if isinstance(item, (LiteralType, UnionType)):
+                # At runtime, Literal[...] and Union[...] are generic aliases with __args__.
+                args_type = self.chk.named_generic_type(
+                    "builtins.tuple", [AnyType(TypeOfAny.special_form)]
+                )
+                special_form = special_form.copy_modified()
+                special_form.extra_attrs = ExtraAttrs({"__args__": args_type}, {"__args__"})
+            return special_form
 
     def split_for_callable(
         self, t: CallableType, args: Sequence[Type], ctx: Context
