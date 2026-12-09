@@ -4534,9 +4534,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             and variants[0][0] == rev_op_name
             and rev_symbol != orig_symbol
             and len(errors[0]) == 1
-            and errors[0][0].message.startswith(
-                f"Unsupported operand types for {rev_symbol} "
-            )
+            and errors[0][0].message.startswith(f"Unsupported operand types for {rev_symbol} ")
         ):
             self.msg.unsupported_operand_types(orig_symbol, right_type, left_type, context)
         else:
