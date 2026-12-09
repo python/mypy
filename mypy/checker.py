@@ -263,6 +263,7 @@ from mypy.typeops import (
 )
 from mypy.types import (
     ANY_STRATEGY,
+    ASSERT_NEVER_NAMES,
     MYPYC_NATIVE_INT_NAMES,
     NOT_IMPLEMENTED_TYPE_NAMES,
     OVERLOAD_NAMES,
@@ -612,25 +613,21 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     reported_unreachable = False
                     for d in self.tree.defs:
                         if self.binder.is_unreachable():
-                            finish = False
                             if not marked_unreachable:
                                 self.mark_unreachable(self.tree.defs, after=d)
                                 marked_unreachable = True
-                            if not self.should_report_unreachable_issues():
-                                finish = True
+                            if not self.options.check_unreachable:
+                                # assert_never() is expected in unreachable code, so
+                                # still check it for call-arg errors (see visit_block).
+                                self.check_assert_never_in_unreachable(d)
                             if (
-                                not finish
+                                self.should_report_unreachable_issues()
                                 and not reported_unreachable
                                 and not self.is_noop_for_reachability(d)
                             ):
                                 self.msg.unreachable_statement(d)
                                 self.binder.suppress_unreachable_warnings()
-                                finish = True
                                 reported_unreachable = True
-
-                            if finish and not self.options.check_unreachable:
-                                break
-
                             if not self.options.check_unreachable:
                                 continue
 
@@ -3363,25 +3360,23 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         reported_unreachable = False
         for s in b.body:
             if self.binder.is_unreachable():
-                finish = False
                 if self.scope.top_level_function() is None and not marked_unreachable:
                     self.mark_unreachable(b.body, after=s)
                     marked_unreachable = True
-                if not self.should_report_unreachable_issues():
-                    finish = True
+                if not self.options.check_unreachable:
+                    # assert_never() is expected in unreachable code (for example,
+                    # in the else branch of an exhaustive check), so still check
+                    # it for call-arg errors such as a wrong number of arguments,
+                    # even though other unreachable code is not type checked.
+                    self.check_assert_never_in_unreachable(s)
                 if (
-                    not finish
+                    self.should_report_unreachable_issues()
                     and not reported_unreachable
                     and not self.is_noop_for_reachability(s)
                 ):
                     self.msg.unreachable_statement(s)
                     self.binder.suppress_unreachable_warnings()
-                    finish = True
                     reported_unreachable = True
-
-                if finish and not self.options.check_unreachable:
-                    break
-
                 if not self.options.check_unreachable:
                     continue
 
@@ -3424,6 +3419,43 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 if isinstance(typ, UninhabitedType):
                     return True
         return False
+
+    def check_assert_never_in_unreachable(self, s: Statement) -> None:
+        """Report call-arg errors for assert_never() calls in unreachable code.
+
+        Other errors in unreachable code are suppressed, including errors in
+        the argument to assert_never(), since the argument is expected to have
+        type Never. Only call-arg errors for the assert_never() call itself,
+        such as a wrong number of arguments, are reported.
+        """
+        if self.current_node_deferred:
+            return
+        visitor = AssertNeverCallVisitor()
+        s.accept(visitor)
+        for call in visitor.calls:
+
+            def keep_call_arg_error(file: str, info: ErrorInfo, call: CallExpr = call) -> bool:
+                # Return True to filter out the error. Keep only call-arg
+                # errors (and their notes) for this assert_never() call, not
+                # for any nested calls in its arguments.
+                if info.code == codes.CALL_ARG and (info.line, info.column) == (
+                    call.line,
+                    call.column,
+                ):
+                    return False
+                parent = info.parent_error
+                if (
+                    parent is not None
+                    and parent.code == codes.CALL_ARG
+                    and (parent.line, parent.column) == (call.line, call.column)
+                ):
+                    return False
+                return True
+
+            with self.expr_checker.msg.filter_errors(
+                filter_errors=keep_call_arg_error, filter_revealed_type=True
+            ):
+                self.expr_checker.accept(call, allow_none_return=True, always_allow_any=True)
 
     def visit_assignment_stmt(self, s: AssignmentStmt) -> None:
         """Type check an assignment statement.
@@ -9879,6 +9911,35 @@ def find_last_var_assignment_line(n: Node, v: Var) -> int:
     visitor = VarAssignVisitor(v)
     n.accept(visitor)
     return visitor.last_line
+
+
+class AssertNeverCallVisitor(TraverserVisitor):
+    """Collect assert_never() calls, without descending into nested scopes."""
+
+    def __init__(self) -> None:
+        self.calls: list[CallExpr] = []
+
+    def visit_call_expr(self, o: CallExpr) -> None:
+        if isinstance(o.callee, RefExpr) and o.callee.fullname in ASSERT_NEVER_NAMES:
+            self.calls.append(o)
+        o.callee.accept(self)
+        for arg in o.args:
+            arg.accept(self)
+
+    def visit_func_def(self, o: FuncDef) -> None:
+        pass
+
+    def visit_overloaded_func_def(self, o: OverloadedFuncDef) -> None:
+        pass
+
+    def visit_class_def(self, o: ClassDef) -> None:
+        pass
+
+    def visit_decorator(self, o: Decorator) -> None:
+        pass
+
+    def visit_lambda_expr(self, o: LambdaExpr) -> None:
+        pass
 
 
 class VarAssignVisitor(TraverserVisitor):
