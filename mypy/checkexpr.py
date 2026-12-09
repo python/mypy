@@ -573,11 +573,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                         self.msg.cannot_use_function_with_type(e.callee.name, "TypedDict", e)
                     elif typ.node.is_newtype:
                         self.msg.cannot_use_function_with_type(e.callee.name, "NewType", e)
-        if (
-            isinstance(e.callee, NameExpr)
-            and e.callee.name == "issubclass"
-            and len(e.args) == 2
-        ):
+        if isinstance(e.callee, NameExpr) and e.callee.name == "issubclass" and len(e.args) == 2:
             # The first argument of issubclass() must be a class (or a tuple
             # of classes). A NewType is not a class, so flag it here just like
             # a NewType passed as the second argument above.
