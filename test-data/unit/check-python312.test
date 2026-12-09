@@ -1897,6 +1897,13 @@ reveal_type(z)  # N: Revealed type is "builtins.int"
 reveal_type(zz)  # N: Revealed type is "builtins.str"
 [builtins fixtures/tuple.pyi]
 
+[case testPEP695TypeAliasAndAnnotatedBadOneArg]
+from typing_extensions import Annotated
+type A = Annotated[int]  # E: Annotated[...] must have exactly one type argument and at least one annotation
+x: A
+reveal_type(x)  # N: Revealed type is "Any"
+[builtins fixtures/tuple.pyi]
+
 [case testPEP695NestedGenericClass1]
 class C[T]:
     def f(self) -> T: ...
