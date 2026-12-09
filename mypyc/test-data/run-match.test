@@ -486,3 +486,114 @@ assert f(VirtualKey()) == 1
 assert f(GetItemRaises(a=3)) == 3
 with assertRaises(RuntimeError, "get"):
     f(GetRaises(a=1))
+
+[case testClassPatternInheritedMatchArgs_python3_10]
+from dataclasses import dataclass
+
+from mypy_extensions import mypyc_attr
+
+@dataclass
+class DataBase:
+    x: int
+    y: str
+
+class DataSub(DataBase):
+    pass
+
+class DataSubSub(DataSub):
+    pass
+
+class PlainBase:
+    __match_args__ = ("a", "b")
+
+    def __init__(self, a: int, b: int) -> None:
+        self.a = a
+        self.b = b
+
+class PlainSub(PlainBase):
+    pass
+
+@dataclass
+class DataExtended(DataSub):
+    z: int
+
+@mypyc_attr(native_class=False)
+class MyStr(str):
+    pass
+
+@mypyc_attr(native_class=False)
+class MyInt(int):
+    pass
+
+@mypyc_attr(native_class=False)
+class MyStrWithArgs(str):
+    __match_args__ = ("upper_name",)
+
+    @property
+    def upper_name(self) -> str:
+        return self.upper()
+
+def match_data_sub(v: object) -> object:
+    match v:
+        case DataSub(x, y):
+            return (x, y)
+    return None
+
+def match_data_sub_sub(v: object) -> object:
+    match v:
+        case DataSubSub(x):
+            return x
+    return None
+
+def match_plain_sub(v: object) -> object:
+    match v:
+        case PlainSub(a, b):
+            return (a, b)
+    return None
+
+def match_data_extended(v: object) -> object:
+    match v:
+        case DataExtended(x, y, z):
+            return (x, y, z)
+    return None
+
+def match_my_str(v: object) -> object:
+    match v:
+        case MyStr(s):
+            return s
+    return None
+
+def match_my_int(v: object) -> object:
+    match v:
+        case MyInt(1 as n):
+            return n
+    return None
+
+def match_my_str_with_args(v: object) -> object:
+    match v:
+        case MyStrWithArgs(s):
+            return s
+    return None
+
+def test_dataclass_subclass() -> None:
+    assert match_data_sub(DataSub(1, "a")) == (1, "a")
+    assert match_data_sub(DataSubSub(2, "b")) == (2, "b")
+    assert match_data_sub(DataBase(1, "a")) is None
+    assert match_data_sub_sub(DataSubSub(3, "c")) == 3
+    assert match_data_sub_sub(DataSub(3, "c")) is None
+    assert match_data_extended(DataExtended(4, "d", 5)) == (4, "d", 5)
+
+def test_plain_subclass() -> None:
+    assert match_plain_sub(PlainSub(1, 2)) == (1, 2)
+    assert match_plain_sub(PlainBase(1, 2)) is None
+
+def test_builtin_subclass_self_match() -> None:
+    s = MyStr("hello")
+    assert match_my_str(s) is s
+    assert match_my_str("hello") is None
+    assert match_my_int(MyInt(1)) == 1
+    assert match_my_int(MyInt(2)) is None
+    assert match_my_int(1) is None
+
+def test_builtin_subclass_with_match_args() -> None:
+    assert match_my_str_with_args(MyStrWithArgs("abc")) == "ABC"
