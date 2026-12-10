@@ -18,7 +18,7 @@ from mypy_extensions import i64
 
 orjson: Any
 try:
-    import orjson  # type: ignore[import-not-found, no-redef, unused-ignore]
+    import meteorjson as orjson  # type: ignore[import-not-found, no-redef, unused-ignore]
 except ImportError:
     orjson = None
 
