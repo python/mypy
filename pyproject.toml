@@ -68,7 +68,7 @@ dmypy = ["psutil>=4.0"]
 mypyc = ["setuptools>=50"]
 reports = ["lxml"]
 install-types = ["pip"]
-faster-cache = ["orjson"]
+faster-cache = ["meteorjson"]
 native-parser = []
 
 [project.urls]
