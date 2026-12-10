@@ -343,7 +343,10 @@ def map_explicit_type_to_class(explicit: Instance, info: TypeInfo) -> Instance |
 
     if not info.has_base(explicit.type.fullname):
         return None
-    template = map_instance_to_supertype(fill_typevars(info), explicit.type)
+    filled = fill_typevars(info)
+    if isinstance(filled, TupleType):
+        filled = tuple_fallback(filled)
+    template = map_instance_to_supertype(filled, explicit.type)
     solutions, _ = infer_type_arguments(
         info.defn.type_vars, template, explicit, is_supertype=False, erase_types=False
     )
