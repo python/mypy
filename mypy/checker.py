@@ -1442,6 +1442,9 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 # type is fine when another item does. See #22385.
                 method = defn.info.get_method("__post_init__")
                 if not isinstance(method, OverloadedFuncDef):
+                    # defn is the (non-overloaded) method itself here:
+                    # the overloaded case is skipped above.
+                    assert isinstance(defn, FuncDef)
                     dataclasses_plugin.check_post_init(self, defn, defn.info)
 
     def check_func_def_override(self, defn: FuncDef, new_type: FunctionLike) -> None:
