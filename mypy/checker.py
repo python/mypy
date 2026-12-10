@@ -3424,11 +3424,12 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 if is_assert_never:
 
                     def filter_error(_file: str, info: ErrorInfo) -> bool:
-                        return not (
-                            info.code == codes.CALL_ARG
-                            and (info.line, info.column, info.end_line, info.end_column)
-                            == (s.expr.line, s.expr.column, s.expr.end_line, s.expr.end_column)
-                        )
+                        return info.code != codes.CALL_ARG or (
+                            info.line,
+                            info.column,
+                            info.end_line,
+                            info.end_column,
+                        ) != (s.expr.line, s.expr.column, s.expr.end_line, s.expr.end_column)
 
                     filter_errors = filter_error
 
