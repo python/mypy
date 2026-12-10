@@ -968,6 +968,15 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 self.msg.no_overridable_method(defn.name, defn)
             self.check_explicit_override_decorator(defn, found_method_base_classes, defn.impl)
             self.check_inplace_operator_method(defn)
+            if (
+                defn.name == "__post_init__"
+                and dataclasses_plugin.is_processed_dataclass(defn.info)
+            ):
+                # Check the overload group as a whole against the signature
+                # the dataclass generates, instead of checking each item on
+                # its own (see check_func_item). An overload is compatible
+                # when any item accepts what the dataclass passes. See #22385.
+                dataclasses_plugin.check_post_init(self, defn, defn.info)
 
     @contextmanager
     def enter_overload_impl(self, impl: OverloadPart) -> Iterator[None]:
@@ -1428,7 +1437,13 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         #  https://github.com/python/mypy/issues/15515
         if name == "__post_init__":
             if dataclasses_plugin.is_processed_dataclass(defn.info):
-                dataclasses_plugin.check_post_init(self, defn, defn.info)
+                # For an overloaded __post_init__, the group is checked as a
+                # whole once it is fully analyzed (see _visit_overloaded_func_def),
+                # not item by item: a single item that does not take the InitVar
+                # type is fine when another item does. See #22385.
+                method = defn.info.get_method("__post_init__")
+                if not isinstance(method, OverloadedFuncDef):
+                    dataclasses_plugin.check_post_init(self, defn, defn.info)
 
     def check_func_def_override(self, defn: FuncDef, new_type: FunctionLike) -> None:
         assert defn.original_def is not None
