@@ -352,9 +352,7 @@ def map_explicit_type_to_class(explicit: Instance, info: TypeInfo) -> Instance |
     mapped = Instance(info, [cast(Type, s) for s in solutions])
     # The solutions must reproduce the explicit type exactly; otherwise the
     # explicit type does not determine the type arguments of `info`.
-    if not mypy.subtypes.is_equivalent(
-        map_instance_to_supertype(mapped, explicit.type), explicit
-    ):
+    if not mypy.subtypes.is_equivalent(map_instance_to_supertype(mapped, explicit.type), explicit):
         return None
     return mapped
 
