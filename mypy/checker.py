@@ -3414,7 +3414,27 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             return True
         elif isinstance(s, ExpressionStmt):
             if isinstance(s.expr, CallExpr):
-                with self.expr_checker.msg.filter_errors(filter_revealed_type=True):
+                callee = s.expr.callee
+                is_assert_never = isinstance(callee, RefExpr) and callee.fullname in (
+                    "typing.assert_never",
+                    "typing_extensions.assert_never",
+                )
+                filter_errors: bool | Callable[[str, ErrorInfo], bool] = True
+
+                if is_assert_never:
+
+                    def filter_error(_file: str, info: ErrorInfo) -> bool:
+                        return not (
+                            info.code == codes.CALL_ARG
+                            and (info.line, info.column, info.end_line, info.end_column)
+                            == (s.expr.line, s.expr.column, s.expr.end_line, s.expr.end_column)
+                        )
+
+                    filter_errors = filter_error
+
+                with self.expr_checker.msg.filter_errors(
+                    filter_errors=filter_errors, filter_revealed_type=True
+                ):
                     typ = get_proper_type(
                         self.expr_checker.accept(
                             s.expr, allow_none_return=True, always_allow_any=True

@@ -1077,6 +1077,74 @@ if False:
     # Ignore obvious type errors
     assert_never(expect_str(x))
     reveal_type(x)  # E: Statement is unreachable
+
+if False:
+    assert_never()
+
+if False:
+    assert_never(x, x)
+
+if False:
+    nonthrowing_assert_never()  # E: Statement is unreachable
+[builtins fixtures/exception.pyi]
+
+[case testUnreachableStandardAssertNeverCallArgs]
+# flags: --warn-unreachable --python-version 3.11
+import typing
+from typing import NoReturn, assert_never as unreachable
+from typing_extensions import assert_never as extension_unreachable
+
+def needs_argument(x: int) -> int: ...
+
+never_value: NoReturn
+
+if False:
+    typing.assert_never()  # E: Too few arguments for "assert_never"
+
+if False:
+    typing.assert_never(never_value, never_value)  # E: Too many arguments for "assert_never"
+
+if False:
+    typing.assert_never(unexpected=never_value)  # E: Unexpected keyword argument "unexpected" for "assert_never"
+
+if False:
+    typing.assert_never(never_value)
+
+if False:
+    unreachable()  # E: Too few arguments for "assert_never"
+
+if False:
+    extension_unreachable(never_value, never_value)  # E: Too many arguments for "assert_never"
+
+if False:
+    typing.assert_never(needs_argument())
+
+if False:
+    typing.assert_never(1)
+
+def reachable_arity() -> None:
+    typing.assert_never()  # E: Too few arguments for "assert_never"
+
+def reachable_type(value: int) -> None:
+    typing.assert_never(value)  # E: Argument 1 to "assert_never" has incompatible type "int"; expected "Never"
+[typing fixtures/typing-assert-never.pyi]
+[file typing_extensions.pyi]
+from typing import assert_never as assert_never
+[builtins fixtures/exception.pyi]
+
+[case testUnreachableTypingExtensionsAssertNeverOnPython310]
+# flags: --warn-unreachable --python-version 3.10
+from typing_extensions import assert_never
+
+if False:
+    assert_never()  # E: Too few arguments for "assert_never"
+
+if False:
+    assert_never(1, 2)  # E: Too many arguments for "assert_never"
+[typing fixtures/typing-assert-never.pyi]
+[file typing_extensions.pyi]
+from typing import NoReturn
+def assert_never(arg: NoReturn, /) -> NoReturn: ...
 [builtins fixtures/exception.pyi]
 
 [case testNeverVariants]
