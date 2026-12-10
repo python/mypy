@@ -302,15 +302,17 @@ def test():
     r4 :: ptr
     source :: list
     r5 :: native_int
-    r6 :: tuple
-    r7, r8 :: native_int
-    r9 :: bit
-    r10 :: object
-    r11, x :: int
-    r12 :: bool
-    r13 :: object
-    r14 :: native_int
-    a :: tuple
+    r6, r7 :: tuple
+    r8, r9 :: native_int
+    r10 :: bit
+    r11 :: object
+    r12, x :: int
+    r13 :: bool
+    r14 :: bit
+    r15, r16 :: object
+    r17 :: tuple
+    r18 :: native_int
+    r19, a :: tuple
 L0:
     r0 = PyList_New(3)
     r1 = object 1
@@ -324,24 +326,36 @@ L0:
     source = r0
     r5 = var_object_size source
     r6 = PyTuple_New(r5)
-    r7 = 0
+    r7 = r6
+    r8 = 0
 L1:
-    r8 = var_object_size source
-    r9 = r7 < r8 :: signed
-    if r9 goto L2 else goto L4 :: bool
+    r9 = var_object_size source
+    r10 = r8 < r9 :: signed
+    if r10 goto L2 else goto L7 :: bool
 L2:
-    r10 = list_get_item_unsafe source, r7
-    r11 = unbox(int, r10)
-    x = r11
-    r12 = f(x)
-    r13 = box(bool, r12)
-    CPySequenceTuple_SetItemUnsafe(r6, r7, r13)
+    r11 = list_get_item_unsafe source, r8
+    r12 = unbox(int, r11)
+    x = r12
+    r13 = f(x)
+    r14 = r8 < r5 :: signed
+    if r14 goto L3 else goto L4 :: bool
 L3:
-    r14 = r7 + 1
-    r7 = r14
-    goto L1
+    r15 = box(bool, r13)
+    CPySequenceTuple_SetItemUnsafe(r7, r8, r15)
+    goto L5
 L4:
-    a = r6
+    r16 = box(bool, r13)
+    r17 = CPySequenceTuple_SetItemGrow(r7, r8, r16)
+    r7 = r17
+L5:
+L6:
+    r18 = r8 + 1
+    r8 = r18
+    goto L1
+L7:
+    r19 = CPySequenceTuple_SetSize(r7, r8)
+    r7 = r19
+    a = r7
     return 1
 
 [case testTupleBuiltFromStr]
@@ -1144,6 +1158,32 @@ L0:
     b = r0
     return 1
 
+[case testVariableLengthTupleEquality]
+from typing import Tuple
+def eq(x: Tuple[int, ...], y: Tuple[int, ...]) -> bool:
+    return x == y
+def neq(x: Tuple[int, ...], y: Tuple[str, ...]) -> bool:
+    return x != y
+[out]
+def eq(x, y):
+    x, y :: tuple
+    r0 :: i32
+    r1, r2 :: bit
+L0:
+    r0 = CPyTuple_Compare(x, y, 2)
+    r1 = r0 >= 0 :: signed
+    r2 = r0 == 1
+    return r2
+def neq(x, y):
+    x, y :: tuple
+    r0 :: i32
+    r1, r2 :: bit
+L0:
+    r0 = CPyTuple_Compare(x, y, 3)
+    r1 = r0 >= 0 :: signed
+    r2 = r0 == 1
+    return r2
+
 [case testTupleFloatElementComparison]
 def f(x: tuple[float], y: tuple[float]) -> bool:
     return x == y
@@ -1292,3 +1332,62 @@ L3:
     r19 = r20
 L4:
     return r19
+
+[case testFixedLengthTupleTruthiness]
+def nonempty_bool(t: tuple[int, int]) -> bool:
+    return bool(t)
+def empty_bool(t: tuple[()]) -> bool:
+    return bool(t)
+def nonempty_not(t: tuple[int, int]) -> bool:
+    return not t
+def optional_if(t: tuple[int, int] | None) -> bool:
+    if t:
+        return True
+    return False
+def optional_bool(t: tuple[int, int] | None) -> bool:
+    return bool(t)
+def optional_not(t: tuple[int, int] | None) -> bool:
+    return not t
+[out]
+def nonempty_bool(t):
+    t :: tuple[int, int]
+L0:
+    return 1
+def empty_bool(t):
+    t :: tuple[]
+L0:
+    return 0
+def nonempty_not(t):
+    t :: tuple[int, int]
+    r0 :: bool
+L0:
+    r0 = 1 ^ 1
+    return r0
+def optional_if(t):
+    t :: union[tuple[int, int], None]
+    r0 :: object
+    r1 :: bit
+L0:
+    r0 = load_address _Py_NoneStruct
+    r1 = t != r0
+    if r1 goto L1 else goto L2 :: bool
+L1:
+    return 1
+L2:
+    return 0
+def optional_bool(t):
+    t :: union[tuple[int, int], None]
+    r0 :: object
+    r1 :: bit
+L0:
+    r0 = load_address _Py_NoneStruct
+    r1 = t != r0
+    return r1
+def optional_not(t):
+    t :: union[tuple[int, int], None]
+    r0 :: object
+    r1 :: bit
+L0:
+    r0 = load_address _Py_NoneStruct
+    r1 = t == r0
+    return r1

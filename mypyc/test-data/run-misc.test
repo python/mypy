@@ -434,6 +434,27 @@ def test_unpack_iterator_errors() -> None:
         c.x, *c.y, c.z = gen(1)
     assert not any(s.startswith("set") for s in log), log
 
+def gen_raise(n: int) -> Iterator[int]:
+    for i in range(n):
+        yield i
+    raise KeyError("from iterator")
+
+def unpack_two(n: int) -> tuple[int, int]:
+    a, b = gen_raise(n)
+    return a, b
+
+def unpack_star(n: int) -> tuple[int, list[int], int]:
+    a, *b, c = gen_raise(n)
+    return a, b, c
+
+def test_unpack_iterator_raises() -> None:
+    for n in range(3):
+        with assertRaises(KeyError, "from iterator"):
+            unpack_two(n)
+    for n in range(4):
+        with assertRaises(KeyError, "from iterator"):
+            unpack_star(n)
+
 [case testUnpack]
 from typing import List
 
@@ -1403,6 +1424,88 @@ def test_range_slice_memoryview() -> None:
     assert is_memoryview(memoryview(b"x")) is True
     assert is_memoryview(b"x") is False
 
+[case testTypeOfUnboxedValue]
+from typing import Any, Union
+
+from mypy_extensions import i64, u16, u32, u64
+from testutil import assertRaises
+
+def type_of_int(x: int) -> type:
+    return type(x)
+def type_of_float(x: float) -> type:
+    return type(x)
+def type_of_bool(x: bool) -> type:
+    return type(x)
+def type_of_i64(x: i64) -> type:
+    return type(x)
+def type_of_u16(x: u16) -> type:
+    return type(x)
+def type_of_u32(x: u32) -> type:
+    return type(x)
+def type_of_u64(x: u64) -> type:
+    return type(x)
+def type_of_bool_or_int(x: Union[bool, int]) -> type:
+    return type(x)
+def is_exact_int(x: int) -> bool:
+    return type(x) is int
+
+def float_arg(log: list[str]) -> float:
+    log.append("float")
+    return 1.5
+def bool_arg(log: list[str]) -> bool:
+    log.append("bool")
+    return True
+def u16_arg(log: list[str]) -> u16:
+    log.append("u16")
+    return 5
+def float_error() -> float:
+    raise ValueError("float")
+def u16_error() -> u16:
+    raise ValueError("u16")
+
+type_: Any = type
+MyInt: Any = type_("MyInt", (int,), {})
+
+def test_type_of_unboxed_value() -> None:
+    big = MyInt(2**100)
+    assert type_of_int(5) is int
+    assert type_of_int(-(2**100)) is int
+    # A long int keeps its object, which can be an instance of a subclass
+    assert type_of_int(big) is MyInt
+    assert is_exact_int(5) and is_exact_int(2**100)
+    assert not is_exact_int(big)
+    assert type_of_float(1.5) is float
+    assert type_of_bool(True) is bool
+    assert type_of_bool(1 > 2) is bool
+    assert type_of_i64(-5) is int
+    assert type_of_i64(-(2**63)) is int
+    assert type_of_u16(2**16 - 1) is int
+    assert type_of_u32(2**32 - 1) is int
+    assert type_of_u64(2**64 - 1) is int
+    n = 2**70
+    assert type(n + 1) is int
+    assert type(n > 1) is bool
+    assert type(n / 2) is float
+
+def test_type_of_union() -> None:
+    # A union is boxed, so a bool or an instance of an int subclass keeps its type
+    small = MyInt(5)
+    assert type_of_bool_or_int(True) is bool
+    assert type_of_bool_or_int(small) is MyInt
+    assert type_of_bool_or_int(5) is int
+
+def test_argument_is_evaluated() -> None:
+    # The value isn't needed for the type of a float, bool or u16, but it's evaluated
+    log: list[str] = []
+    assert type(float_arg(log)) is float
+    assert type(bool_arg(log)) is bool
+    assert type(u16_arg(log)) is int
+    assert log == ["float", "bool", "u16"]
+    with assertRaises(ValueError, "float"):
+        type(float_error())
+    with assertRaises(ValueError, "u16"):
+        type(u16_error())
+
 [case testIsInstanceMixedTuple]
 from typing import Any
 from mypy_extensions import mypyc_attr
@@ -1562,3 +1665,89 @@ def test_local_final_with_same_name_as_module() -> None:
 
 def test_local_final_literal() -> None:
     assert local_final_literal() == [5, 6]
+
+[case testHasattr]
+from typing import Any
+
+from testutil import assertRaises
+
+class C:
+    x = 1
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "value_error":
+            raise ValueError("value error")
+        if name == "runtime_error":
+            raise RuntimeError("runtime error")
+        raise AttributeError(name)
+
+def has(o: object, name: str) -> bool:
+    return hasattr(o, name)
+
+def test_hasattr() -> None:
+    c = C()
+    assert has(c, "x")
+    assert has(c, "__class__")
+    assert not has(c, "y")
+    assert hasattr(c, "x")
+    assert not hasattr(c, "y")
+
+def test_hasattr_propagates_exceptions() -> None:
+    c = C()
+    with assertRaises(ValueError, "value error"):
+        has(c, "value_error")
+    with assertRaises(ValueError, "value error"):
+        hasattr(c, "value_error")
+    with assertRaises(RuntimeError, "runtime error"):
+        has(c, "runtime_error")
+
+def test_hasattr_non_str_name() -> None:
+    name: Any = 1
+    with assertRaises(TypeError, "attribute name must be string"):
+        hasattr(C(), name)
+
+[case testSliceIndexesEvaluatedOnce]
+from typing import Any
+
+from mypy_extensions import i64
+
+log: list[str] = []
+
+def idx(i: int, name: str) -> int:
+    log.append(name)
+    return i
+
+def idx64(i: i64, name: str) -> i64:
+    log.append(name)
+    return i
+
+class Sliceable:
+    def __getitem__(self, s: slice) -> tuple[object, object, object]:
+        return (getattr(s, "start"), getattr(s, "stop"), getattr(s, "step"))
+
+def test_slice_any() -> None:
+    log.clear()
+    a: Any = [1, 2, 3, 4]
+    assert a[idx(1, "begin"):idx(3, "end")] == [2, 3]
+    assert log == ["begin", "end"]
+
+def test_slice_user_defined_class() -> None:
+    log.clear()
+    s = Sliceable()
+    assert s[idx(1, "begin"):idx(3, "end")] == (1, 3, None)
+    assert log == ["begin", "end"]
+    assert s[:idx(3, "end")] == (None, 3, None)
+    assert s[idx(1, "begin"):] == (1, None, None)
+
+def test_slice_list_native_int() -> None:
+    log.clear()
+    a = [1, 2, 3, 4]
+    assert a[idx64(1, "begin"):idx64(3, "end")] == [2, 3]
+    assert log == ["begin", "end"]
+
+def test_nested_slices() -> None:
+    log.clear()
+    a: Any = list(range(10))
+    b: Any = list(range(10))
+    assert a[b[idx(1, "a"):idx(3, "b")][0]:idx(4, "c")] == [1, 2, 3]
+    assert log == ["a", "b", "c"]

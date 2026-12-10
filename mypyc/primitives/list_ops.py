@@ -186,6 +186,15 @@ list_get_item_unsafe_op = custom_primitive_op(
     error_kind=ERR_NEVER,
 )
 
+# Get list item, or NULL (without an exception) if index is out of range. Used for
+# iterating over a list on free-threaded builds, where the list may shrink concurrently.
+list_get_item_or_null_op = custom_op(
+    arg_types=[list_rprimitive, c_pyssize_t_rprimitive],
+    return_type=object_rprimitive,
+    c_function_name="CPyList_GetItemOrNull",
+    error_kind=ERR_NEVER,
+)
+
 # list[index] = obj
 list_set_item_op = method_op(
     name="__setitem__",
@@ -226,6 +235,15 @@ new_list_set_item_op = custom_op(
     c_function_name="CPyList_SetItemUnsafe",
     error_kind=ERR_NEVER,
     steals=[False, False, True],
+)
+
+# Reduce the size of a list built using new_list_set_item_op. Items at or after
+# the new size must not have been set.
+new_list_set_size_op = custom_op(
+    arg_types=[list_rprimitive, c_pyssize_t_rprimitive],
+    return_type=void_rtype,
+    c_function_name="CPyList_SetSizeUnsafe",
+    error_kind=ERR_NEVER,
 )
 
 # list.append(obj)
@@ -298,6 +316,24 @@ method_op(
     return_type=c_int_rprimitive,
     c_function_name="PyList_Reverse",
     error_kind=ERR_NEG_INT,
+)
+
+# list == list (return -1/0/1)
+list_equal_op = custom_op(
+    arg_types=[list_rprimitive, list_rprimitive],
+    return_type=c_int_rprimitive,
+    c_function_name="CPyList_Compare",
+    error_kind=ERR_NEG_INT,
+    extra_int_constants=[(2, c_int_rprimitive)],  # Py_EQ
+)
+
+# list != list (return -1/0/1)
+list_not_equal_op = custom_op(
+    arg_types=[list_rprimitive, list_rprimitive],
+    return_type=c_int_rprimitive,
+    c_function_name="CPyList_Compare",
+    error_kind=ERR_NEG_INT,
+    extra_int_constants=[(3, c_int_rprimitive)],  # Py_NE
 )
 
 # list.remove(obj)
