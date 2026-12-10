@@ -1123,9 +1123,7 @@ def is_processed_dataclass(info: TypeInfo) -> bool:
     return bool(info) and "dataclass" in info.metadata
 
 
-def check_post_init(
-    api: TypeChecker, defn: FuncDef | OverloadedFuncDef, info: TypeInfo
-) -> None:
+def check_post_init(api: TypeChecker, defn: FuncDef | OverloadedFuncDef, info: TypeInfo) -> None:
     if defn.type is None:
         return
     assert isinstance(defn.type, FunctionLike)

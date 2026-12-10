@@ -968,9 +968,8 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 self.msg.no_overridable_method(defn.name, defn)
             self.check_explicit_override_decorator(defn, found_method_base_classes, defn.impl)
             self.check_inplace_operator_method(defn)
-            if (
-                defn.name == "__post_init__"
-                and dataclasses_plugin.is_processed_dataclass(defn.info)
+            if defn.name == "__post_init__" and dataclasses_plugin.is_processed_dataclass(
+                defn.info
             ):
                 # Check the overload group as a whole against the signature
                 # the dataclass generates, instead of checking each item on
