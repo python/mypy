@@ -2889,17 +2889,25 @@ class TypeVarDefaultTranslator(TrivialSyntheticTypeTranslator):
     """Type translate visitor that replaces UnboundTypes with in-scope TypeVars."""
 
     def __init__(
-        self, api: SemanticAnalyzerInterface, tvar_expr_name: str, context: Context
+        self,
+        api: SemanticAnalyzerInterface,
+        tvar_expr_name: str,
+        context: Context,
+        tvar_expr_fullname: str | None = None,
     ) -> None:
         super().__init__()
         self.api = api
         self.tvar_expr_name = tvar_expr_name
+        self.tvar_expr_fullname = tvar_expr_fullname
         self.context = context
 
     def visit_unbound_type(self, t: UnboundType) -> Type:
         sym = self.api.lookup_qualified(t.name, t, suppress_errors=True)
         if sym is not None:
-            if type_var := self.api.tvar_scope.get_binding(sym):
+            type_var = self.api.tvar_scope.get_binding(sym)
+            # A type variable whose default is itself must not resolve to its own binding,
+            # or the default would point back at the type variable forever.
+            if type_var is not None and type_var.fullname != self.tvar_expr_fullname:
                 return type_var
             if isinstance(sym.node, TypeVarLikeExpr):
                 self.api.fail(

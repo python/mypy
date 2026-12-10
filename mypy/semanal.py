@@ -2525,7 +2525,7 @@ class SemanticAnalyzer(
             # Fix any residual UnboundTypes in the generated TypeVarLike, keep
             # TypeVarLikeExpr untouched as it may be shared by multiple classes.
             tvar_def.default = tvar_def.default.accept(
-                TypeVarDefaultTranslator(self, tvar_expr.name, context)
+                TypeVarDefaultTranslator(self, tvar_expr.name, context, tvar_expr.fullname)
             )
             if last_tvar_name_with_default is not None and not tvar_def.has_default():
                 self.msg.tvar_without_default_type(
