@@ -459,16 +459,17 @@ def get_text_signature(fn: FuncIR, *, bound: bool = False) -> str | None:
     parameters = []
     mark_self = (fn.class_name is not None) and (fn.decl.kind != FUNC_STATICMETHOD) and not bound
     sig = fn.decl.bound_sig if bound and fn.decl.bound_sig is not None else fn.decl.sig
+    # Synthetic arguments (such as the positional-only bitmap arguments that track
+    # which native-typed optional arguments were passed) are not visible to callers.
+    args = [arg for arg in sig.args if not arg.name.startswith(("__bitmap", "__mypyc"))]
     # Pre-scan for end of positional-only parameters.
     # This is needed to handle signatures like 'def foo(self, __x)', where mypy
     # currently sees 'self' as being positional-or-keyword and '__x' as positional-only.
     pos_only_idx = -1
-    for idx, arg in enumerate(sig.args):
+    for idx, arg in enumerate(args):
         if arg.pos_only and arg.kind in (ArgKind.ARG_POS, ArgKind.ARG_OPT):
             pos_only_idx = idx
-    for idx, arg in enumerate(sig.args):
-        if arg.name.startswith(("__bitmap", "__mypyc")):
-            continue
+    for idx, arg in enumerate(args):
         kind = (
             inspect.Parameter.POSITIONAL_ONLY
             if idx <= pos_only_idx
