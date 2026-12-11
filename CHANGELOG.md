@@ -4,7 +4,7 @@
 
 ## Mypy 2.5 (Unreleased)
 
-We've just uploaded mypy 2.4.0 to the Python Package Index ([PyPI](https://pypi.org/project/mypy/)).
+We've just uploaded mypy 2.5.0 to the Python Package Index ([PyPI](https://pypi.org/project/mypy/)).
 Mypy is a static type checker for Python. This release includes new features, performance
 improvements and bug fixes. You can install it as follows:
 
