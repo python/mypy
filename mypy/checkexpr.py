@@ -6455,9 +6455,12 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 )  # r-value type, when interpreted as a type expression
             elif (
                 isinstance(p_type_context, UnionType)
-                and any(
-                    isinstance(p_item := get_proper_type(item), TypeType) and p_item.is_type_form
-                    for item in p_type_context.items
+                and (
+                    type_forms := [
+                        item
+                        for item in get_proper_types(p_type_context.items)
+                        if isinstance(item, TypeType) and item.is_type_form
+                    ]
                 )
                 and (node_as_type := self.try_parse_as_type_expression(node)) is not None
             ):
@@ -6467,7 +6470,13 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     column=node_as_type.column,
                     is_type_form=True,
                 )
-                if is_subtype(typ1, p_type_context):
+                # Recognize TypeForm[T] before call inference has solved T. Only
+                # relax inference variables in TypeForm arms so other arms can
+                # still match the expression as a value (e.g. "str" as a str).
+                if is_subtype(typ1, p_type_context) or any(
+                    is_subtype(typ1, replace_meta_vars(form, AnyType(TypeOfAny.special_form)))
+                    for form in type_forms
+                ):
                     typ = typ1  # r-value type, when interpreted as a type expression
                 else:
                     typ2 = node.accept(self)
