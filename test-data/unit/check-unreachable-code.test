@@ -1079,6 +1079,35 @@ if False:
     reveal_type(x)  # E: Statement is unreachable
 [builtins fixtures/exception.pyi]
 
+[case testAssertNeverCallArgInUnreachableCode]
+from typing import assert_never
+
+x: int
+if False:
+    assert_never()  # E: Too few arguments for "assert_never"
+if False:
+    assert_never(x, x)  # E: Too many arguments for "assert_never"
+if False:
+    assert_never(x)
+[typing fixtures/typing-full.pyi]
+[builtins fixtures/tuple.pyi]
+
+[case testAssertNeverCallArgInUnreachableCodeWarnUnreachable]
+# flags: --warn-unreachable
+from typing import assert_never
+
+x: int
+if False:
+    assert_never()  # E: Too few arguments for "assert_never"
+    reveal_type(x)  # E: Statement is unreachable
+
+def f() -> None:
+    return
+    y = 1  # E: Statement is unreachable
+    assert_never()  # E: Too few arguments for "assert_never"
+[typing fixtures/typing-full.pyi]
+[builtins fixtures/tuple.pyi]
+
 [case testNeverVariants]
 from typing import Never
 from typing_extensions import Never as TENever

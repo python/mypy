@@ -188,6 +188,8 @@ REVEAL_TYPE_NAMES: Final = ("builtins.reveal_type", *IMPORTED_REVEAL_TYPE_NAMES)
 
 ASSERT_TYPE_NAMES: Final = ("typing.assert_type", "typing_extensions.assert_type")
 
+ASSERT_NEVER_NAMES: Final = ("typing.assert_never", "typing_extensions.assert_never")
+
 OVERLOAD_NAMES: Final = ("typing.overload", "typing_extensions.overload")
 
 NEVER_NAMES: Final = (
