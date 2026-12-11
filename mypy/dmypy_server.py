@@ -502,7 +502,7 @@ class Server:
                 assert state.path is not None
                 self.fswatcher.set_file_data(
                     state.path,
-                    FileData(st_mtime=float(meta.mtime), st_size=meta.size, hash=meta.hash),
+                    FileData(st_mtime_ns=meta.mtime, st_size=meta.size, hash=meta.hash),
                 )
 
             changed, removed = self.find_changed(sources)

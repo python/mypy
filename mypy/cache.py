@@ -72,7 +72,7 @@ from librt.internal import (
 from mypy_extensions import u8
 
 # High-level cache layout format
-CACHE_VERSION: Final = 12
+CACHE_VERSION: Final = 13
 
 # Type used internally to represent errors:
 #   (path, line, column, end_line, end_column, severity, message, code)
@@ -113,7 +113,7 @@ class CacheMeta:
     ) -> None:
         self.id = id
         self.path = path
-        self.mtime = mtime  # source file mtime
+        self.mtime = mtime  # source file mtime in nanoseconds
         self.size = size  # source file size
         self.hash = hash  # source file hash (as a hex string for historical reasons)
         self.dependencies = dependencies  # names of imported modules

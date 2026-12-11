@@ -2225,16 +2225,14 @@ def validate_meta(
         manager.log(f"Metadata abandoned for {id}: file {path} has different size")
         return None
 
-    # Bazel ensures the cache is valid.
-    mtime = 0 if bazel else int(st.st_mtime)
+    mtime = 0 if bazel else st.st_mtime_ns
     if not bazel and (mtime != meta.mtime or path != meta.path):
         if manager.quickstart_state and path in manager.quickstart_state:
-            # If the mtime and the size of the file recorded in the quickstart dump matches
-            # what we see on disk, we know (assume) that the hash matches the quickstart
-            # data as well. If that hash matches the hash in the metadata, then we know
-            # the file is up to date even though the mtime is wrong, without needing to hash it.
+            # If the second-resolution mtime and size recorded in the quickstart dump match
+            # what we see on disk, then the hash matches the quickstart data as well. If
+            # that hash matches the metadata, the file is up to date without hashing it.
             qmtime, qsize, qhash = manager.quickstart_state[path]
-            if int(qmtime) == mtime and qsize == size and qhash == meta.hash:
+            if int(qmtime) == int(st.st_mtime) and qsize == size and qhash == meta.hash:
                 manager.log(f"Metadata fresh (by quickstart) for {id}: file {path}")
                 meta.mtime = mtime
                 meta.path = path
@@ -2401,7 +2399,7 @@ def write_cache(
         manager.log(f"Error in os.stat({data_file!r}), skipping cache write")
         return interface_hash, None
 
-    mtime = 0 if bazel else int(st.st_mtime)
+    mtime = 0 if bazel else st.st_mtime_ns
     size = st.st_size
     # Note that the options we store in the cache are the options as
     # specified by the command line/config file and *don't* reflect

@@ -22,6 +22,41 @@ _APPLY_CACHE_DIFF_PATH = os.path.join(_MISC_DIR, "apply-cache-diff.py")
 class DiffCacheIntegrationTests(unittest.TestCase):
     """Run mypy twice with different sources, diff the caches, and apply the diff."""
 
+    def test_incremental_cache_detects_same_second_source_change(self) -> None:
+        with tempfile.TemporaryDirectory() as src_dir:
+            cache_dir = os.path.join(src_dir, "cache")
+            source = os.path.join(src_dir, "a.py")
+            with open(source, "w") as f:
+                f.write("x: int = 1\n")
+            original_mtime_ns = 1_700_000_000_100_000_000
+            os.utime(source, ns=(original_mtime_ns, original_mtime_ns))
+
+            env = os.environ.copy()
+            existing = env.get("PYTHONPATH")
+            env["PYTHONPATH"] = PREFIX + (os.pathsep + existing if existing else "")
+            command = [
+                sys.executable,
+                "-m",
+                "mypy",
+                "--cache-dir",
+                cache_dir,
+                "a.py",
+            ]
+            result = subprocess.run(command, cwd=src_dir, capture_output=True, text=True, env=env)
+            assert result.returncode == 0, f"mypy initial run failed: {result.stderr}"
+
+            with open(source, "w") as f:
+                f.write("x: str = 1\n")
+            changed_mtime_ns = original_mtime_ns + 800_000_000
+            os.utime(source, ns=(changed_mtime_ns, changed_mtime_ns))
+
+            result = subprocess.run(command, cwd=src_dir, capture_output=True, text=True, env=env)
+            assert result.returncode == 1, f"mypy missed same-second source change: {result.stdout}"
+            assert (
+                'Incompatible types in assignment (expression has type "int", variable has type "str")'
+                in result.stdout
+            )
+
     def test_diff_cache_produces_valid_json(self) -> None:
         # Use a single source directory with two cache directories so that
         # source paths in the cache metadata are identical between runs.
