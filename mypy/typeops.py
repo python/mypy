@@ -329,6 +329,37 @@ def type_object_type_from_function(
         return Overloaded(items)
 
 
+def map_explicit_type_to_class(explicit: Instance, info: TypeInfo) -> Instance | None:
+    """Map an explicit ``__init__`` self type or ``__new__`` return type written
+    in terms of a superclass of `info` down to an instance of `info` itself.
+
+    For example, with ``class Sub(Base[_S, _G])`` and explicit type
+    ``Base[int | None, int | None]``, return ``Sub[int | None, int | None]``.
+    Return None when the explicit type does not determine the type arguments
+    of `info` (for example when it is not an instance of a base class of
+    `info`, or some of its type variables cannot be solved). See #22395.
+    """
+    from mypy.infer import infer_type_arguments
+
+    if not info.has_base(explicit.type.fullname):
+        return None
+    filled = fill_typevars(info)
+    if isinstance(filled, TupleType):
+        filled = tuple_fallback(filled)
+    template = map_instance_to_supertype(filled, explicit.type)
+    solutions, _ = infer_type_arguments(
+        info.defn.type_vars, template, explicit, is_supertype=False, erase_types=False
+    )
+    if len(solutions) != len(info.defn.type_vars) or any(s is None for s in solutions):
+        return None
+    mapped = Instance(info, [cast(Type, s) for s in solutions])
+    # The solutions must reproduce the explicit type exactly; otherwise the
+    # explicit type does not determine the type arguments of `info`.
+    if not mypy.subtypes.is_equivalent(map_instance_to_supertype(mapped, explicit.type), explicit):
+        return None
+    return mapped
+
+
 def class_callable(
     init_type: CallableType,
     info: TypeInfo,
@@ -377,6 +408,18 @@ def class_callable(
         and mypy.subtypes.is_subtype(explicit_type, default_ret_type, ignore_type_params=True)
     ):
         ret_type = explicit_type
+    elif (
+        isinstance(explicit_type, Instance)
+        and isinstance(default_ret_type, Instance)
+        and not default_ret_type.type.is_protocol
+    ):
+        # The explicit type may be written in terms of a superclass of the
+        # class being constructed, for example an __init__ overload inherited
+        # from a generic base class. Map it down to the class being
+        # constructed, solving its type variables from the explicit type.
+        # See #22395.
+        mapped = map_explicit_type_to_class(explicit_type, info)
+        ret_type = mapped if mapped is not None else default_ret_type
     else:
         ret_type = default_ret_type
 
