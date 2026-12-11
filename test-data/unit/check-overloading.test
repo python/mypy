@@ -1444,6 +1444,24 @@ def g(x: str) -> str: pass
 def g(x: AnyStr) -> AnyStr: pass
 [builtins fixtures/primitives.pyi]
 
+[case testOverloadSequenceOfConstrainedTypeVarAndUnion]
+from typing import Sequence, TypeVar, assert_type, overload
+
+T = TypeVar('T', str, bytes)
+
+@overload
+def first(items: Sequence[T]) -> T: ...
+@overload
+def first(items: Sequence[str | bytes]) -> str | bytes: ...
+def first(items: Sequence[str | bytes]) -> str | bytes:
+    return items[0]
+
+def check(strings: Sequence[str], byte_strings: Sequence[bytes], mixed: Sequence[str | bytes]) -> None:
+    assert_type(first(strings), str)
+    assert_type(first(byte_strings), bytes)
+    assert_type(first(mixed), str | bytes)
+[builtins fixtures/primitives.pyi]
+
 [case testOverloadsUsingAny]
 from typing import overload, List, Any, Union
 
