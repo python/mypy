@@ -420,3 +420,25 @@ def is_instance():
 L0:
     r0 = f()
     return 0
+
+[case testIsinstanceVariableClassBoxesBool]
+# flags: --no-check-untyped-defs
+# Regression test for isinstance(x, cls) with a variable cls inside an
+# unannotated function body. The call lowered to PyObject_IsInstance, and
+# box() had been fed the raw i32 return value instead of the truncated bool,
+# so the compiled function returned the C int 1/0 instead of True/False.
+def is_inst_var(x, cls):
+    return isinstance(x, cls)
+[out]
+def is_inst_var(x, cls):
+    x, cls :: object
+    r0 :: i32
+    r1 :: bit
+    r2 :: bool
+    r3 :: object
+L0:
+    r0 = PyObject_IsInstance(x, cls)
+    r1 = r0 >= 0 :: signed
+    r2 = truncate r0: i32 to builtins.bool
+    r3 = box(bool, r2)
+    return r3
