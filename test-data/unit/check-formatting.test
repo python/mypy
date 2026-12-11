@@ -421,6 +421,21 @@ if x is not None:
     '{:%d}'.format(x)
 [builtins fixtures/primitives.pyi]
 
+[case testFormatCallCustomFormatSpecNestedUnion]
+from typing import Optional, Union
+class Bad:
+    ...
+class Good:
+    def __format__(self, spec: str) -> str: ...
+A = Union[Good, Bad]
+B = Optional[Good]
+
+x: Union[A, None]
+y: Union[B, int]
+'{:%d}'.format(x)  # E: Type "Bad | None" in union "Good | Bad | None" does not support format specification "%d"
+'{:%d}'.format(y)  # E: Type "int | None" in union "Good | int | None" does not support format specification "%d"
+[builtins fixtures/primitives.pyi]
+
 [case testFormatCallFormatTypes]
 '{:x}'.format(42)
 '{:E}'.format(42)
