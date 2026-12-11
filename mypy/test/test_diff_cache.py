@@ -34,14 +34,7 @@ class DiffCacheIntegrationTests(unittest.TestCase):
             env = os.environ.copy()
             existing = env.get("PYTHONPATH")
             env["PYTHONPATH"] = PREFIX + (os.pathsep + existing if existing else "")
-            command = [
-                sys.executable,
-                "-m",
-                "mypy",
-                "--cache-dir",
-                cache_dir,
-                "a.py",
-            ]
+            command = [sys.executable, "-m", "mypy", "--cache-dir", cache_dir, "a.py"]
             result = subprocess.run(command, cwd=src_dir, capture_output=True, text=True, env=env)
             assert result.returncode == 0, f"mypy initial run failed: {result.stderr}"
 
@@ -51,7 +44,9 @@ class DiffCacheIntegrationTests(unittest.TestCase):
             os.utime(source, ns=(changed_mtime_ns, changed_mtime_ns))
 
             result = subprocess.run(command, cwd=src_dir, capture_output=True, text=True, env=env)
-            assert result.returncode == 1, f"mypy missed same-second source change: {result.stdout}"
+            assert (
+                result.returncode == 1
+            ), f"mypy missed same-second source change: {result.stdout}"
             assert (
                 'Incompatible types in assignment (expression has type "int", variable has type "str")'
                 in result.stdout
