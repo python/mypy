@@ -1615,6 +1615,11 @@ def get_member_flags(name: str, itype: Instance, class_obj: bool = False) -> set
     # just a variable
     if isinstance(v, Var):
         if v.is_property:
+            if v.is_settable_property:
+                flags = {IS_VAR, IS_SETTABLE}
+                if v.setter_type is not None:
+                    flags.add(IS_EXPLICIT_SETTER)
+                return flags
             return {IS_VAR}
         flags = {IS_VAR}
         if not v.is_final:
@@ -2490,6 +2495,8 @@ def infer_variance(info: TypeInfo, i: int) -> bool:
                 typ2 = expand_type(typ, {tvar.id: object_type})
                 if not is_subtype(typ, typ2):
                     co = False
+                    if settable:
+                        contra = False
                 if not is_subtype(typ2, typ):
                     contra = False
                     if settable:
