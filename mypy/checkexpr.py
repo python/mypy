@@ -4518,7 +4518,27 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 # otherwise we will get a crash if we introduce inconsistency in checkmember.py
                 return result
 
-        self.msg.add_errors(errors[0])
+        # If the first failing variant was the reflected form of the operator
+        # (for example __le__ for a user-written >=), the error it produced
+        # names the reflected operator. Report the error for the operator as
+        # written instead. The operands stay in the order the reflected call
+        # produced them, matching the existing message convention.
+        # Note: most reflected methods (__radd__ etc.) are not keys of
+        # op_methods_to_symbols; their symbol is the same as the original
+        # operator, so only the comparison flips (__lt__/__gt__,
+        # __le__/__ge__) can differ.
+        orig_symbol = operators.op_methods_to_symbols[op_name]
+        rev_symbol = operators.op_methods_to_symbols.get(rev_op_name, orig_symbol)
+        if (
+            variants
+            and variants[0][0] == rev_op_name
+            and rev_symbol != orig_symbol
+            and len(errors[0]) == 1
+            and errors[0][0].message.startswith(f"Unsupported operand types for {rev_symbol} ")
+        ):
+            self.msg.unsupported_operand_types(orig_symbol, right_type, left_type, context)
+        else:
+            self.msg.add_errors(errors[0])
         if len(results) == 1:
             return results[0]
         else:
