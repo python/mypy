@@ -597,3 +597,28 @@ def test_builtin_subclass_self_match() -> None:
 
 def test_builtin_subclass_with_match_args() -> None:
     assert match_my_str_with_args(MyStrWithArgs("abc")) == "ABC"
+
+[case testClassPatternSelfMatchWithKeywords_python3_10]
+from mypy_extensions import mypyc_attr
+
+@mypyc_attr(native_class=False)
+class MyInt(int):
+    pass
+
+def match_my_int(v: object) -> object:
+    match v:
+        case MyInt(_, real=2):
+            return "two"
+    return None
+
+def match_int(v: object) -> object:
+    match v:
+        case int(n, real=2):
+            return n
+    return None
+
+def test_self_match_checks_keywords() -> None:
+    assert match_my_int(MyInt(1)) is None
+    assert match_my_int(MyInt(2)) == "two"
+    assert match_int(1) is None
+    assert match_int(2) == 2

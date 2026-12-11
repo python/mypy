@@ -147,21 +147,19 @@ class MatchVisitor(TraverserVisitor):
                 self.code_block = BasicBlock()
 
                 pattern.positionals[0].accept(self)
+            else:
+                match_args = extract_dunder_match_args_names(node)
 
-                return
+                for i, expr in enumerate(pattern.positionals):
+                    self.builder.activate_block(self.code_block)
+                    self.code_block = BasicBlock()
 
-            match_args = extract_dunder_match_args_names(node)
+                    # TODO: use faster "get_attr" method instead when calling on native or
+                    # builtin objects
+                    positional = self.builder.py_get_attr(self.subject, match_args[i], expr.line)
 
-            for i, expr in enumerate(pattern.positionals):
-                self.builder.activate_block(self.code_block)
-                self.code_block = BasicBlock()
-
-                # TODO: use faster "get_attr" method instead when calling on native or
-                # builtin objects
-                positional = self.builder.py_get_attr(self.subject, match_args[i], expr.line)
-
-                with self.enter_subpattern(positional):
-                    expr.accept(self)
+                    with self.enter_subpattern(positional):
+                        expr.accept(self)
 
         for key, value in zip(pattern.keyword_keys, pattern.keyword_values):
             self.builder.activate_block(self.code_block)
