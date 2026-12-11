@@ -725,6 +725,24 @@ if int():
     n = A() < B() # E: Incompatible types in assignment (expression has type "str", variable has type "int")
     s = object() < B() # E: Unsupported operand types for > ("B" and "object")
 
+[case testSameTypeComparisonUsesForwardMethod]
+class Base:
+    def __lt__(self, other: "Base") -> str: ...
+    def __le__(self, other: "Base") -> str: ...
+class Child(Base):
+    def __gt__(self, other: "Child") -> int: ...
+    def __ge__(self, other: "Child") -> int: ...
+class Sub(Child): pass
+a = Child()
+b = Child()
+c = Sub()
+reveal_type(a < b)  # N: Revealed type is "builtins.str"
+reveal_type(a > b)  # N: Revealed type is "builtins.int"
+reveal_type(a <= b)  # N: Revealed type is "builtins.str"
+reveal_type(a >= b)  # N: Revealed type is "builtins.int"
+reveal_type(a < c)  # N: Revealed type is "builtins.int"
+reveal_type(a <= c)  # N: Revealed type is "builtins.int"
+
 [case testReversibleComparisonWithExtraArgument]
 class C:
     def __lt__(self, o: object, x: str = "") -> int: ...
