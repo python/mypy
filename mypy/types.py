@@ -3665,6 +3665,16 @@ class TypeType(ProperType):
     def make_normalized(
         item: Type, *, line: int = -1, column: int = -1, is_type_form: bool = False
     ) -> ProperType:
+        if isinstance(item, TypeAliasType) and item.is_recursive:
+            # Expanding a recursive alias here may recurse forever, e.g. for
+            # type Meta[T] = type[T]; type X = Meta[X]. Such aliases are rejected
+            # as invalid recursive aliases elsewhere, so don't normalize them.
+            return TypeType(
+                item,  # type: ignore[arg-type]
+                line=line,
+                column=column,
+                is_type_form=is_type_form,
+            )
         item = get_proper_type(item)
         if is_type_form:
             # Don't convert TypeForm[X | Y] to (TypeForm[X] | TypeForm[Y])

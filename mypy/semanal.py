@@ -4491,10 +4491,12 @@ class SemanticAnalyzer(
                 f'Cannot resolve name "{current_node.name}" (possible cyclic definition)'
             )
         elif is_invalid_recursive_alias({current_node}, current_node.target):
-            target = (
-                "tuple" if isinstance(get_proper_type(current_node.target), TupleType) else "union"
-            )
-            messages.append(f"Invalid recursive alias: a {target} item of itself")
+            proper_target = get_proper_type(current_node.target)
+            if isinstance(proper_target, TypeType):
+                messages.append("Invalid recursive alias: type[...] of itself")
+            else:
+                target = "tuple" if isinstance(proper_target, TupleType) else "union"
+                messages.append(f"Invalid recursive alias: a {target} item of itself")
         if detect_diverging_alias(current_node, current_node.target):
             messages.append("Invalid recursive alias: type variable nesting on right hand side")
         if messages:

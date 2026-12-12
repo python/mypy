@@ -67,6 +67,9 @@ def is_invalid_recursive_alias(seen_nodes: set[TypeAlias], target: Type) -> bool
         assert target.alias, f"Unfixed type alias {target.type_ref}"
         return is_invalid_recursive_alias(seen_nodes | {target.alias}, get_proper_type(target))
     assert isinstance(target, ProperType)
+    if isinstance(target, TypeType):
+        # type[...] can hide a recursive alias, e.g. type Meta[T] = type[T]; type X = Meta[X].
+        return is_invalid_recursive_alias(seen_nodes, target.item)
     if not isinstance(target, (UnionType, TupleType)):
         return False
     if isinstance(target, UnionType):
