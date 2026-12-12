@@ -1063,3 +1063,16 @@ A = list[T]
 a: A
 reveal_type(a)  # N: Revealed type is "builtins.list[builtins.list[Any]]"
 [builtins fixtures/tuple.pyi]
+
+[case testTypeVarDefaultRefersToItself]
+from typing import Generic, TypeVar
+
+T = TypeVar("T", default="T")
+U = TypeVar("U", default=list["U"])  # E: Cannot resolve name "U" (possible cyclic definition)
+
+class C(Generic[T]): ...  # E: Type parameter "T" has a default type that refers to one or more type variables that are out of scope
+class D(Generic[U]): ...
+
+reveal_type(C())  # N: Revealed type is "__main__.C[Any]"
+reveal_type(D())  # N: Revealed type is "__main__.D[builtins.list[Any]]"
+[builtins fixtures/list.pyi]
