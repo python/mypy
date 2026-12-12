@@ -242,6 +242,9 @@ class SCC:
         # Rough estimate of how much time processing this SCC will take, this
         # is used for more efficient scheduling across multiple build workers.
         self.size_hint: int = MIN_SIZE_HINT
+        # Hash of the transitive import structure, the same for all modules in
+        # this SCC, see transitive_dep_hash().
+        self.trans_dep_hash: bytes = b""
 
 
 # TODO: Get rid of BuildResult.  We might as well return a BuildManager.
@@ -5183,9 +5186,9 @@ def sorted_components(graph: Graph) -> list[SCC]:
                 dep.direct_dependents.append(scc.id)
             # We compute dependencies hash here since we know no direct
             # dependencies will be added or suppressed after this point.
-            trans_dep_hash = transitive_dep_hash(scc, graph)
+            scc.trans_dep_hash = transitive_dep_hash(scc, graph)
             for id in scc.mod_ids:
-                graph[id].trans_dep_hash = trans_dep_hash
+                graph[id].trans_dep_hash = scc.trans_dep_hash
         res.extend(sorted_ready)
     return res
 
@@ -5510,10 +5513,11 @@ class SccsDataMessage(IPCMessage):
 
     @classmethod
     def read(cls, buf: ReadBuffer) -> SccsDataMessage:
-        sccs = [
-            SCC(set(read_str_list(buf)), read_int(buf), read_int_list(buf))
-            for _ in range(read_int_bare(buf))
-        ]
+        sccs = []
+        for _ in range(read_int_bare(buf)):
+            scc = SCC(set(read_str_list(buf)), read_int(buf), read_int_list(buf))
+            scc.trans_dep_hash = read_bytes(buf)
+            sccs.append(scc)
         return SccsDataMessage(sccs=sccs)
 
     def write(self, buf: WriteBuffer) -> None:
@@ -5523,6 +5527,7 @@ class SccsDataMessage(IPCMessage):
             write_str_list(buf, sorted(scc.mod_ids))
             write_int(buf, scc.id)
             write_int_list(buf, sorted(scc.deps))
+            write_bytes(buf, scc.trans_dep_hash)
 
 
 class GraphMessage(IPCMessage):
