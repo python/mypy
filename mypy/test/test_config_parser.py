@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mypy.config_parser import _find_config_file
 from mypy.defaults import CONFIG_NAMES, SHARED_CONFIG_NAMES
+from mypy.options import Options
 
 
 @contextlib.contextmanager
@@ -128,3 +129,28 @@ class FindConfigFileSuite(unittest.TestCase):
                 result = _find_config_file()
                 assert result is not None
                 assert Path(result[2]).resolve() == parent_mypy.resolve()
+
+
+class PerModuleGlobSuite(unittest.TestCase):
+    def test_leading_star_matches_zero_or_more_components(self) -> None:
+        options = Options()
+        pattern = options.compile_glob("*.foo.bar")
+        assert pattern.match("foo.bar")
+        assert pattern.match("x.foo.bar")
+        assert pattern.match("x.y.foo.bar")
+        assert not pattern.match("xfoo.bar")
+        assert not pattern.match("foo.bar.baz")
+
+    def test_star_only_pattern_applies_to_all_modules(self) -> None:
+        options = Options()
+        options.per_module_options = {"*": {"ignore_errors": True}}
+        assert options.clone_for_module("foo").ignore_errors
+        assert options.clone_for_module("foo.bar").ignore_errors
+        assert options.get_unused_configs() == set()
+
+    def test_leading_star_per_module_options(self) -> None:
+        options = Options()
+        options.per_module_options = {"*.foo": {"ignore_errors": True}}
+        assert options.clone_for_module("foo").ignore_errors
+        assert options.clone_for_module("x.foo").ignore_errors
+        assert not options.clone_for_module("bar").ignore_errors
