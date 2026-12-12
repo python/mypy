@@ -980,6 +980,19 @@ def dataclass_class_maker_callback(ctx: ClassDefContext) -> bool:
     if any(i.is_named_tuple for i in ctx.cls.info.mro):
         ctx.api.fail("A NamedTuple cannot be a dataclass", ctx=ctx.cls.info)
         return True
+    if not _is_dataclasses_decorator(ctx.reason) and any(
+        _is_dataclasses_decorator(decorator) for decorator in ctx.cls.decorators
+    ):
+        # The class is decorated with both a dataclass_transform decorator
+        # (e.g. cappa.command) and an explicit @dataclass decorator. The
+        # @dataclass decorator's own invocation of this callback performs the
+        # transform using its explicit arguments, so skip this invocation:
+        # falling back to the transform spec's defaults here would lose the
+        # explicit arguments and could produce spurious errors (e.g.
+        # "Non-frozen dataclass cannot inherit from a frozen dataclass" for
+        # @dataclass(frozen=True), whose transform spec default is
+        # frozen=False).
+        return True
     transformer = DataclassTransformer(
         ctx.cls, ctx.reason, _get_transform_spec(ctx.reason), ctx.api
     )
