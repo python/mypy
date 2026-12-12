@@ -3286,7 +3286,9 @@ class SemanticAnalyzer(
         if self.is_func_scope():
             if not self.check_valid_comprehension(s):
                 return
-        self.analyze_lvalue(s.target, escape_comprehensions=True, has_explicit_value=True)
+        self.analyze_lvalue(
+            s.target, escape_comprehensions=True, has_explicit_value=True, rvalue=s.value
+        )
 
     def check_valid_comprehension(self, s: AssignmentExpr) -> bool:
         """Check that assignment expression is not nested within comprehension at class scope.
