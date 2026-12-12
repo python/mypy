@@ -756,5 +756,12 @@ b = B()
 c = C()
 def g(x: S = c):  # OK
     ...
-def h(x: S = b):  # E: Incompatible default for parameter "x" (default has type "B", parameter has type "S")
-    ...
+def h(x: S = b) -> S:  # OK, since S is B if x is omitted
+    return x
+reveal_type(h())  # N: Revealed type is "__main__.B"
+reveal_type(h(c))  # N: Revealed type is "__main__.C"
+
+class D: ...
+d = D()
+def k(x: S = d) -> S:  # E: Incompatible default for parameter "x" (default has type "D", parameter has type "S")
+    return x

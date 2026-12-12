@@ -251,6 +251,14 @@ def infer_constraints_for_callable(
                     )
                     c = infer_constraints(callee.arg_types[i], actual_type, SUPERTYPE_OF)
                     constraints.extend(c)
+    if callee.default_types is not None:
+        # Recorded default values of omitted arguments act like passed arguments
+        # (see CallableType.default_types).
+        for i, actuals in enumerate(formal_to_actual):
+            default_type = callee.default_types[i]
+            if default_type is not None and not actuals:
+                c = infer_constraints(callee.arg_types[i], default_type, SUPERTYPE_OF)
+                constraints.extend(c)
     if (
         param_spec
         and not any(c.type_var == param_spec.id for c in constraints)
@@ -887,6 +895,11 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                                 instance_arg.arg_types[len(prefix.arg_types) :],
                                 instance_arg.arg_kinds[len(prefix.arg_kinds) :],
                                 instance_arg.arg_names[len(prefix.arg_names) :],
+                                default_types=(
+                                    instance_arg.default_types[len(prefix.arg_types) :]
+                                    if instance_arg.default_types is not None
+                                    else None
+                                ),
                             )
                             res.append(Constraint(mapped_arg, SUBTYPE_OF, suffix))
                             res.append(Constraint(mapped_arg, SUPERTYPE_OF, suffix))
@@ -953,6 +966,11 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                                 mapped_arg.arg_types[len(prefix.arg_types) :],
                                 mapped_arg.arg_kinds[len(prefix.arg_kinds) :],
                                 mapped_arg.arg_names[len(prefix.arg_names) :],
+                                default_types=(
+                                    mapped_arg.default_types[len(prefix.arg_types) :]
+                                    if mapped_arg.default_types is not None
+                                    else None
+                                ),
                             )
                             res.append(Constraint(template_arg, SUBTYPE_OF, suffix))
                             res.append(Constraint(template_arg, SUPERTYPE_OF, suffix))
@@ -1185,6 +1203,21 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                         res.extend(
                             infer_callable_arguments_constraints(template, cactual, self.direction)
                         )
+                    if self.direction == SUBTYPE_OF:
+                        # Default values used when calling template as actual act like
+                        # passed arguments (see CallableType.default_types), unless actual
+                        # has call site checked default values of its own.
+                        for (
+                            i,
+                            default_type,
+                            actual_default_type,
+                        ) in mypy.typeops.used_default_types(template, cactual):
+                            if actual_default_type is None:
+                                res.extend(
+                                    infer_constraints(
+                                        template.arg_types[i], default_type, SUPERTYPE_OF
+                                    )
+                                )
             else:
                 prefix = param_spec.prefix
                 prefix_len = len(prefix.arg_types)
@@ -1204,6 +1237,7 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                     arg_types=cactual.arg_types[:prefix_len],
                     arg_kinds=cactual.arg_kinds[:prefix_len],
                     arg_names=cactual.arg_names[:prefix_len],
+                    default_types=None,
                 )
                 res.extend(
                     infer_callable_arguments_constraints(prefix, cactual_prefix, self.direction)
@@ -1219,6 +1253,11 @@ class ConstraintBuilderVisitor(TypeVisitor[list[Constraint]]):
                         arg_names=cactual.arg_names[prefix_len:],
                         variables=cactual.variables if not type_state.infer_polymorphic else [],
                         imprecise_arg_kinds=cactual.imprecise_arg_kinds,
+                        default_types=(
+                            cactual.default_types[prefix_len:]
+                            if cactual.default_types is not None
+                            else None
+                        ),
                     )
                 else:
                     if len(param_spec.prefix.arg_types) <= len(cactual_ps.prefix.arg_types):

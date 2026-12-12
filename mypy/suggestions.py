@@ -418,7 +418,12 @@ class SuggestionEngine:
 
         # Take the first `max_guesses` guesses.
         product = itertools.islice(itertools.product(*options), 0, self.max_guesses)
-        return [refine_callable(base, base.copy_modified(arg_types=list(x))) for x in product]
+        return [
+            refine_callable(
+                base, base.copy_modified(arg_types=list(x), default_types=base.default_types)
+            )
+            for x in product
+        ]
 
     def get_callsites(self, func: FuncDef) -> tuple[list[Callsite], list[str]]:
         """Find all call sites of a function."""
@@ -1054,6 +1059,7 @@ def refine_callable(t: CallableType, s: CallableType) -> CallableType:
     return t.copy_modified(
         arg_types=[refine_type(ta, sa) for ta, sa in zip(t.arg_types, s.arg_types)],
         ret_type=refine_type(t.ret_type, s.ret_type),
+        default_types=t.default_types,
     )
 
 

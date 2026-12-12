@@ -1008,6 +1008,8 @@ class SemanticAnalyzer(
         return f"{fullname}#{self.current_overload_item}"
 
     def analyze_func_def(self, defn: FuncDef) -> None:
+        # The type checker will record the types of default values in the function type.
+        defn.default_types_pending = True
         if self.push_type_args(defn.type_args, defn) is None:
             self.defer(defn)
             return
@@ -1133,7 +1135,7 @@ class SemanticAnalyzer(
         if not isinstance(p_last_type, TypedDictType):
             self.fail("Unpack item in ** parameter must be a TypedDict", last_type)
             new_arg_types = typ.arg_types[:-1] + [AnyType(TypeOfAny.from_error)]
-            return typ.copy_modified(arg_types=new_arg_types)
+            return typ.copy_modified(arg_types=new_arg_types, default_types=typ.default_types)
         overlap = set(typ.arg_names) & set(p_last_type.items)
         # It is OK for TypedDict to have a key named 'kwargs'.
         overlap.discard(typ.arg_names[-1])
@@ -1143,10 +1145,12 @@ class SemanticAnalyzer(
                 f"Overlap between parameter names and ** TypedDict items: {overlapped}", defn
             )
             new_arg_types = typ.arg_types[:-1] + [AnyType(TypeOfAny.from_error)]
-            return typ.copy_modified(arg_types=new_arg_types)
+            return typ.copy_modified(arg_types=new_arg_types, default_types=typ.default_types)
         # OK, everything looks right now, mark the callable type as using unpack.
         new_arg_types = typ.arg_types[:-1] + [p_last_type]
-        return typ.copy_modified(arg_types=new_arg_types, unpack_kwargs=True)
+        return typ.copy_modified(
+            arg_types=new_arg_types, unpack_kwargs=True, default_types=typ.default_types
+        )
 
     def prepare_method_signature(self, func: FuncDef, info: TypeInfo, has_self_type: bool) -> None:
         """Check basic signature validity and tweak annotation of self/cls argument."""
@@ -8417,7 +8421,9 @@ def replace_implicit_first_type(sig: FunctionLike, new: Type) -> FunctionLike:
     if isinstance(sig, CallableType):
         if len(sig.arg_types) == 0:
             return sig
-        return sig.copy_modified(arg_types=[new] + sig.arg_types[1:])
+        return sig.copy_modified(
+            arg_types=[new] + sig.arg_types[1:], default_types=sig.default_types
+        )
     elif isinstance(sig, Overloaded):
         return Overloaded(
             [cast(CallableType, replace_implicit_first_type(i, new)) for i in sig.items]

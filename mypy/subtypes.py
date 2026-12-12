@@ -1848,6 +1848,19 @@ def is_callable_compatible(
             return False
         left = unified
 
+    # Check default values of left that need a call site check (see CallableType),
+    # if they are used when calling left as right.
+    if left.default_types is not None and not allow_partial_overlap:
+        for i, default_type, right_default_type in mypy.typeops.used_default_types(left, right):
+            if right_default_type is None:
+                expected_type = left.arg_types[i]
+            else:
+                # Calls through right check its own default value instead. This is only
+                # correct for left if it doesn't use a less specific default value.
+                expected_type = right_default_type
+            if not is_compat(default_type, expected_type):
+                return False
+
     # Check return types.
     if not ignore_return and not is_compat_return(left.ret_type, right.ret_type):
         return False
@@ -2193,6 +2206,14 @@ def unify_generic_callable(
                 type.ret_type, target.ret_type, return_constraint_direction
             )
             constraints.extend(c)
+        # Default values used when calling type as target act like passed arguments,
+        # unless target has call site checked default values of its own.
+        for i, default_type, target_default_type in mypy.typeops.used_default_types(type, target):
+            if target_default_type is None:
+                c = mypy.constraints.infer_constraints(
+                    type.arg_types[i], default_type, mypy.constraints.SUPERTYPE_OF
+                )
+                constraints.extend(c)
     finally:
         type_state.keep_unions = keep_unions_old
     inferred_vars, _ = mypy.solve.solve_constraints(
@@ -2284,6 +2305,7 @@ def union_function_signatures(
         arg_names=new_names,
         ret_type=ret_type,
         variables=variables,
+        default_types=new_callable.default_types,
     )
 
 
