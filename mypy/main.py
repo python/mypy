@@ -1496,8 +1496,15 @@ def process_options(
             parser.error(f"MYPY_NUM_WORKERS: {error}")
 
     # Parse command line for real, using a split namespace.
+    # The -v/--verbose flag uses action="count", so it would add to any
+    # verbosity set in the config file instead of overriding it. Save the
+    # config file value and restore it only if the flag was not given.
+    config_verbosity = options.verbosity
+    options.verbosity = 0
     special_opts = argparse.Namespace()
     parser.parse_args(args, SplitNamespace(options, special_opts, "special-opts:"))
+    if options.verbosity == 0:
+        options.verbosity = config_verbosity
 
     # The python_version is either the default, which can be overridden via a config file,
     # or stored in special_opts and is passed via the command line.

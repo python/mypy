@@ -115,6 +115,26 @@ class ArgSuite(Suite):
         assert env_options.num_workers == 7
         assert cli_options.num_workers == 4
 
+    def test_verbosity_command_line_overrides_config(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = Path(temp_dir) / "mypy.ini"
+            config.write_text("[mypy]\nverbosity = 1\n", encoding="utf-8")
+
+            _, config_options = process_options(
+                ["--config-file", str(config)], require_targets=False
+            )
+            _, cli_options = process_options(
+                ["--config-file", str(config), "-v"], require_targets=False
+            )
+            _, cli_options2 = process_options(
+                ["--config-file", str(config), "-vv"], require_targets=False
+            )
+
+        assert config_options.verbosity == 1
+        # -v overrides the config file value instead of adding to it.
+        assert cli_options.verbosity == 1
+        assert cli_options2.verbosity == 2
+
     def test_parallel_mode_warns_when_incremental_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as cache_dir:
             stdout = StringIO()
