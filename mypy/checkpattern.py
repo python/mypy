@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Final, NamedTuple
 
-from mypy import message_registry
+from mypy import errorcodes as codes, message_registry
 from mypy.checker_shared import TypeCheckerSharedApi, TypeRange
 from mypy.checkmember import analyze_member_access
+from mypy.errors import ErrorInfo
 from mypy.expandtype import expand_type_by_instance
 from mypy.join import join_types
 from mypy.literals import literal_hash
@@ -255,6 +256,8 @@ class PatternChecker(PatternVisitor[PatternType]):
             match_types: list[Type] = []
             rest_types: list[Type] = []
             captures_list: dict[Expression, list[Type]] = {}
+            matched_unreachable_errors: list[list[ErrorInfo]] = []
+            unmatched_unreachable_errors: list[ErrorInfo] = []
 
             if star_position is not None:
                 star_pattern = o.patterns[star_position]
@@ -264,10 +267,19 @@ class PatternChecker(PatternVisitor[PatternType]):
                 star_expr = None
 
             for t in current_type.items:
-                match_type, rest_type, captures = self.accept(o, t)
+                # Checking each union alternative independently can emit spurious
+                # [unreachable] errors (e.g. impossible_intersection) for non-matching
+                # alternatives or for sub-patterns (such as OrPattern arms) that only
+                # match a subset of matching alternatives. Report non-unreachable errors
+                # immediately and reconcile [unreachable] errors across alternatives below.
+                with self.msg.filter_errors(
+                    filter_errors=is_unreachable_error, save_filtered_errors=True
+                ) as watcher:
+                    match_type, rest_type, captures = self.accept(o, t)
                 match_types.append(match_type)
                 rest_types.append(rest_type)
                 if not is_uninhabited(match_type):
+                    matched_unreachable_errors.append(watcher.filtered_errors())
                     for expr, typ in captures.items():
                         p_typ = get_proper_type(typ)
                         if expr not in captures_list:
@@ -281,6 +293,23 @@ class PatternChecker(PatternVisitor[PatternType]):
                         ):
                             continue
                         captures_list[expr].append(typ)
+                else:
+                    unmatched_unreachable_errors.extend(watcher.filtered_errors())
+
+            if matched_unreachable_errors:
+                # Keep an [unreachable] error only when every matching union alternative
+                # reported one at the exact same sub-pattern span.
+                if all(matched_unreachable_errors):
+                    common_spans = {error_span(e) for e in matched_unreachable_errors[0]}
+                    for errs in matched_unreachable_errors[1:]:
+                        common_spans &= {error_span(e) for e in errs}
+                        if not common_spans:
+                            break
+                    if common_spans:
+                        for errs in matched_unreachable_errors:
+                            self.msg.add_errors([e for e in errs if error_span(e) in common_spans])
+            else:
+                self.msg.add_errors(unmatched_unreachable_errors)
 
             return PatternType(
                 make_simplified_union(match_types),
@@ -881,3 +910,11 @@ def get_type_range(typ: Type) -> TypeRange:
 
 def is_uninhabited(typ: Type) -> bool:
     return isinstance(get_proper_type(typ), UninhabitedType)
+
+
+def is_unreachable_error(_file: str, info: ErrorInfo) -> bool:
+    return info.code == codes.UNREACHABLE
+
+
+def error_span(info: ErrorInfo) -> tuple[int, int, int, int]:
+    return (info.line, info.column, info.end_line, info.end_column)
