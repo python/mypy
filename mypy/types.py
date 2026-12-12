@@ -3670,10 +3670,7 @@ class TypeType(ProperType):
             # type Meta[T] = type[T]; type X = Meta[X]. Such aliases are rejected
             # as invalid recursive aliases elsewhere, so don't normalize them.
             return TypeType(
-                item,  # type: ignore[arg-type]
-                line=line,
-                column=column,
-                is_type_form=is_type_form,
+                item, line=line, column=column, is_type_form=is_type_form  # type: ignore[arg-type]
             )
         item = get_proper_type(item)
         if is_type_form:
