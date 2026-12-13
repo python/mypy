@@ -517,6 +517,23 @@ class ReferenceFinder(mypy.mixedtraverser.MixedTraverserVisitor):
             self.refs.add(fullname)
 
 
+def _type_alias_annotation(annotation: Type | None) -> str | None:
+    """Return the annotation as written if it syntactically names ``TypeAlias``.
+
+    Semantic analysis only recognizes the ``TypeAlias`` special form when
+    it can resolve the name to ``typing.TypeAlias`` (or the
+    ``typing_extensions`` equivalent). Stubgen runs with
+    ``follow_imports = "skip"``, so a ``TypeAlias`` re-exported through a
+    compatibility module is not resolved and the analyzed type is ``Any``.
+    Fall back to the syntactic annotation so that such aliases are still
+    preserved, as mypy itself recognizes them when imports are followed.
+    """
+    name = getattr(annotation, "name", None)
+    if name is not None and name.rsplit(".", 1)[-1] == "TypeAlias":
+        return name
+    return None
+
+
 class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
     """Generate stub text from a mypy AST."""
 
@@ -979,11 +996,16 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
                 and self.is_alias_expression(o.rvalue)
                 and not self.is_private_name(lvalue.name)
             ):
-                is_explicit_type_alias = (
-                    o.unanalyzed_type and getattr(o.type, "name", None) == "TypeAlias"
+                type_alias_annotation = _type_alias_annotation(o.unanalyzed_type) or (
+                    "TypeAlias" if getattr(o.type, "name", None) == "TypeAlias" else None
                 )
-                if is_explicit_type_alias:
-                    self.process_typealias(lvalue, o.rvalue, is_explicit_type_alias=True)
+                if type_alias_annotation is not None:
+                    self.process_typealias(
+                        lvalue,
+                        o.rvalue,
+                        is_explicit_type_alias=True,
+                        type_alias_annotation=type_alias_annotation,
+                    )
                     continue
 
                 if not o.unanalyzed_type:
@@ -1212,12 +1234,18 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
             return False
 
     def process_typealias(
-        self, lvalue: NameExpr, rvalue: Expression, is_explicit_type_alias: bool = False
+        self,
+        lvalue: NameExpr,
+        rvalue: Expression,
+        is_explicit_type_alias: bool = False,
+        type_alias_annotation: str = "TypeAlias",
     ) -> None:
         p = AliasPrinter(self)
         if is_explicit_type_alias:
-            self.import_tracker.require_name("TypeAlias")
-            self.add(f"{self._indent}{lvalue.name}: TypeAlias = {rvalue.accept(p)}\n")
+            self.import_tracker.require_name(type_alias_annotation)
+            self.add(
+                f"{self._indent}{lvalue.name}: {type_alias_annotation} = {rvalue.accept(p)}\n"
+            )
         else:
             self.add(f"{self._indent}{lvalue.name} = {rvalue.accept(p)}\n")
         self.record_name(lvalue.name)
