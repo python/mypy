@@ -319,6 +319,99 @@ class C:
     x: int
     def __init__(self) -> None: ...
 
+[case testSubclassAssignsBaseClassVariable_semanal]
+from typing import ClassVar
+
+class Base:
+    flag: ClassVar[bool] = True
+    table: ClassVar[tuple[int, ...]] = (1, 2)
+    untyped: ClassVar = 1
+    attr: int = 0
+    other_attr: int = 0
+
+class Sub(Base):
+    flag = False
+    table = (3, 4)
+    untyped = 2
+    attr = 1
+    other_attr = int('3')
+    new = (5, 6)
+
+class OnlyTable(Base):
+    table = (3, 4)
+[out]
+from _typeshed import Incomplete
+from typing import ClassVar
+
+class Base:
+    flag: ClassVar[bool]
+    table: ClassVar[tuple[int, ...]]
+    untyped: ClassVar
+    attr: int
+    other_attr: int
+
+class Sub(Base):
+    flag: ClassVar[bool]
+    untyped: ClassVar[int]
+    attr: int
+    other_attr: Incomplete
+    new: Incomplete
+
+class OnlyTable(Base): ...
+
+[case testSubclassAssignsInheritedClassVariable_semanal]
+import string
+from a import Base, Mixin
+
+class Middle(Base):
+    x = 1
+    pattern = (1,)
+
+class Leaf(Middle):
+    x = 2
+    pattern = (2,)
+
+class Mixed(Mixin, Base):
+    y = b'mixed'
+
+class Outer:
+    class Inner(Base):
+        x = 3
+
+class PercentTemplate(string.Template):
+    delimiter = '%'
+    braceidpattern = None
+
+[file a.py]
+from typing import ClassVar
+
+class Base:
+    x: ClassVar[int] = 0
+    pattern: ClassVar[tuple[int, ...]] = ()
+
+class Mixin:
+    y: ClassVar[bytes] = b''
+[out]
+import string
+from a import Base, Mixin
+from typing import ClassVar
+
+class Middle(Base):
+    x: ClassVar[int]
+
+class Leaf(Middle):
+    x: ClassVar[int]
+
+class Mixed(Mixin, Base):
+    y: ClassVar[bytes]
+
+class Outer:
+    class Inner(Base):
+        x: ClassVar[int]
+
+class PercentTemplate(string.Template):
+    delimiter: ClassVar[str]
+
 [case testEmptyClass]
 class A: ...
 [out]
@@ -4289,6 +4382,37 @@ class X:
 
 @dataclass(init=False, repr=False, frozen=True)
 class Y: ...
+
+[case testDataclassSubclassAssignsBaseClassVariable_semanal]
+from dataclasses import dataclass
+from typing import ClassVar
+
+@dataclass
+class Base:
+    kind: ClassVar[str] = 'base'
+    registry: ClassVar[dict[str, int]] = {}
+    a: int = 0
+
+@dataclass
+class Sub(Base):
+    kind = 'sub'
+    registry = {}
+    non_field = None
+
+[out]
+from dataclasses import dataclass
+from typing import ClassVar
+
+@dataclass
+class Base:
+    kind: ClassVar[str] = ...
+    registry: ClassVar[dict[str, int]] = ...
+    a: int = ...
+
+@dataclass
+class Sub(Base):
+    kind: ClassVar[str] = ...
+    non_field = ...
 
 [case testDataclassWithExplicitGeneratedMethodsOverrides_semanal]
 from dataclasses import dataclass
