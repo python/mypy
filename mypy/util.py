@@ -595,8 +595,11 @@ def stat_mtime_ns(st: os.stat_result) -> int:
     Fall back to second precision for those instead of propagating
     None into cache metadata, which cannot serialize it.
     """
-    mtime_ns: int | None = st.st_mtime_ns
-    if mtime_ns is not None:
+    # Read via getattr: typeshed declares st_mtime_ns as int, so a
+    # direct attribute read raises under mypyc when a synthetic stat
+    # result carries None here.
+    mtime_ns = getattr(st, "st_mtime_ns", None)
+    if isinstance(mtime_ns, int):
         return mtime_ns
     return int(st.st_mtime) * 1_000_000_000
 
