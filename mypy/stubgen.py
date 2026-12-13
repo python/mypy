@@ -529,7 +529,7 @@ def _type_alias_annotation(annotation: Type | None) -> str | None:
     preserved, as mypy itself recognizes them when imports are followed.
     """
     name = getattr(annotation, "name", None)
-    if name is not None and name.rsplit(".", 1)[-1] == "TypeAlias":
+    if isinstance(name, str) and name.rsplit(".", 1)[-1] == "TypeAlias":
         return name
     return None
 
