@@ -2032,7 +2032,7 @@ class SemanticAnalyzer(
             self.mark_incomplete(defn.name, defn)
             return
 
-        base_types, base_error = bases_result
+        base_types, base_error, deferred_bases = bases_result
         if any(isinstance(base, PlaceholderType) for base, _ in base_types):
             # We need to know the TypeInfo of each base to construct the MRO. Placeholder types
             # are okay in nested positions, since they can't affect the MRO.
@@ -2067,6 +2067,7 @@ class SemanticAnalyzer(
         self.prepare_class_def(defn)
         self.setup_type_vars(defn, tvar_defs)
         defn.info.default_depends = default_depends
+        defn.info.deferred_base_classes = deferred_bases
         if base_error:
             defn.info.fallback_to_any = True
         if any_meta:
@@ -2349,6 +2350,16 @@ class SemanticAnalyzer(
                 base_expr.valid = True
             self.analyze_type_expr(base_expr)
 
+            if isinstance(base_expr, MemberExpr) and (
+                self._lookup_member_expr_var(base_expr) is not None
+            ):
+                # A member-expression variable base (e.g.
+                # ``person.characteristics``) is not a qualified type name,
+                # so it cannot declare type variables or be a bare Protocol
+                # base; skip the lookups below (which would report it as
+                # not defined).
+                continue
+
             try:
                 base = self.expr_to_unanalyzed_type(base_expr)
             except TypeTranslationError:
@@ -2371,6 +2382,14 @@ class SemanticAnalyzer(
                 removed.append(i)
                 declared_tvars.extend(tvars)
             if isinstance(base, UnboundType):
+                if isinstance(base_expr, MemberExpr) and (
+                    self._lookup_member_expr_var(base_expr) is not None
+                ):
+                    # A member-expression variable base (e.g.
+                    # ``person.characteristics``) is not a qualified type
+                    # name, so it cannot be a bare Protocol base; skip the
+                    # lookup (which would report it as not defined).
+                    continue
                 sym = self.lookup_qualified(base.name, base)
                 if sym is not None and sym.node is not None:
                     if sym.node.fullname in PROTOCOL_NAMES and i not in removed:
@@ -2498,6 +2517,13 @@ class SemanticAnalyzer(
         tvars: TypeVarLikeList = []
         for i, base_expr in enumerate(base_type_exprs):
             if i not in removed:
+                if isinstance(base_expr, MemberExpr) and (
+                    self._lookup_member_expr_var(base_expr) is not None
+                ):
+                    # Member-expression variable bases have no type
+                    # variables to infer; skipping also avoids reporting
+                    # the dotted name as not defined during lookup.
+                    continue
                 try:
                     base = self.expr_to_unanalyzed_type(base_expr)
                 except TypeTranslationError:
@@ -2608,9 +2634,62 @@ class SemanticAnalyzer(
             return self.get_name_repr_of_expr(expr.callee)
         return None
 
+    def _lookup_member_expr_var(self, expr: MemberExpr) -> Var | None:
+        """Look up the variable for a member-expression base class, if any.
+
+        For example, subclassing ``person.characteristics`` where the
+        attribute is a variable of the instance's class: the dotted name
+        cannot be resolved as a qualified type name, but the attribute
+        variable may still be usable as a (variable) base class, mirroring
+        the direct-variable case in
+        TypeAnalyser.analyze_unbound_type_without_type_info.
+        """
+        base = expr.expr
+        if not isinstance(base, RefExpr):
+            return None
+        base.accept(self)
+        node = base.node
+        type_info: TypeInfo | None = None
+        if isinstance(node, Var) and node.type is not None:
+            base_type = get_proper_type(node.type)
+            if isinstance(base_type, Instance):
+                type_info = base_type.type
+        elif isinstance(node, TypeInfo):
+            type_info = node
+        if type_info is None:
+            return None
+        for info in type_info.mro:
+            sym = info.names.get(expr.name)
+            if sym is None:
+                continue
+            if sym.node is None or not isinstance(sym.node, Var):
+                return None
+            return sym.node
+        return None
+
+    def _member_var_as_base_type(self, var: Var) -> Type | None:
+        """Return the Any fallback for a variable used as a base class, if
+        the variable's type qualifies like the direct-variable case in
+        TypeAnalyser.analyze_unbound_type_without_type_info (with
+        allow_type_any=True, as used for base classes)."""
+        if var.type is None:
+            return None
+        typ = get_proper_type(var.type)
+        if isinstance(typ, AnyType):
+            return AnyType(
+                TypeOfAny.from_unimported_type, missing_import_name=typ.missing_import_name
+            )
+        if isinstance(typ, Instance) and typ.type.fullname == "builtins.type":
+            return AnyType(TypeOfAny.special_form)
+        if isinstance(typ, TypeType):
+            item = get_proper_type(typ.item)
+            if isinstance(item, AnyType):
+                return AnyType(TypeOfAny.from_another_any, source_any=item)
+        return None
+
     def analyze_base_classes(
         self, cls_name: str, base_type_exprs: list[Expression]
-    ) -> tuple[list[tuple[ProperType, Expression]], bool] | None:
+    ) -> tuple[list[tuple[ProperType, Expression]], bool, list[tuple[Var, Expression]]] | None:
         """Analyze base class types.
 
         Return None if some definition was incomplete. Otherwise, return a tuple
@@ -2618,9 +2697,13 @@ class SemanticAnalyzer(
 
          * List of (analyzed type, original expression) tuples
          * Boolean indicating whether one of the bases had a semantic analysis error
+         * List of (variable, expression) pairs for member-expression bases
+           whose validity must be deferred to the type checker, since the
+           variable's type had not been inferred yet
         """
         is_error = False
         bases = []
+        deferred_bases: list[tuple[Var, Expression]] = []
         for i, base_expr in enumerate(base_type_exprs):
             if (
                 isinstance(base_expr, RefExpr)
@@ -2636,6 +2719,27 @@ class SemanticAnalyzer(
                 #  class Foo(NamedTuple): ...  # RefExpr
                 #  class Foo(TypedDict("Foo", {"a": int})): ...  # CallExpr
                 continue
+
+            if isinstance(base_expr, MemberExpr):
+                member_var = self._lookup_member_expr_var(base_expr)
+                if member_var is not None:
+                    if member_var.type is None:
+                        if not self.final_iteration:
+                            # The attribute variable's type is computed when
+                            # the defining class body is analyzed; defer this
+                            # class until a later iteration.
+                            return None
+                        # The type is inferred (not declared), so it is only
+                        # known after type checking. Provisionally treat the
+                        # base as Any; the type checker validates the
+                        # inferred type in check_deferred_base_classes.
+                        deferred_bases.append((member_var, base_expr))
+                        bases.append((AnyType(TypeOfAny.special_form), base_expr))
+                        continue
+                    var_base_type = self._member_var_as_base_type(member_var)
+                    if var_base_type is not None:
+                        bases.append((var_base_type, base_expr))
+                        continue
 
             try:
                 base = self.expr_to_analyzed_type(
@@ -2659,7 +2763,7 @@ class SemanticAnalyzer(
                 return None
             base = get_proper_type(base)
             bases.append((base, base_expr))
-        return bases, is_error
+        return bases, is_error, deferred_bases
 
     def configure_base_classes(
         self, defn: ClassDef, bases: list[tuple[ProperType, Expression]]
