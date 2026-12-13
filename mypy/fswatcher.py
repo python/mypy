@@ -7,10 +7,13 @@ from collections.abc import Iterable, Set as AbstractSet
 from typing import NamedTuple
 
 from mypy.fscache import FileSystemCache
+from mypy.util import stat_mtime_ns
 
 
 class FileData(NamedTuple):
-    st_mtime: float
+    # Nanosecond mtime (st_mtime_ns), to match the mtimes stored in
+    # cache metadata and to detect edits within the same second.
+    st_mtime: int
     st_size: int
     hash: str
 
@@ -38,7 +41,7 @@ class FileSystemWatcher:
         self._paths: set[str] = set()
         self._file_data: dict[str, FileData | None] = {}
 
-    def dump_file_data(self) -> dict[str, tuple[float, int, str]]:
+    def dump_file_data(self) -> dict[str, tuple[int, int, str]]:
         return {k: v for k, v in self._file_data.items() if v is not None}
 
     def set_file_data(self, path: str, data: FileData) -> None:
@@ -60,7 +63,7 @@ class FileSystemWatcher:
 
     def _update(self, path: str, st: os.stat_result) -> None:
         hash_digest = self.fs.hash_digest(path)
-        self._file_data[path] = FileData(st.st_mtime, st.st_size, hash_digest)
+        self._file_data[path] = FileData(stat_mtime_ns(st), st.st_size, hash_digest)
 
     def _find_changed(self, paths: Iterable[str]) -> AbstractSet[str]:
         changed = set()
@@ -77,8 +80,7 @@ class FileSystemWatcher:
                     # File is new.
                     changed.add(path)
                     self._update(path, st)
-                # Round mtimes down, to match the mtimes we write to meta files
-                elif st.st_size != old.st_size or int(st.st_mtime) != int(old.st_mtime):
+                elif st.st_size != old.st_size or stat_mtime_ns(st) != old.st_mtime:
                     # Only look for changes if size or mtime has changed as an
                     # optimization, since calculating hash is expensive.
                     new_hash = self.fs.hash_digest(path)
