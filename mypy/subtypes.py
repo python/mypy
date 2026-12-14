@@ -418,14 +418,7 @@ def check_type_parameter(
 
 
 class SubtypeVisitor(TypeVisitor[bool]):
-    __slots__ = (
-        "right",
-        "orig_right",
-        "proper_subtype",
-        "subtype_context",
-        "options",
-        "_subtype_kind",
-    )
+    __slots__ = ("right", "orig_right", "proper_subtype", "subtype_context", "options")
 
     def __init__(self, right: Type, subtype_context: SubtypeContext, proper_subtype: bool) -> None:
         self.right = get_proper_type(right)
@@ -433,20 +426,19 @@ class SubtypeVisitor(TypeVisitor[bool]):
         self.proper_subtype = proper_subtype
         self.subtype_context = subtype_context
         self.options = subtype_context.options
-        self._subtype_kind = SubtypeVisitor.build_subtype_kind(subtype_context, proper_subtype)
 
     @staticmethod
     def build_subtype_kind(subtype_context: SubtypeContext, proper_subtype: bool) -> SubtypeKind:
         return (
-            state.strict_optional,
-            proper_subtype,
-            subtype_context.ignore_type_params,
-            subtype_context.ignore_pos_arg_names,
-            subtype_context.ignore_declared_variance,
-            subtype_context.always_covariant,
-            subtype_context.ignore_promotions,
-            subtype_context.erase_instances,
-            subtype_context.keep_erased_types,
+            (1 if state.strict_optional else 0)
+            | (2 if proper_subtype else 0)
+            | (4 if subtype_context.ignore_type_params else 0)
+            | (8 if subtype_context.ignore_pos_arg_names else 0)
+            | (16 if subtype_context.ignore_declared_variance else 0)
+            | (32 if subtype_context.always_covariant else 0)
+            | (64 if subtype_context.ignore_promotions else 0)
+            | (128 if subtype_context.erase_instances else 0)
+            | (256 if subtype_context.keep_erased_types else 0)
         )
 
     def _is_subtype(self, left: Type, right: Type) -> bool:
@@ -535,16 +527,19 @@ class SubtypeVisitor(TypeVisitor[bool]):
                 if isinstance(get_proper_type(mapped.args[0]), AnyType):
                     return not self.proper_subtype
         if isinstance(right, Instance):
-            if type_state.is_cached_subtype_check(self._subtype_kind, left, right):
+            subtype_kind = SubtypeVisitor.build_subtype_kind(
+                self.subtype_context, self.proper_subtype
+            )
+            if type_state.is_cached_subtype_check(subtype_kind, left, right):
                 return True
-            if type_state.is_cached_negative_subtype_check(self._subtype_kind, left, right):
+            if type_state.is_cached_negative_subtype_check(subtype_kind, left, right):
                 return False
             if not self.subtype_context.ignore_promotions and not right.type.is_protocol:
                 for base in left.type.mro:
                     if base._promote and any(
                         self._is_subtype(p, self.right) for p in base._promote
                     ):
-                        type_state.record_subtype_cache_entry(self._subtype_kind, left, right)
+                        type_state.record_subtype_cache_entry(subtype_kind, left, right)
                         return True
                 # Special case: Low-level integer types are compatible with 'int'. We can't
                 # use promotions, since 'int' is already promoted to low-level integer types,
@@ -626,9 +621,9 @@ class SubtypeVisitor(TypeVisitor[bool]):
                             ):
                                 nominal = False
                 if nominal:
-                    type_state.record_subtype_cache_entry(self._subtype_kind, left, right)
+                    type_state.record_subtype_cache_entry(subtype_kind, left, right)
                 else:
-                    type_state.record_negative_subtype_cache_entry(self._subtype_kind, left, right)
+                    type_state.record_negative_subtype_cache_entry(subtype_kind, left, right)
                 return nominal
             if right.type.is_protocol and is_protocol_implementation(
                 left, right, proper_subtype=self.proper_subtype, options=self.options
@@ -637,7 +632,7 @@ class SubtypeVisitor(TypeVisitor[bool]):
             # We record negative cache entry here, and not in the protocol check like we do for
             # positive cache, to avoid accidentally adding a type that is not a structural
             # subtype, but is a nominal subtype (involving type: ignore override).
-            type_state.record_negative_subtype_cache_entry(self._subtype_kind, left, right)
+            type_state.record_negative_subtype_cache_entry(subtype_kind, left, right)
             return False
         if isinstance(right, TypeType):
             item = right.item
