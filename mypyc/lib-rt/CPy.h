@@ -957,6 +957,25 @@ static inline Py_hash_t CPy_DefaultHash(PyObject *o) {
 }
 PyObject *CPyObject_GetAttr3(PyObject *v, PyObject *name, PyObject *defl);
 PyObject *CPyIter_Next(PyObject *iter);
+
+// Like PyIter_Next, but inline the dispatch that's repeated for every item.
+static inline PyObject *CPyIter_NextItem(PyObject *iter) {
+    iternextfunc next = Py_TYPE(iter)->tp_iternext;
+    if (unlikely(next == NULL)) {
+        PyErr_Format(PyExc_TypeError, "'%.200s' object is not an iterator",
+                     Py_TYPE(iter)->tp_name);
+        return NULL;
+    }
+    PyObject *item = next(iter);
+    if (unlikely(item == NULL)) {
+        PyObject *err = PyErr_Occurred();
+        if (err != NULL && PyErr_GivenExceptionMatches(err, PyExc_StopIteration)) {
+            PyErr_Clear();
+        }
+    }
+    return item;
+}
+
 PyObject *CPyNumber_Power(PyObject *base, PyObject *index);
 PyObject *CPyNumber_InPlacePower(PyObject *base, PyObject *index);
 // An omitted slice bound is represented by CPY_INT_TAG.
