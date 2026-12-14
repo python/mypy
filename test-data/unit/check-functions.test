@@ -104,6 +104,94 @@ if int():
 if int():
     h = h
 
+[case testPlainFunctionIsFunctionType]
+from types import FunctionType
+from typing import Callable, Any, overload
+
+def take_ft(f: FunctionType) -> None: ...
+
+def plain() -> None: ...
+take_ft(plain)
+
+take_ft(lambda: None)
+lam = lambda: None
+take_ft(lam)
+
+@overload
+def ov(x: int) -> int: ...
+@overload
+def ov(x: str) -> str: ...
+def ov(x: int | str) -> int | str: return x
+take_ft(ov)
+
+class C:
+    def m(self) -> None: ...
+    @staticmethod
+    def sm() -> None: ...
+
+take_ft(C.m)
+take_ft(C.sm)
+take_ft(C().sm)
+
+# An arbitrary Callable may be a callable class instance, not a function.
+cb: Callable[[], None] = plain
+take_ft(cb)  # E: Argument 1 to "take_ft" has incompatible type "Callable[[], None]"; expected "FunctionType"
+cb_any: Callable[..., Any] = plain
+take_ft(cb_any)  # E: Argument 1 to "take_ft" has incompatible type "Callable[..., Any]"; expected "FunctionType"
+
+# A bound method is a MethodType, not a FunctionType.
+take_ft(C().m)  # E: Argument 1 to "take_ft" has incompatible type "Callable[[], None]"; expected "FunctionType"
+
+def deco(f: Callable[[], None]) -> Callable[[], None]: return f
+@deco
+def decorated() -> None: ...
+take_ft(decorated)  # E: Argument 1 to "take_ft" has incompatible type "Callable[[], None]"; expected "FunctionType"
+
+class CallableClass:
+    def __call__(self) -> None: ...
+take_ft(CallableClass())  # E: Argument 1 to "take_ft" has incompatible type "CallableClass"; expected "FunctionType"
+take_ft(C)  # E: Argument 1 to "take_ft" has incompatible type "type[C]"; expected "FunctionType"
+
+x: FunctionType = plain
+y: FunctionType = cb  # E: Incompatible types in assignment (expression has type "Callable[[], None]", variable has type "FunctionType")
+
+[file types.pyi]
+class FunctionType: pass
+class MethodType: pass
+[builtins fixtures/callable.pyi]
+
+[case testBoundMethodIsMethodType]
+from types import MethodType, FunctionType
+from typing import overload
+
+def take_mt(f: MethodType) -> None: ...
+def take_ft(f: FunctionType) -> None: ...
+
+class C:
+    def m(self) -> None: ...
+    @classmethod
+    def cm(cls) -> None: ...
+    @overload
+    def om(self, x: int) -> int: ...
+    @overload
+    def om(self, x: str) -> str: ...
+    def om(self, x: int | str) -> int | str: return x
+
+take_mt(C().m)
+take_mt(C.cm)
+take_mt(C().cm)
+take_mt(C().om)
+
+def plain() -> None: ...
+take_mt(plain)  # E: Argument 1 to "take_mt" has incompatible type "Callable[[], None]"; expected "MethodType"
+take_mt(C.m)  # E: Argument 1 to "take_mt" has incompatible type "Callable[[C], None]"; expected "MethodType"
+take_ft(C().om)  # E: Argument 1 to "take_ft" has incompatible type overloaded function; expected "FunctionType"
+
+[file types.pyi]
+class FunctionType: pass
+class MethodType: pass
+[builtins fixtures/callable.pyi]
+
 [case testSubtypingFunctionsDoubleCorrespondence]
 def l(x) -> None: ...
 def r(__x, *, x) -> None: ...
