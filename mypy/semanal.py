@@ -53,7 +53,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Generator, Iterable
 from contextlib import contextmanager
-from typing import Any, Final, TypeAlias as _TypeAlias, TypeGuard, TypeVar, assert_never, cast
+from typing import Any, Final, TypeAlias as _TypeAlias, TypeGuard, TypeVar, cast
 
 from mypy import errorcodes as codes, message_registry
 from mypy.constant_fold import constant_fold_expr
@@ -136,7 +136,6 @@ from mypy.nodes import (
     ListExpr,
     Lvalue,
     MatchStmt,
-    MaybeTypeExpression,
     MemberExpr,
     MypyFile,
     NamedTupleExpr,
@@ -8192,16 +8191,9 @@ class SemanticAnalyzer(
         # Count every call to this method for profiling
         self.type_expression_parse_count += 1
 
-        # Bail ASAP if the Expression matches a common pattern that cannot possibly
-        # be a valid type expression, because this function is called very frequently
-        if not isinstance(maybe_type_expr, MaybeTypeExpression):
-            return
-        # Check types in order from most common to least common, for best performance
-        if isinstance(maybe_type_expr, (NameExpr, MemberExpr)):
-            # Defer parsing to the later TypeChecker pass,
-            # and only lazily in contexts where a TypeForm is expected
-            return
-        elif isinstance(maybe_type_expr, StrExpr):
+        # Only these three expression kinds can require an eager parse.
+        # Name and member expressions are deferred until the checker expects a TypeForm.
+        if isinstance(maybe_type_expr, StrExpr):
             if not self.string_could_be_type_expression(maybe_type_expr):
                 # Not a valid type.
                 maybe_type_expr.as_type = None
@@ -8240,7 +8232,7 @@ class SemanticAnalyzer(
                 maybe_type_expr.as_type = None
                 return
         else:
-            assert_never(maybe_type_expr)
+            return
 
         with self.isolated_error_analysis():
             try:
@@ -8275,7 +8267,7 @@ class SemanticAnalyzer(
         if str_value.isidentifier():
             # Filter out string literals which look like an identifier but
             # cannot be a type expression, for a few common reasons
-            sym = self.lookup(str_value, UnboundType(str_value), suppress_errors=True)
+            sym = self.lookup(str_value, maybe_type_expr, suppress_errors=True)
             if sym is None:
                 # Does not refer to anything in the local symbol table
                 return False
@@ -8318,7 +8310,7 @@ class SemanticAnalyzer(
             # Look up the leftmost component; if it cannot be a type prefix
             # then the whole dotted name cannot spell a type. Mirrors the
             # IndexExpr-with-MemberExpr-base filter logic below.
-            sym = self.lookup(leftmost_name, UnboundType(leftmost_name), suppress_errors=True)
+            sym = self.lookup(leftmost_name, maybe_type_expr, suppress_errors=True)
             if sym is None:
                 # Leftmost component does not refer to anything in scope
                 return False
