@@ -154,3 +154,22 @@ class PerModuleGlobSuite(unittest.TestCase):
         assert options.clone_for_module("foo").ignore_errors
         assert options.clone_for_module("x.foo").ignore_errors
         assert not options.clone_for_module("bar").ignore_errors
+
+    def test_star_only_pattern_is_least_specific(self) -> None:
+        # A bare "*" matches every module, so narrower sections must win
+        # over it instead of the other way around.
+        options = Options()
+        options.per_module_options = {
+            "*": {"ignore_errors": True},
+            "foo.*": {"ignore_errors": False},
+        }
+        assert not options.clone_for_module("foo.bar").ignore_errors
+        assert options.clone_for_module("other.mod").ignore_errors
+
+        options = Options()
+        options.per_module_options = {
+            "*": {"ignore_errors": True},
+            "foo.bar": {"ignore_errors": False},
+        }
+        assert not options.clone_for_module("foo.bar").ignore_errors
+        assert options.clone_for_module("foo.baz").ignore_errors
