@@ -12,7 +12,7 @@ improvements and bug fixes. You can install it as follows:
 
 You can read the full documentation for this release on [Read the Docs](http://mypy.readthedocs.io).
 
-### Upcoming removal of legacy JSON cache format
+### Upcoming Removal of Legacy JSON Cache Format
 
 The JSON cache format (`--no-fixed-format-cache`) will be removed in a future
 mypy release. We recommend that you switch to the fixed format cache as soon
