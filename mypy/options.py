@@ -569,13 +569,13 @@ class Options:
         # than foo.bar.*.
         # (A section being "processed last" results in its config "winning".)
         # Unstructured glob configs are stored and are all checked for each module.
-        unstructured_glob_keys = [
-            k for k in self.per_module_options.keys() if "*" in k[:-1] or k == "*"
-        ]
-        structured_keys = [
-            k for k in self.per_module_options.keys() if "*" not in k[:-1] and k != "*"
-        ]
-        wildcards = sorted(k for k in structured_keys if k.endswith(".*"))
+        unstructured_glob_keys = [k for k in self.per_module_options.keys() if "*" in k[:-1]]
+        structured_keys = [k for k in self.per_module_options.keys() if "*" not in k[:-1]]
+        # A bare "*" is the least specific well-structured wildcard: it
+        # matches every module, so it must sort before (and be overridden
+        # by) every "foo.*" section rather than outranking them as an
+        # unstructured pattern would.
+        wildcards = sorted(k for k in structured_keys if k.endswith(".*") or k == "*")
         concrete = [k for k in structured_keys if not k.endswith(".*")]
 
         for glob in unstructured_glob_keys:
@@ -620,7 +620,8 @@ class Options:
         # don't actually get all that long.
         options = self
         path = module.split(".")
-        for i in range(len(path), 0, -1):
+        # i == 0 yields the bare "*" key, the least specific wildcard.
+        for i in range(len(path), -1, -1):
             key = ".".join(path[:i] + ["*"])
             if key in self._per_module_cache:
                 self._unused_configs.discard(key)
@@ -629,7 +630,7 @@ class Options:
 
         # OK and *now* we need to look for unstructured glob matches.
         # We only do this for concrete modules, not structured wildcards.
-        if not module.endswith(".*"):
+        if not module.endswith(".*") and module != "*":
             for key, pattern in self._glob_options:
                 if pattern.match(module):
                     self._unused_configs.discard(key)
