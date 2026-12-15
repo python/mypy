@@ -12,6 +12,12 @@ improvements and bug fixes. You can install it as follows:
 
 You can read the full documentation for this release on [Read the Docs](http://mypy.readthedocs.io).
 
+### Upcoming removal of legacy JSON cache format
+
+The JSON cache format (`--no-fixed-format-cache`) will be removed in a future
+mypy release. We recommend that you switch to the fixed format cache as soon
+as possible and report any issues in the [mypy issue tracker](https://github.com/python/mypy/issues).
+
 ### Improved Generic Type Inference
 
 Mypy now uses both the types of the arguments and the expected result type
@@ -134,7 +140,7 @@ Related changes:
 
 ### Security Improvements
 
-- Replace orjson with meteorjson (Hugo van Kemenade, PR [22620](https://github.com/python/mypy/pull/22620))
+- Replace orjson with meteorjson. orjson was an optional dependency and was not installed by default. (Hugo van Kemenade, PR [22620](https://github.com/python/mypy/pull/22620))
 
 ### Mypyc Native Integer Improvements
 
