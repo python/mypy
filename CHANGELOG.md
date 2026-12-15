@@ -2,7 +2,7 @@
 
 ## Next Release
 
-## Mypy 2.5 (Unreleased)
+## Mypy 2.5
 
 We've just uploaded mypy 2.5.0 to the Python Package Index ([PyPI](https://pypi.org/project/mypy/)).
 Mypy is a static type checker for Python. This release includes new features, performance
@@ -131,6 +131,10 @@ Related changes:
 - Improve stub generation for parameters with sentinel defaults (Edgar Ramírez Mondragón, PR [22019](https://github.com/python/mypy/pull/22019))
 - Expand `**kwargs: Unpack[TypedDict]` when checking overloads with stubtest (NavpreetSSidhu, PR [22239](https://github.com/python/mypy/pull/22239))
 - Fix a stubtest crash when a class method uses a name other than `cls` for its first parameter (Huzaifa Iftikhar, PR [21941](https://github.com/python/mypy/pull/21941))
+
+### Security Improvements
+
+- Replace orjson with meteorjson (Hugo van Kemenade, PR [22620](https://github.com/python/mypy/pull/22620))
 
 ### Mypyc Native Integer Improvements
 
@@ -295,6 +299,7 @@ Related changes:
 - Fix a crash with context manager methods inherited from interpreted classes (Jukka Lehtosalo, PR [22227](https://github.com/python/mypy/pull/22227))
 - Preserve `ValueError` on invalid base64 input (Shantanu, PR [22322](https://github.com/python/mypy/pull/22322))
 - Accept `-113` as a valid result from `librt.random` (Jahongir Qurbonov, PR [22420](https://github.com/python/mypy/pull/22420))
+- Fix double evaluation of expressions (Jukka Lehtosalo, PRs [22596](https://github.com/python/mypy/pull/22596) and [22597](https://github.com/python/mypy/pull/22597))
 
 ### Documentation and Tools
 
@@ -317,6 +322,7 @@ Thanks to all mypy contributors who contributed to this release:
 - Avinesh Kumar
 - Donghoon Nam
 - Edgar Ramírez Mondragón
+- Hugo van Kemenade
 - Huzaifa Iftikhar
 - hwdev
 - inchang-ing
