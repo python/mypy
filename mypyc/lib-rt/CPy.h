@@ -1362,11 +1362,11 @@ PyObject *CPy_GetExcValue(void);
 tuple_T3OOO CPy_GetExcInfo(void);
 void _CPy_GetExcInfo(PyObject **p_type, PyObject **p_value, PyObject **p_traceback);
 void CPyError_OutOfMemory(void);
-void CPy_TypeError(const char *expected, PyObject *value);
-void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
-void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
+CPy_COLD void CPy_TypeError(const char *expected, PyObject *value);
+CPy_COLD void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
+CPy_COLD void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
                             PyObject *globals, const char *expected, PyObject *value);
-void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
+CPy_COLD void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
                         const char *attrname, int line, PyObject *globals);
 
 
