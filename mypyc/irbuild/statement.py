@@ -159,7 +159,7 @@ def transform_block(builder: IRBuilder, block: Block) -> None:
         builder.block_reachable_stack.pop()
     # Raise a RuntimeError if we hit a non-empty unreachable block.
     # Don't complain about empty unreachable blocks, since mypy inserts
-    # those after `if MYPY`.
+    # those after `if TYPE_CHECKING`.
     elif block.body:
         builder.add(
             RaiseStandardError(
