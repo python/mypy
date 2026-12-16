@@ -327,6 +327,7 @@ class Server:
         """Check a list of files, triggering a restart if needed."""
         stderr = io.StringIO()
         stdout = io.StringIO()
+        trusted_cache = self.load_trusted_cache()
         try:
             # Process options can exit on improper arguments, so we need to catch that and
             # capture stderr so the client can report it
@@ -339,7 +340,7 @@ class Server:
                         fscache=self.fscache,
                         program="mypy-daemon",
                         header=argparse.SUPPRESS,
-                        known_modules=self.trusted_cached_modules(),
+                        known_modules=trusted_cache.known_modules() if trusted_cache else None,
                     )
             # Signal that we need to restart if the options have changed
             if not options.compare_stable(self.options_snapshot):
@@ -358,42 +359,35 @@ class Server:
             return {"out": "", "err": str(err), "status": 2}
         except SystemExit as e:
             return {"out": stdout.getvalue(), "err": stderr.getvalue(), "status": e.code}
-        return self.check(sources, export_types, is_tty, terminal_width)
+        return self.check(sources, export_types, is_tty, terminal_width, trusted_cache)
 
     def cmd_check(
         self, files: Sequence[str], export_types: bool, is_tty: bool, terminal_width: int
     ) -> dict[str, object]:
         """Check a list of files."""
+        trusted_cache = self.load_trusted_cache()
         try:
             sources = create_source_list(
-                files, self.options, self.fscache, known_modules=self.trusted_cached_modules()
+                files,
+                self.options,
+                self.fscache,
+                known_modules=trusted_cache.known_modules() if trusted_cache else None,
             )
         except InvalidSourceList as err:
             return {"out": "", "err": str(err), "status": 2}
-        return self.check(sources, export_types, is_tty, terminal_width)
+        return self.check(sources, export_types, is_tty, terminal_width, trusted_cache)
 
-    def trusted_cached_modules(self) -> dict[str, str] | None:
-        """The module of each file a first check trusts the cache for.
+    def load_trusted_cache(self) -> mypy.build.TrustedCache | None:
+        """For a first check trusting its cache, what it needs of the cache.
 
-        A file's module is as when the cache was made unless the file, or an __init__ in a
-        directory above it, has changed since: so the first check of a daemon trusting its
-        cache need not crawl up each file's directories to find its module.
+        It is read once, here, for the check to make its sources and then build from: the
+        build takes it rather than reading the cache again.
         """
-        changed = self.first_check_changes()
-        if changed is None:
+        if self.fine_grained_manager:
             return None
-        return {
-            path: module
-            for path, module in mypy.build.read_cached_modules(self.options).items()
-            if path not in changed and not changed.under_changed_package(path)
-        }
-
-    def first_check_changes(self) -> mypy.build.ChangedSinceCache | None:
-        """For a first check trusting its cache, the files that may differ from it."""
-        if self.fine_grained_manager or not self.options.use_fine_grained_cache:
-            return None
-        # The build warns, if need be, of a file it cannot read.
-        return mypy.build.read_changed_since_cache_file(self.options, io.StringIO())
+        # Without it the build reads --changed-since-cache-file itself, and warns, if need
+        # be, of a file it cannot read.
+        return mypy.build.load_trusted_cache(self.options, io.StringIO())
 
     def cmd_recheck(
         self,
@@ -447,17 +441,23 @@ class Server:
         return res
 
     def check(
-        self, sources: list[BuildSource], export_types: bool, is_tty: bool, terminal_width: int
+        self,
+        sources: list[BuildSource],
+        export_types: bool,
+        is_tty: bool,
+        terminal_width: int,
+        trusted_cache: mypy.build.TrustedCache | None = None,
     ) -> dict[str, Any]:
         """Check using fine-grained incremental mode.
 
         If is_tty is True format the output nicely with colors and summary line
         (unless disabled in self.options). Also pass the terminal_width to formatter.
+        trusted_cache is what a first check has read of a cache it trusts.
         """
         old_export_types = self.options.export_types
         self.options.export_types = self.options.export_types or export_types
         if not self.fine_grained_manager:
-            res = self.initialize_fine_grained(sources, is_tty, terminal_width)
+            res = self.initialize_fine_grained(sources, is_tty, terminal_width, trusted_cache)
         else:
             if not self.following_imports():
                 messages = self.fine_grained_increment(sources, explicit_export_types=export_types)
@@ -489,15 +489,24 @@ class Server:
         return self.options.follow_imports == "normal"
 
     def initialize_fine_grained(
-        self, sources: list[BuildSource], is_tty: bool, terminal_width: int
+        self,
+        sources: list[BuildSource],
+        is_tty: bool,
+        terminal_width: int,
+        trusted_cache: mypy.build.TrustedCache | None = None,
     ) -> dict[str, Any]:
         self.fswatcher = FileSystemWatcher(self.fscache)
         t0 = time.time()
-        trusted = self.first_check_changes()
+        trusted = trusted_cache.changed if trusted_cache else None
         self.update_sources(sources, trusted)
         t1 = time.time()
         try:
-            result = mypy.build.build(sources=sources, options=self.options, fscache=self.fscache)
+            result = mypy.build.build(
+                sources=sources,
+                options=self.options,
+                fscache=self.fscache,
+                trusted_cache=trusted_cache,
+            )
         except mypy.errors.CompileError as e:
             output = "".join(s + "\n" for s in e.messages)
             if e.use_stdout:

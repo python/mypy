@@ -340,6 +340,7 @@ def build(
     stderr: TextIO | None = None,
     extra_plugins: Sequence[Plugin] | None = None,
     worker_env: Mapping[str, str] | None = None,
+    trusted_cache: TrustedCache | None = None,
 ) -> BuildResult:
     """Analyze a program.
 
@@ -365,6 +366,9 @@ def build(
       stderr: Error stream to use instead of `sys.stderr`
       extra_plugins: Plugins to use in addition to those loaded from config
       worker_env: An environment to start parallel build workers (used for tests)
+      trusted_cache: What was read of a trusted fine-grained cache before the build,
+        which the build takes instead of reading --changed-since-cache-file and the
+        cache files again
     """
     # If we were not given a flush_errors, we use one that will populate those
     # fields for callers that want the traditional API.
@@ -436,6 +440,7 @@ def build(
             workers,
             connect_threads,
             metastore,
+            trusted_cache,
         )
         result.errors = messages
         return result
@@ -478,6 +483,7 @@ def build_inner(
     workers: list[WorkerClient],
     connect_threads: list[Thread],
     metastore: MetadataStore,
+    trusted_cache: TrustedCache | None = None,
 ) -> BuildResult:
     if platform.python_implementation() == "CPython":
         # Run gc less frequently, as otherwise we can spend a large fraction of
@@ -532,6 +538,7 @@ def build_inner(
         stdout=stdout,
         stderr=stderr,
         metastore=metastore,
+        trusted_cache=trusted_cache,
     )
     manager.workers = workers
     if manager.verbosity() >= 2:
@@ -851,6 +858,7 @@ class BuildManager:
         error_formatter: ErrorFormatter | None = None,
         parallel_worker: bool = False,
         metastore: MetadataStore | None = None,
+        trusted_cache: TrustedCache | None = None,
     ) -> None:
         self.stats: dict[str, Any] = {}  # Values are ints or floats
         # Use in cases where we need to prevent race conditions in stats reporting.
@@ -941,6 +949,13 @@ class BuildManager:
         if metastore is None:
             metastore = create_metastore(options, parallel_worker=parallel_worker)
         self.metastore = metastore
+        if trusted_cache is not None:
+            self.changed_since_cache: ChangedSinceCache | None = trusted_cache.changed
+            # Each is read once, so is let go of when taken.
+            self.preloaded_cache_files = trusted_cache.files
+        else:
+            self.changed_since_cache = read_changed_since_cache_file(options, self.stdout)
+            self.preloaded_cache_files = {}
 
         # a mapping from source files to their corresponding shadow files
         # for efficient lookup
@@ -955,7 +970,6 @@ class BuildManager:
         if self.verbosity() >= 2:
             self.trace(f"Plugins snapshot (fresh) {json.dumps(self.plugins_snapshot)}")
         self.quickstart_state = read_quickstart_file(options, self.stdout)
-        self.changed_since_cache = read_changed_since_cache_file(options, self.stdout)
         # Fine grained targets (module top levels and top level functions) processed by
         # the semantic analyzer, used only for testing. Currently used only by the new
         # semantic analyzer. Tuple of module and target name.
@@ -1143,6 +1157,13 @@ class BuildManager:
 
     def use_fine_grained_cache(self) -> bool:
         return self.cache_enabled and self.options.use_fine_grained_cache
+
+    def read_cache_file(self, name: str) -> bytes:
+        """Read a cache file from the metastore, unless it was read before the build."""
+        data = self.preloaded_cache_files.pop(name, None)
+        if data is not None:
+            return data
+        return self.metastore.read(name)
 
     def trusts_cache_for(self, path: str) -> bool:
         """Is the file at path known to match its fine-grained cache metadata?
@@ -1805,19 +1826,55 @@ def read_changed_since_cache_file(options: Options, stdout: TextIO) -> ChangedSi
         return None
 
 
-def read_cached_modules(options: Options) -> dict[str, str]:
-    """Map the path of each module of the last cached build to the module's id.
+class TrustedCache:
+    """What a first build trusting its fine-grained cache is told before it starts.
+
+    The daemon needs the cache's modules before the build to make its sources, so it
+    reads them once here and hands the build what it read: the changed-since-cache file,
+    and the cache files themselves, which the build takes instead of reading them again.
+    """
+
+    def __init__(
+        self, changed: ChangedSinceCache, modules: dict[str, str], files: dict[str, bytes]
+    ) -> None:
+        self.changed = changed
+        # The path of each module of the last cached build, and the module's id.
+        self.modules = modules
+        # The cache files read, by metastore name.
+        self.files = files
+
+    def known_modules(self) -> dict[str, str]:
+        """The module of each file whose module is as when the cache was made.
+
+        That is every file but those that changed since, or are below an __init__ that did.
+        """
+        return {
+            path: module
+            for path, module in self.modules.items()
+            if path not in self.changed and not self.changed.under_changed_package(path)
+        }
+
+
+def load_trusted_cache(options: Options, stdout: TextIO) -> TrustedCache | None:
+    """Read what a first build trusting its fine-grained cache needs, if it can trust it.
 
     The modules are those the fine-grained deps snapshot lists, which are exactly the
     last build's: the cache keeps the metadata of modules from earlier builds too, which
     may claim the same files. A path two modules claim is left out.
     """
+    if not options.use_fine_grained_cache:
+        return None
+    changed = read_changed_since_cache_file(options, stdout)
+    if changed is None:
+        return None
+    files: dict[str, bytes] = {}
     metastore = create_metastore(options, parallel_worker=False)
     try:
         try:
-            snapshot = json_loads(metastore.read(DEPS_META_FILE))["snapshot"]
+            files[DEPS_META_FILE] = metastore.read(DEPS_META_FILE)
+            snapshot = json_loads(files[DEPS_META_FILE])["snapshot"]
         except (OSError, KeyError, ValueError):
-            return {}
+            return TrustedCache(changed, {}, files)
         suffix = ".meta.ff" if options.fixed_format_cache else ".meta.json"
         claims: dict[str, list[str]] = {}
         for id, source_hash in snapshot.items():
@@ -1826,22 +1883,24 @@ def read_cached_modules(options: Options) -> dict[str, str]:
             # earlier build may have the other name, but not the source hash snapshotted.
             found = []
             for name in (prefix + suffix, os_path_join(prefix, "__init__") + suffix):
-                meta = read_cached_meta(metastore, name)
+                try:
+                    data = metastore.read(name)
+                except OSError:
+                    continue
+                meta = decode_cached_meta(name, data)
                 if meta is not None and meta.id == id and meta.hash == source_hash:
+                    files[name] = data
                     found.append(meta)
             if len(found) == 1:
                 claims.setdefault(found[0].path, []).append(id)
     finally:
         metastore.close()
-    return {path: ids[0] for path, ids in claims.items() if len(ids) == 1}
+    modules = {path: ids[0] for path, ids in claims.items() if len(ids) == 1}
+    return TrustedCache(changed, modules, files)
 
 
-def read_cached_meta(metastore: MetadataStore, name: str) -> CacheMeta | None:
-    """The cache metadata named name, if it is there and of this mypy's format."""
-    try:
-        data = metastore.read(name)
-    except OSError:
-        return None
+def decode_cached_meta(name: str, data: bytes) -> CacheMeta | None:
+    """The cache metadata in data, read from the file name, if of this mypy's format."""
     if name.endswith(".meta.ff"):
         if len(data) < 2 or data[0] != cache_version() or data[1] != CACHE_VERSION:
             return None
@@ -1923,7 +1982,7 @@ def _load_ff_file(
     if manager.stats_enabled:
         t0 = time.time()
     try:
-        data = manager.metastore.read(file)
+        data = manager.read_cache_file(file)
     except OSError:
         if manager.logging_enabled:
             if id:
@@ -1943,7 +2002,7 @@ def _load_json_file(
     """A simple helper to read a JSON file with logging."""
     t0 = time.time()
     try:
-        data = manager.metastore.read(file)
+        data = manager.read_cache_file(file)
     except OSError:
         manager.log(log_error + file)
         return None
