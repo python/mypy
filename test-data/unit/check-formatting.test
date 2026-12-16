@@ -248,12 +248,6 @@ data: Buffer | Encoded
 b'%b' % data
 b'%b' % Invalid()  # E: Incompatible types in string interpolation (expression has type "Invalid", placeholder has type "Buffer | SupportsBytes")
 b'%a' % 3
-[file typing_extensions.pyi]
-from typing import Protocol
-class SupportsBytes(Protocol):
-    def __bytes__(self) -> bytes: ...
-class Buffer(Protocol):
-    def __buffer__(self, flags: int, /) -> memoryview: ...
 [builtins fixtures/primitives.pyi]
 [typing fixtures/typing-medium.pyi]
 

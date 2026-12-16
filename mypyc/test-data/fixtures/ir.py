@@ -3,6 +3,7 @@
 
 import _typeshed
 import types
+import typing_extensions
 from typing import (
     Self, TypeVar, Generic, List, Iterator, Iterable, Dict, Optional, Tuple, Any, Set,
     overload, Mapping, Union, Callable, Sequence, FrozenSet, Protocol
@@ -213,6 +214,7 @@ class bytes:
     def endswith(self, t: bytes | bytearray) -> bool: ...
     def __contains__(self, x: int | bytes | bytearray) -> bool: ...
     def __iter__(self) -> Iterator[int]: ...
+    def __buffer__(self, flags: int, /) -> memoryview: ...
 
 class bytearray:
     @overload
