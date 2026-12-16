@@ -233,9 +233,29 @@ t5: Iterable[str] = ('A', 'B')
 -- --------------------
 
 [case testBytesInterpolation]
-b'%b' % 1  # E: Incompatible types in string interpolation (expression has type "int", placeholder has type "bytes")
+# flags: --strict-bytes
+from typing_extensions import Buffer
+class Encoded:
+    def __bytes__(self) -> bytes: return b"ok"
+class Invalid:
+    def __bytes__(self) -> str: return "bad"
+b'%b' % 1  # E: Incompatible types in string interpolation (expression has type "int", placeholder has type "Buffer | SupportsBytes")
 b'%b' % b'1'
+b'%b' % bytearray(b'1')
+b'%b' % memoryview(b'1')
+b'%b' % Encoded()
+data: Buffer | Encoded
+b'%b' % data
+b'%b' % Invalid()  # E: Incompatible types in string interpolation (expression has type "Invalid", placeholder has type "Buffer | SupportsBytes")
 b'%a' % 3
+[file typing_extensions.pyi]
+from typing import Protocol
+class SupportsBytes(Protocol):
+    def __bytes__(self) -> bytes: ...
+class Buffer(Protocol):
+    def __buffer__(self, flags: int, /) -> memoryview: ...
+[builtins fixtures/primitives.pyi]
+[typing fixtures/typing-medium.pyi]
 
 [case testBytesInterpolationC]
 b'%c' % 1
