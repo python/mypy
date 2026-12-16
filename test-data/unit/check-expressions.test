@@ -726,6 +726,7 @@ if int():
     s = object() < B() # E: Unsupported operand types for > ("B" and "object")
 
 [case testSameTypeComparisonUsesForwardMethod]
+from typing import Any, Generic, TypeVar
 class Base:
     def __lt__(self, other: "Base") -> str: ...
     def __le__(self, other: "Base") -> str: ...
@@ -742,6 +743,16 @@ reveal_type(a <= b)  # N: Revealed type is "builtins.str"
 reveal_type(a >= b)  # N: Revealed type is "builtins.int"
 reveal_type(a < c)  # N: Revealed type is "builtins.int"
 reveal_type(a <= c)  # N: Revealed type is "builtins.int"
+T = TypeVar("T")
+class GBase(Generic[T]):
+    def __lt__(self, other: "GBase[Any]") -> str: ...
+class GChild(GBase[T]):
+    def __gt__(self, other: "GBase[Any]") -> int: ...  # E: Signatures of "__gt__" of "GChild" and "__lt__" of "GBase[Any]" are unsafely overlapping
+x: GChild[int]
+y: GChild[str]
+z: GChild[int]
+reveal_type(x < y)  # N: Revealed type is "builtins.str"
+reveal_type(x < z)  # N: Revealed type is "builtins.str"
 
 [case testReversibleComparisonWithExtraArgument]
 class C:
