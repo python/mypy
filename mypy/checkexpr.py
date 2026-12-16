@@ -4445,9 +4445,15 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             # Note: use `covers_at_runtime` instead of `is_subtype` (#19006)
             and covers_at_runtime(right_type, left_type)
             # The reflected method only takes priority when the right operand's
-            # type is a *proper* subclass of the left operand's type. When the
-            # operands have the same type, Python calls the left method first.
-            and not is_same_type(left_type, right_type)
+            # type is a *proper* subclass of the left operand's type. When both
+            # operands have the same runtime class, Python calls the left
+            # method first. Type arguments do not matter here, since CPython
+            # compares the runtime classes only.
+            and not (
+                left_type.type is right_type.type
+                if isinstance(left_type, Instance) and isinstance(right_type, Instance)
+                else is_same_type(left_type, right_type)
+            )
         ):
             # When we do "A() + B()" where B is a subclass of A, we'll actually try calling
             # B's __radd__ method first, but ONLY if B explicitly defines or overrides the
