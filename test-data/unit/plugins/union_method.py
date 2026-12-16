@@ -44,6 +44,7 @@ def my_meth_sig_hook(ctx: MethodSigContext) -> CallableType:
     return ctx.default_signature.copy_modified(
         arg_types=[_str_to_int(ctx.api, t) for t in ctx.default_signature.arg_types],
         ret_type=_str_to_int(ctx.api, ctx.default_signature.ret_type),
+        default_types=ctx.default_signature.default_types,
     )
 
 

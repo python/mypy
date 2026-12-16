@@ -590,6 +590,24 @@ class MessageBuilder:
         )
         return AnyType(TypeOfAny.from_error)
 
+    def incompatible_default_argument(
+        self, m: int, callee: CallableType, default_type: Type, context: Context
+    ) -> None:
+        """Report an omitted argument whose default value fails its call site check."""
+        arg_name = callee.arg_names[m - 1]
+        arg_label = f'"{arg_name}"' if arg_name is not None else str(m)
+        callee_name = callable_name(callee)
+        target = f"to {callee_name} " if callee_name is not None else ""
+        default_type_str, expected_type_str = format_type_distinctly(
+            default_type, callee.arg_types[m - 1], options=self.options
+        )
+        self.fail(
+            f"Default value for argument {arg_label} {target}has incompatible type "
+            f"{default_type_str}; expected {expected_type_str}",
+            context,
+            code=codes.ARG_TYPE,
+        )
+
     def incompatible_argument(
         self,
         n: int,
