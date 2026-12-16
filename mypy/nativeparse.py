@@ -997,9 +997,7 @@ def read_type_alias_stmt(state: State, data: ReadBuffer) -> TypeAliasStmt:
                 default = None
 
             type_params.append(
-                TypeParam(
-                    param_name, kind, upper_bound, values, default, has_constraint_tuple
-                )
+                TypeParam(param_name, kind, upper_bound, values, default, has_constraint_tuple)
             )
     else:
         type_params = []
