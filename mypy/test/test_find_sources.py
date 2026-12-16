@@ -400,11 +400,10 @@ class SourceFinderSuite(unittest.TestCase):
             def isfile(self, path: str) -> bool:
                 raise AssertionError(f"looked at {path}")
 
+        # Keyed as create_source_list spells the path, as mypy's cache does.
+        path = os.path.normpath("/a/pkg/sub/mod.py")
         sources = create_source_list(
-            ["/a/pkg/sub/mod.py"],
-            Options(),
-            NoFS(set()),
-            known_modules={"/a/pkg/sub/mod.py": "pkg.sub.mod"},
+            [path], Options(), NoFS(set()), known_modules={path: "pkg.sub.mod"}
         )
         assert [(s.module, normalise_path(s.base_dir or "")) for s in sources] == [
             ("pkg.sub.mod", "/a")
