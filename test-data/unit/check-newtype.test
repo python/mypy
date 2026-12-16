@@ -372,6 +372,20 @@ issubclass(object, T)  # E: Cannot use issubclass() with NewType type
 issubclass(T, int)  # E: Cannot use issubclass() with NewType type
 [builtins fixtures/isinstancelist.pyi]
 
+[case testNewTypeWithShadowedIsInstanceAndIsSubclass]
+import builtins
+from typing import NewType
+T = NewType('T', int)
+builtins.issubclass(T, int)  # E: Cannot use issubclass() with NewType type
+builtins.issubclass(int, T)  # E: Cannot use issubclass() with NewType type
+builtins.isinstance(1, T)  # E: Cannot use isinstance() with NewType type
+def issubclass(a: object, b: object) -> bool: ...
+def isinstance(a: object, b: object) -> bool: ...
+issubclass(T, int)
+issubclass(int, T)
+isinstance(1, T)
+[builtins fixtures/isinstancelist.pyi]
+
 [case testInvalidNewTypeCrash]
 
 from typing import List, NewType, Union
