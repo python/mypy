@@ -4934,6 +4934,10 @@ class SemanticAnalyzer(
         if res is None:
             return False
         variance, upper_bound, default = res
+        # Reject the cycle before either a function or a class binds this TypeVar.
+        if isinstance(default, UnboundType) and default.name == name:
+            self.fail(f'Cannot resolve name "{name}" (possible cyclic definition)', s)
+            default = AnyType(TypeOfAny.from_error)
 
         existing = self.current_symbol_table().get(name)
         if existing and not (
