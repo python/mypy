@@ -799,7 +799,9 @@ def check_type_param_values(
     state: State, type_params: list[TypeParam], line: int, column: int
 ) -> None:
     for type_param in type_params:
-        if len(type_param.values) == 1:
+        if len(type_param.values) == 1 or (
+            type_param.has_constraint_tuple and len(type_param.values) < 2
+        ):
             state.add_error(
                 message_registry.TYPE_VAR_TOO_FEW_CONSTRAINED_TYPES.value,
                 line,
@@ -824,6 +826,8 @@ def read_type_params(state: State, data: ReadBuffer) -> list[TypeParam]:
         else:
             upper_bound = None
 
+        has_constraint_tuple = read_bool(data)
+
         expect_tag(data, LIST_GEN)
         n_values = read_int_bare(data)
         values = [read_type(state, data) for _ in range(n_values)]
@@ -834,7 +838,9 @@ def read_type_params(state: State, data: ReadBuffer) -> list[TypeParam]:
         else:
             default = None
 
-        type_params.append(TypeParam(name, kind, upper_bound, values, default))
+        type_params.append(
+            TypeParam(name, kind, upper_bound, values, default, has_constraint_tuple)
+        )
 
     return type_params
 
@@ -977,6 +983,8 @@ def read_type_alias_stmt(state: State, data: ReadBuffer) -> TypeAliasStmt:
             else:
                 upper_bound = None
 
+            has_constraint_tuple = read_bool(data)
+
             # Read values (for constrained TypeVar)
             expect_tag(data, LIST_GEN)
             n_values = read_int_bare(data)
@@ -988,7 +996,11 @@ def read_type_alias_stmt(state: State, data: ReadBuffer) -> TypeAliasStmt:
             else:
                 default = None
 
-            type_params.append(TypeParam(param_name, kind, upper_bound, values, default))
+            type_params.append(
+                TypeParam(
+                    param_name, kind, upper_bound, values, default, has_constraint_tuple
+                )
+            )
     else:
         type_params = []
 
