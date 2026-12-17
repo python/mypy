@@ -2,7 +2,7 @@
 
 ## Next Release
 
-## Mypy 2.5 (Unreleased)
+## Mypy 2.5
 
 We've just uploaded mypy 2.5.0 to the Python Package Index ([PyPI](https://pypi.org/project/mypy/)).
 Mypy is a static type checker for Python. This release includes new features, performance
@@ -11,6 +11,12 @@ improvements and bug fixes. You can install it as follows:
     python3 -m pip install -U mypy
 
 You can read the full documentation for this release on [Read the Docs](http://mypy.readthedocs.io).
+
+### Upcoming Removal of Legacy JSON Cache Format
+
+The JSON cache format (`--no-fixed-format-cache`) will be removed in a future
+mypy release. We recommend that you switch to the fixed format cache as soon
+as possible and report any issues in the [mypy issue tracker](https://github.com/python/mypy/issues).
 
 ### Improved Generic Type Inference
 
@@ -22,14 +28,10 @@ below, mypy infers `Derived` as the type argument to `first()` and accepts the
 assignment to `Base[int]`.
 
 ```python
-from typing import Generic, TypeVar
-
-T = TypeVar("T")
-
-class Base(Generic[T]): ...
+class Base[T]: ...
 class Derived(Base[int]): ...
 
-def first(items: list[T]) -> T:
+def first[T](items: list[T]) -> T:
     return items[0]
 
 items: list[Derived] = [Derived()]
@@ -38,28 +40,37 @@ result = first(items)
 reveal_type(result)  # Derived
 ```
 
-Combining types with `Any` during inference can also preserve more information.
-For example, the common type of `Any` and `str` can now be `Any | str`, which
-can expose errors that were previously missed.
+Combining types with `Any` during inference now preserves more type information.
+For example, the common type for `Any` and `str` values is now `str | Any` instead
+of just `Any`, which can expose errors that were previously missed:
+
+```python
+from typing import Any
+
+def func(s: str, x: Any) -> int:
+    a = [s, x]
+    reveal_type(a)  # Now list[str | Any], was list[Any]
+    return a[0]  # Incompatible return value type
+```
 
 Related changes:
 
 - Use argument types and the expected result type to infer generic type arguments (Ivan Levkivskyi, PRs [22286](https://github.com/python/mypy/pull/22286) and [22394](https://github.com/python/mypy/pull/22394))
-- Preserve exact result types when the surrounding context fixes a type variable (Jukka Lehtosalo, PR [22594](https://github.com/python/mypy/pull/22594))
-- Keep the expected type when a narrower inference only matches with literal information (Piotr Sawicki, PR [22582](https://github.com/python/mypy/pull/22582))
 - Preserve more type information when combining types with `Any` (Ivan Levkivskyi, PR [22336](https://github.com/python/mypy/pull/22336))
 - Improve inference when combining callable types (Ivan Levkivskyi, PR [22296](https://github.com/python/mypy/pull/22296))
 - Preserve existing unions when inferring type arguments (Ivan Levkivskyi, PR [22039](https://github.com/python/mypy/pull/22039))
 - Fix `TypeVarTuple` inference against `Any` (Ivan Levkivskyi, PR [22140](https://github.com/python/mypy/pull/22140))
 - Fix type inference for list repetition with `SupportsIndex` operands (Shantanu, PR [22263](https://github.com/python/mypy/pull/22263))
+- Preserve exact result types when the surrounding context fixes a type variable (Jukka Lehtosalo, PR [22594](https://github.com/python/mypy/pull/22594))
+- Keep the expected type when a narrower inference only matches with literal information (Piotr Sawicki, PR [22582](https://github.com/python/mypy/pull/22582))
 
 ### Mypy-Specific Ignore Comments
 
 You can now use `# mypy: ignore[code]` or prefix an error code with `mypy:`
 inside `# type: ignore[...]`. These forms are useful when you run more than
 one type checker. Mypy validates codes explicitly marked as its own and
-continues to accept unrecognized, unprefixed codes in `# type: ignore[...]`
-for interoperability with other checkers.
+continues to accept unrecognized error codes in `# type: ignore[...]`
+for interoperability with other type checkers.
 
 ```python
 label: str = 1  # mypy: ignore[assignment]
@@ -127,20 +138,31 @@ Related changes:
 - Expand `**kwargs: Unpack[TypedDict]` when checking overloads with stubtest (NavpreetSSidhu, PR [22239](https://github.com/python/mypy/pull/22239))
 - Fix a stubtest crash when a class method uses a name other than `cls` for its first parameter (Huzaifa Iftikhar, PR [21941](https://github.com/python/mypy/pull/21941))
 
+### Security Improvements
+
+- Replace orjson with meteorjson. orjson was an optional dependency and was not installed by default. (Hugo van Kemenade, PR [22620](https://github.com/python/mypy/pull/22620))
+
 ### Mypyc Native Integer Improvements
 
-Mypyc supports four more fixed-width integer types from `mypy_extensions`
-1.2.0. Use `i8` for signed 8-bit values and `u16`, `u32`, and `u64` for
-unsigned 16-, 32-, and 64-bit values. These types also work as
-`librt.vecs.vec` element types and with the new binary read and write
-functions in `librt.strings`. Those APIs require `librt` 0.17.0.
+Mypyc supports four more fixed-width native integer types defined in
+`mypy_extensions` (1.2.0 or newer). Use `i8` for signed 8-bit values
+and `u16`, `u32`, and `u64` for unsigned 16-bit, 32-bit, and 64-bit
+values. These types also work as `librt.vecs.vec` element types and
+with the new binary read and write functions in `librt.strings`. Those
+APIs require `librt` 0.17.0 or newer.
 
-In compiled code, fixed-width arithmetic now has defined two's-complement
-wraparound. A negative shift count or one at least as large as the type's
-bit width produces zero, or minus one when right-shifting a negative value.
-Mypyc reports compile-time errors for out-of-range constant conversions
-and for `Final` initializers that depend on wraparound. In interpreted
-Python, these types behave like arbitrary-precision `int`.
+Native integer types now have well-defined semantics in compiled
+code. In previous mypyc versions, some operations had undefined
+behavior on overflow, whereas fixed-width arithmetic now has defined
+two's complement wraparound semantics. Also, a negative bitwise shift
+count or one at least as large as the type's bit width now evaluates
+to zero, or minus one when right-shifting a negative value.
+
+Mypyc also reports compile-time errors for out-of-range constants and
+for `Final` initializers that depend on wraparound.
+
+In interpreted Python, native integer types still behave like the
+arbitrary-precision `int` type.
 
 Related changes:
 
@@ -157,25 +179,44 @@ Related changes:
 - Fix error handling when converting objects to native integers (Shantanu, PR [22323](https://github.com/python/mypy/pull/22323), Piotr Sawicki, PR [22321](https://github.com/python/mypy/pull/22321))
 - Document native integer conversions, overflow, and interpreted behavior (Jukka Lehtosalo, PR [22548](https://github.com/python/mypy/pull/22548))
 
-### Mypyc Native Class Inheritance and Weak References
+### Mypyc Weak Reference Support
 
 Use `@mypyc_attr(weakrefs=True)` on a native base class to enable weak
-references to instances throughout its hierarchy. Instances of interpreted
-subclasses also support weak references.
-
-Mypyc now rejects native classes with unknown or unsupported bases,
-including `collections.defaultdict` and `collections.OrderedDict`, and
-checks the base class's instance size at runtime. If you subclass an
-unsupported base, use `@mypyc_attr(native_class=False)` on the subclass.
+references to instances of the class and any subclasses. Instances of
+interpreted subclasses also support weak references.
 
 Related changes:
 
 - Add opt-in weak references for native classes and fix compile-time checks for classes that allow interpreted subclasses (Jukka Lehtosalo, PR [22387](https://github.com/python/mypy/pull/22387), Jahongir Qurbonov, PR [22468](https://github.com/python/mypy/pull/22468))
+
+### Mypyc Rejects Unsupported Base Classes
+
+Mypyc now rejects native classes with unknown or unsupported base
+classes, including `collections.defaultdict` and
+`collections.OrderedDict`. If you subclass an unsupported base, you
+can use `@mypyc_attr(native_class=False)` on the subclass as a
+workaround (note that this may have a significant performance cost).
+Previously mypyc would sometimes allow unsafe inheritance that could
+trigger segfaults at runtime.
+
+Related changes:
+
 - Reject unknown or unsupported native base classes and check the instance layout at runtime (Jukka Lehtosalo, PRs [22204](https://github.com/python/mypy/pull/22204), [22374](https://github.com/python/mypy/pull/22374) and [22580](https://github.com/python/mypy/pull/22580))
-- Recompile dependent modules when a base class's `weakrefs`, `serializable`, or `acyclic` setting changes (Jahongir Qurbonov, PR [22467](https://github.com/python/mypy/pull/22467))
-- Recompile dependent modules when a class's `native_class` setting or `@trait` status changes (Ryan Heard, PR [22136](https://github.com/python/mypy/pull/22136))
-- Preserve generic bases of non-native classes (Jukka Lehtosalo, PR [22183](https://github.com/python/mypy/pull/22183))
-- Document `allow_interpreted_subclasses` (Piotr Sawicki, PR [22064](https://github.com/python/mypy/pull/22064))
+
+### Experimental Mypyc Coding Agent Skills
+
+We now provide experimental coding agent skills that can be used to
+aid the migration of existing code to be compiled with mypyc, and to
+optimize the performance of compiled code. The skills are not
+distributed with mypyc but can be
+[downloaded](https://github.com/python/mypy/tree/master/skills) from
+the mypy repository. Both migration and optimization workflows involve
+many repetitive steps that coding agents can streamline given suitable
+instructions.
+
+Related changes:
+
+- Add experimental coding-agent skills for migrating code to mypyc and optimizing compiled code (Jukka Lehtosalo, PRs [22072](https://github.com/python/mypy/pull/22072) and [22079](https://github.com/python/mypy/pull/22079))
 
 ### Mypyc Performance Improvements
 
@@ -186,7 +227,8 @@ Related changes:
 - Optimize `chr()`, `str.index()`, `str.rindex()`, and `str.isidentifier()` (Jahongir Qurbonov, PRs [22407](https://github.com/python/mypy/pull/22407), [22411](https://github.com/python/mypy/pull/22411) and [22406](https://github.com/python/mypy/pull/22406))
 - Optimize string character and case tests such as `str.isalpha()` and `str.islower()` (Jahongir Qurbonov, PRs [22404](https://github.com/python/mypy/pull/22404) and [22405](https://github.com/python/mypy/pull/22405))
 - Optimize `isinstance()` for more built-in types and for mixed or nested tuples of types (Ryan Heard, PRs [22097](https://github.com/python/mypy/pull/22097) and [22098](https://github.com/python/mypy/pull/22098))
-- Avoid boxing primitive values for `type()` and optimize `.real` and `.imag` on floats and complex numbers (Ryan Heard, PRs [22455](https://github.com/python/mypy/pull/22455) and [22143](https://github.com/python/mypy/pull/22143))
+- Avoid boxing primitive values for `type()` (Ryan Heard, PR [22455](https://github.com/python/mypy/pull/22455))
+- Optimize `.real` and `.imag` on floats and complex numbers (Ryan Heard, PR [22143](https://github.com/python/mypy/pull/22143))
 - Speed up calls to native classes and to final methods on classes that allow interpreted subclasses (Ryan Heard, PR [22197](https://github.com/python/mypy/pull/22197), Piotr Sawicki, PR [22051](https://github.com/python/mypy/pull/22051))
 - Avoid copying items twice in `list(generator_expression)` (Jukka Lehtosalo, PR [22234](https://github.com/python/mypy/pull/22234))
 - Speed up `getattr()` calls with a default value (Shantanu, PR [22355](https://github.com/python/mypy/pull/22355))
@@ -219,9 +261,36 @@ Related changes:
 - Fix hashing when a native `__hash__` returns a large integer and keep classes hashable if they only define non-equality comparisons (Ryan Heard, PR [22453](https://github.com/python/mypy/pull/22453), Jukka Lehtosalo, PR [22347](https://github.com/python/mypy/pull/22347))
 - Fix recursion in binary operators without a reverse method and in method calls on unions of subclasses (Ryan Heard, PR [22105](https://github.com/python/mypy/pull/22105), Jukka Lehtosalo, PR [22325](https://github.com/python/mypy/pull/22325))
 - Fix attribute access when only a subclass defines `__call__` (Jahongir Qurbonov, PR [22483](https://github.com/python/mypy/pull/22483))
+- Fix a crash when importing a package with a module-level `__getattr__` (Jukka Lehtosalo, PR [22205](https://github.com/python/mypy/pull/22205))
 - Fix pickling and copying frozen dataclasses, and handling class decorators that return a different kind of object (Ryan Heard, PRs [22127](https://github.com/python/mypy/pull/22127) and [22128](https://github.com/python/mypy/pull/22128))
+- Preserve generic bases of non-native classes (Jukka Lehtosalo, PR [22183](https://github.com/python/mypy/pull/22183))
+- Recompile dependent modules when a base class's `weakrefs`, `serializable`, or `acyclic` setting changes (Jahongir Qurbonov, PR [22467](https://github.com/python/mypy/pull/22467))
+- Recompile dependent modules when a class's `native_class` setting or `@trait` status changes (Ryan Heard, PR [22136](https://github.com/python/mypy/pull/22136))
 
-**Iteration, expressions, and collections**
+**Exception handling**
+
+- Preserve exception causes for `raise ... from ...` and exception chaining if adding a traceback entry fails (Jukka Lehtosalo, PR [22148](https://github.com/python/mypy/pull/22148), Jahongir Qurbonov, PR [22462](https://github.com/python/mypy/pull/22462))
+- Fix tracebacks from `throw()` and crashes from invalid `throw()` arguments, bare `raise`, and unbound async calls (Piotr Sawicki, PR [22287](https://github.com/python/mypy/pull/22287), Jahongir Qurbonov, PR [22417](https://github.com/python/mypy/pull/22417))
+- Fix a crash when a nested function captures an exception variable or is defined in a non-native method (Jukka Lehtosalo, PRs [22249](https://github.com/python/mypy/pull/22249) and [22237](https://github.com/python/mypy/pull/22237))
+- Propagate exceptions raised by `hasattr()` other than `AttributeError` (Jahongir Qurbonov, PR [22562](https://github.com/python/mypy/pull/22562))
+- Propagate errors in import, class initialization, Unicode, dictionary, and optional vector type helpers (Piotr Sawicki, PRs [22349](https://github.com/python/mypy/pull/22349), [22333](https://github.com/python/mypy/pull/22333), [22332](https://github.com/python/mypy/pull/22332), [22320](https://github.com/python/mypy/pull/22320) and [22350](https://github.com/python/mypy/pull/22350))
+
+**Reference leaks**
+
+- Fix leaks initializing statics, resolving bases, and overriding attribute defaults (Piotr Sawicki, PRs [22348](https://github.com/python/mypy/pull/22348) and [22244](https://github.com/python/mypy/pull/22244), hwdev, PR [22480](https://github.com/python/mypy/pull/22480))
+- Fix reference leaks in specialized dictionary methods, failed list assignment, and `int.to_bytes()` with an invalid byte order (Piotr Sawicki, PRs [22233](https://github.com/python/mypy/pull/22233), [22235](https://github.com/python/mypy/pull/22235) and [22236](https://github.com/python/mypy/pull/22236))
+- Fix reference leaks when importing `librt.vecs` fails and when registering functions with `singledispatch` (Piotr Sawicki, PRs [22246](https://github.com/python/mypy/pull/22246) and [22245](https://github.com/python/mypy/pull/22245))
+
+**Build process and code generation**
+
+- Preserve the debug ABI flag in extension suffixes and fix conversion error reporting on debug builds (Shantanu, PRs [22490](https://github.com/python/mypy/pull/22490) and [22496](https://github.com/python/mypy/pull/22496))
+- Import setuptools lazily from `mypyc.build` on Python 3.12 and later (Jukka Lehtosalo, PR [22084](https://github.com/python/mypy/pull/22084))
+- Fix C names for nested tuple types, mangled attributes that are C keywords, and conditional nested async functions (Jahongir Qurbonov, PR [22472](https://github.com/python/mypy/pull/22472), Jukka Lehtosalo, PRs [22526](https://github.com/python/mypy/pull/22526) and [22330](https://github.com/python/mypy/pull/22330))
+- Fix generated C for a local `Final` with the same name as a module and for re-exported base classes (Jukka Lehtosalo, PRs [22369](https://github.com/python/mypy/pull/22369) and [22357](https://github.com/python/mypy/pull/22357))
+- Fix cross-group constructor calls to cached non-native classes in incremental builds (Jukka Lehtosalo, PR [22069](https://github.com/python/mypy/pull/22069))
+- Fix a crash when processing annotations that refer to missing classes (Ryan Heard, PR [22129](https://github.com/python/mypy/pull/22129))
+
+**Miscellaneous fixes and improvements**
 
 - Match Python's evaluation order for multiple assignment, assignment expressions, and calls to built-ins that consume generator expressions (Jukka Lehtosalo, PRs [22329](https://github.com/python/mypy/pull/22329) and [22214](https://github.com/python/mypy/pull/22214), Ryan Heard, PR [22133](https://github.com/python/mypy/pull/22133))
 - Propagate iterator errors during unpacking and fix loops that reassign the iterable and comprehensions that modify the list being iterated (Jahongir Qurbonov, PRs [22566](https://github.com/python/mypy/pull/22566) and [22414](https://github.com/python/mypy/pull/22414), Ryan Heard, PR [22137](https://github.com/python/mypy/pull/22137))
@@ -233,34 +302,15 @@ Related changes:
 - Raise `IndexError` for indices too large for the platform and clamp oversized bounds in string search and count methods (Jahongir Qurbonov, PRs [22477](https://github.com/python/mypy/pull/22477) and [22433](https://github.com/python/mypy/pull/22433))
 - Fix `bytes` indexing with slice objects, empty slices, and a crash when iterating over `bytearray` (Jahongir Qurbonov, PRs [22559](https://github.com/python/mypy/pull/22559) and [22432](https://github.com/python/mypy/pull/22432), Shantanu, PR [22335](https://github.com/python/mypy/pull/22335))
 - Validate results returned by subclasses that override built-in operations (Jahongir Qurbonov, PRs [22431](https://github.com/python/mypy/pull/22431) and [22416](https://github.com/python/mypy/pull/22416))
-
-**Exceptions and runtime libraries**
-
-- Preserve exception causes for `raise ... from ...` and exception chaining if adding a traceback entry fails (Jukka Lehtosalo, PR [22148](https://github.com/python/mypy/pull/22148), Jahongir Qurbonov, PR [22462](https://github.com/python/mypy/pull/22462))
-- Fix tracebacks from `throw()` and crashes from invalid `throw()` arguments, bare `raise`, and unbound async calls (Piotr Sawicki, PR [22287](https://github.com/python/mypy/pull/22287), Jahongir Qurbonov, PR [22417](https://github.com/python/mypy/pull/22417))
-- Fix a crash when a nested function captures an exception variable or is defined in a non-native method (Jukka Lehtosalo, PRs [22249](https://github.com/python/mypy/pull/22249) and [22237](https://github.com/python/mypy/pull/22237))
 - Fix a crash with context manager methods inherited from interpreted classes (Jukka Lehtosalo, PR [22227](https://github.com/python/mypy/pull/22227))
-- Propagate exceptions raised by `hasattr()` other than `AttributeError` (Jahongir Qurbonov, PR [22562](https://github.com/python/mypy/pull/22562))
-- Propagate errors in import, class initialization, Unicode, dictionary, and optional vector type helpers (Piotr Sawicki, PRs [22349](https://github.com/python/mypy/pull/22349), [22333](https://github.com/python/mypy/pull/22333), [22332](https://github.com/python/mypy/pull/22332), [22320](https://github.com/python/mypy/pull/22320) and [22350](https://github.com/python/mypy/pull/22350))
-- Fix leaks initializing statics, resolving bases, and overriding attribute defaults (Piotr Sawicki, PRs [22348](https://github.com/python/mypy/pull/22348) and [22244](https://github.com/python/mypy/pull/22244), hwdev, PR [22480](https://github.com/python/mypy/pull/22480))
-- Fix reference leaks in specialized dictionary methods, failed list assignment, and `int.to_bytes()` with an invalid byte order (Piotr Sawicki, PRs [22233](https://github.com/python/mypy/pull/22233), [22235](https://github.com/python/mypy/pull/22235) and [22236](https://github.com/python/mypy/pull/22236))
-- Fix reference leaks when importing `librt.vecs` fails and when registering functions with `singledispatch` (Piotr Sawicki, PRs [22246](https://github.com/python/mypy/pull/22246) and [22245](https://github.com/python/mypy/pull/22245))
-- Preserve `ValueError` on invalid base64 input and accept `-113` as a valid result from `librt.random` (Shantanu, PR [22322](https://github.com/python/mypy/pull/22322), Jahongir Qurbonov, PR [22420](https://github.com/python/mypy/pull/22420))
-
-**Builds and imports**
-
-- Preserve the debug ABI flag in extension suffixes and fix conversion error reporting on debug builds (Shantanu, PRs [22490](https://github.com/python/mypy/pull/22490) and [22496](https://github.com/python/mypy/pull/22496))
-- Import setuptools lazily from `mypyc.build` on Python 3.12 and later (Jukka Lehtosalo, PR [22084](https://github.com/python/mypy/pull/22084))
-- Fix C names for nested tuple types, mangled attributes that are C keywords, and conditional nested async functions (Jahongir Qurbonov, PR [22472](https://github.com/python/mypy/pull/22472), Jukka Lehtosalo, PRs [22526](https://github.com/python/mypy/pull/22526) and [22330](https://github.com/python/mypy/pull/22330))
-- Fix generated C for a local `Final` with the same name as a module and for re-exported base classes (Jukka Lehtosalo, PRs [22369](https://github.com/python/mypy/pull/22369) and [22357](https://github.com/python/mypy/pull/22357))
-- Fix cross-group constructor calls to cached non-native classes in incremental builds (Jukka Lehtosalo, PR [22069](https://github.com/python/mypy/pull/22069))
-- Fix crashes when importing packages with module-level `__getattr__` or processing annotations that refer to missing classes (Jukka Lehtosalo, PR [22205](https://github.com/python/mypy/pull/22205), Ryan Heard, PR [22129](https://github.com/python/mypy/pull/22129))
+- Preserve `ValueError` on invalid base64 input (Shantanu, PR [22322](https://github.com/python/mypy/pull/22322))
+- Accept `-113` as a valid result from `librt.random` (Jahongir Qurbonov, PR [22420](https://github.com/python/mypy/pull/22420))
+- Fix double evaluation of expressions (Jukka Lehtosalo, PRs [22596](https://github.com/python/mypy/pull/22596) and [22597](https://github.com/python/mypy/pull/22597))
 
 ### Documentation and Tools
 
+- Document `allow_interpreted_subclasses` (Piotr Sawicki, PR [22064](https://github.com/python/mypy/pull/22064))
 - Clarify which optional checks strict mode enables and how the `no-any-return` error code works (inchang-ing, PR [22058](https://github.com/python/mypy/pull/22058), Ivan Levkivskyi, PR [22070](https://github.com/python/mypy/pull/22070))
-- Document the dependencies required to compile mypyc modules and build lxml on openSUSE (Avinesh Kumar, PR [22595](https://github.com/python/mypy/pull/22595))
-- Add experimental coding-agent skills for migrating code to mypyc and optimizing compiled code (Jukka Lehtosalo, PRs [22072](https://github.com/python/mypy/pull/22072) and [22079](https://github.com/python/mypy/pull/22079))
 
 ### Typeshed Updates
 
@@ -278,6 +328,7 @@ Thanks to all mypy contributors who contributed to this release:
 - Avinesh Kumar
 - Donghoon Nam
 - Edgar Ramírez Mondragón
+- Hugo van Kemenade
 - Huzaifa Iftikhar
 - hwdev
 - inchang-ing
