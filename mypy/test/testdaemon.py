@@ -12,8 +12,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
-from mypy.build import build, load_trusted_cache
+from mypy.build import ChangedSinceCache, build, load_trusted_cache
 from mypy.dmypy_server import filter_out_missing_top_level_packages
 from mypy.fscache import FileSystemCache
 from mypy.modulefinder import BuildSource, SearchPaths
@@ -125,6 +126,20 @@ class DaemonUtilitySuite(unittest.TestCase):
                 {"a", "b", "c", "d", "e", "f", "g", "long_name", "ff", "missing"}, search, fscache
             )
             assert res == {"a", "b", "c", "d", "f", "long_name"}
+
+    @unittest.skipIf(sys.platform == "win32", "needs symlinks")
+    def test_changed_since_cache_matches_resolved_path_below_cwd(self) -> None:
+        # getcwd() need not spell the working directory resolved, as on Windows with a
+        # short name: here it names it through a symlink.
+        with tempfile.TemporaryDirectory() as td:
+            self.make_file(td, "real/pkg/__init__.py")
+            link = os.path.join(td, "link")
+            os.symlink(os.path.join(td, "real"), link)
+            listed = os.path.realpath(os.path.join(td, "real", "pkg", "__init__.py"))
+            with unittest.mock.patch("os.getcwd", return_value=link):
+                changed = ChangedSinceCache([listed])
+            assert os.path.join("pkg", "__init__.py") in changed
+            assert changed.under_changed_package(os.path.join("pkg", "mod.py"))
 
     def test_trusted_cache_is_read_once(self) -> None:
         with tempfile.TemporaryDirectory() as td:

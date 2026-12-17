@@ -1778,17 +1778,23 @@ class ChangedSinceCache:
     mypy keeps a source's path in the form it was given, usually relative, and gives a
     module found through an import its absolute path with symlinks resolved. So a path is
     looked up joined with the working directory, and the file's paths are held in that
-    form and resolved. A file that a source names through a symlink by an absolute path
-    must be listed the same way.
+    form and resolved; a resolved path below the working directory is also held below it
+    as getcwd() spells it, which may differ, as through a symlink or, on Windows, a short
+    name. A file that a source names through a symlink by an absolute path must be
+    listed the same way.
     """
 
     def __init__(self, paths: Iterable[str]) -> None:
         # Read once: os.path.abspath() calls getcwd() each time.
         self.cwd = os.getcwd()
+        real_cwd = os.path.normcase(os.path.realpath(self.cwd))
         self.paths: set[str] = set()
         for path in paths:
             self.paths.add(self.key(path))
-            self.paths.add(os.path.realpath(path))
+            real = os.path.normcase(os.path.realpath(path))
+            self.paths.add(real)
+            if real.startswith(os.path.join(real_cwd, "")):
+                self.paths.add(self.key(real[len(real_cwd) :].lstrip(os.sep)))
         self.packages = {
             os.path.dirname(path)
             for path in self.paths
@@ -1796,7 +1802,7 @@ class ChangedSinceCache:
         }
 
     def key(self, path: str) -> str:
-        return os.path.normpath(os.path.join(self.cwd, path))
+        return os.path.normcase(os.path.normpath(os.path.join(self.cwd, path)))
 
     def __contains__(self, path: str) -> bool:
         return self.key(path) in self.paths
