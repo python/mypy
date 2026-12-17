@@ -1178,6 +1178,14 @@ format into the specified directory.
 
     Causes mypy to generate an HTML type checking coverage report.
 
+    In the per-file report, green lines are precise or contain no type
+    information, yellow lines contain imprecise types, and red lines contain
+    ``Any`` types or code that mypy did not analyze. Hover over a line to see
+    the categories and counts of any ``Any`` types found in its expressions.
+    The color and hover text describe different things: a red line can have no
+    ``Any`` types if it was not analyzed, and a line can contain a nested
+    ``Any`` type while its overall expression is precise.
+
     To generate this report, you must either manually install the `lxml`_
     library or specify mypy installation with the setuptools extra
     ``mypy[reports]``.
