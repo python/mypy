@@ -657,8 +657,11 @@ def _is_deprecated_generated_method(runtime: type[Any], entry: str) -> bool:
         return False
     func = getattr(static, "__func__", static)
     code = getattr(func, "__code__", None)
+    # warnings.deprecated lives in warnings.py on 3.13 and moved to
+    # _py_warnings.py in 3.14.
     if code is None or os.path.basename(code.co_filename) not in (
         "warnings.py",
+        "_py_warnings.py",
         "typing_extensions.py",
     ):
         return False
