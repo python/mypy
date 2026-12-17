@@ -641,6 +641,39 @@ def _verify_metaclass(
             )
 
 
+def _is_deprecated_generated_method(runtime: type[Any], entry: str) -> bool:
+    """Return whether `entry` is a __new__/__init_subclass__ wrapper from @deprecated.
+
+    The @deprecated decorator (PEP 702, in warnings and typing_extensions)
+    replaces __new__ and __init_subclass__ with wrappers that emit a
+    DeprecationWarning. If the wrapper wraps a user-defined method, return
+    False: inspect.signature follows __wrapped__, so the stub can still be
+    verified against the original method. Otherwise the wrapper only wraps
+    object's method (or nothing), and there is no user-defined method for
+    the stub to declare.
+    """
+    static = inspect.getattr_static(runtime, entry, MISSING)
+    if isinstance(static, Missing):
+        return False
+    func = getattr(static, "__func__", static)
+    code = getattr(func, "__code__", None)
+    if code is None or os.path.basename(code.co_filename) not in (
+        "warnings.py",
+        "typing_extensions.py",
+    ):
+        return False
+    wrapped = getattr(func, "__wrapped__", None)
+    if wrapped is None:
+        return True
+    # The class defines no method of its own if the wrapper wraps object's.
+    object_static = inspect.getattr_static(object, entry, MISSING)
+    object_func = getattr(object_static, "__func__", object_static)
+    if wrapped is object_func:
+        return True
+    owner = getattr(wrapped, "__objclass__", None) or getattr(wrapped, "__self__", None)
+    return owner is object and getattr(wrapped, "__name__", None) == entry
+
+
 @verify.register(nodes.TypeInfo)
 def verify_typeinfo(
     stub: nodes.TypeInfo,
@@ -701,6 +734,15 @@ def verify_typeinfo(
         to_check.discard("__init__")
     if is_runtime_typeddict:
         to_check.discard("__new__")
+    # The @deprecated decorator (PEP 702) installs wrapper __new__ and
+    # __init_subclass__ methods on the runtime class. If the class does not
+    # define its own, there is nothing for the stub to declare, and comparing
+    # the stub against the wrapper's (*args, **kwargs) signature only produces
+    # false positives.
+    if "__deprecated__" in vars(runtime):
+        for entry in ("__new__", "__init_subclass__"):
+            if _is_deprecated_generated_method(runtime, entry):
+                to_check.discard(entry)
 
     for entry in sorted(to_check):
         mangled_entry = entry
@@ -1853,6 +1895,7 @@ IGNORABLE_CLASS_DUNDERS: Final = frozenset(
         "__protocol_attrs__",
         "__callable_proto_members_only__",
         "__non_callable_proto_members__",
+        "__deprecated__",  # Set by @deprecated (PEP 702); stubs use the decorator instead
         # typing implementation details, consider removing some of these:
         "__parameters__",
         "__origin__",
