@@ -139,28 +139,27 @@ class MatchVisitor(TraverserVisitor):
         self.builder.add_bool_branch(cond, self.code_block, self.next_block)
 
         if pattern.positionals:
-            if pattern.class_ref.fullname in MATCHABLE_BUILTINS:
+            node = pattern.class_ref.node
+            assert isinstance(node, TypeInfo), node
+
+            if should_self_match(node):
                 self.builder.activate_block(self.code_block)
                 self.code_block = BasicBlock()
 
                 pattern.positionals[0].accept(self)
+            else:
+                match_args = extract_dunder_match_args_names(node)
 
-                return
+                for i, expr in enumerate(pattern.positionals):
+                    self.builder.activate_block(self.code_block)
+                    self.code_block = BasicBlock()
 
-            node = pattern.class_ref.node
-            assert isinstance(node, TypeInfo), node
-            match_args = extract_dunder_match_args_names(node)
+                    # TODO: use faster "get_attr" method instead when calling on native or
+                    # builtin objects
+                    positional = self.builder.py_get_attr(self.subject, match_args[i], expr.line)
 
-            for i, expr in enumerate(pattern.positionals):
-                self.builder.activate_block(self.code_block)
-                self.code_block = BasicBlock()
-
-                # TODO: use faster "get_attr" method instead when calling on native or
-                # builtin objects
-                positional = self.builder.py_get_attr(self.subject, match_args[i], expr.line)
-
-                with self.enter_subpattern(positional):
-                    expr.accept(self)
+                    with self.enter_subpattern(positional):
+                        expr.accept(self)
 
         for key, value in zip(pattern.keyword_keys, pattern.keyword_values):
             self.builder.activate_block(self.code_block)
@@ -331,9 +330,17 @@ def prep_sequence_pattern(
     return star_index, capture, patterns
 
 
+def should_self_match(info: TypeInfo) -> bool:
+    """Does a positional class pattern match the subject itself (e.g. str(x))?"""
+    if info.get("__match_args__") is not None:
+        return False
+    return any(info.has_base(name) for name in MATCHABLE_BUILTINS)
+
+
 def extract_dunder_match_args_names(info: TypeInfo) -> list[str]:
-    ty = info.names.get("__match_args__")
-    assert ty
+    # __match_args__ may be inherited, so look it up through the MRO.
+    ty = info.get("__match_args__")
+    assert ty, f"{info.fullname} has no __match_args__"
     match_args_type = get_proper_type(ty.type)
     assert isinstance(match_args_type, TupleType), match_args_type
 
