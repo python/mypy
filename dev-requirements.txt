@@ -81,8 +81,6 @@ python-discovery==1.6.0
     # via virtualenv
 pyyaml==6.0.3
     # via pre-commit
-tomli==2.4.1
-    # via -r test-requirements.txt
 types-psutil==7.2.2.20260518
     # via
     #   -r build-requirements.txt
