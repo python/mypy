@@ -1035,7 +1035,12 @@ class StringFormatterChecker:
                     code=codes.STRING_FORMATTING,
                 )
                 return None
-            return self.named_type("builtins.bytes")
+            return UnionType.make_union(
+                [
+                    self.named_type("typing_extensions.Buffer"),
+                    self.named_type("typing_extensions.SupportsBytes"),
+                ]
+            )
         elif p == "a":
             # TODO: return type object?
             return AnyType(TypeOfAny.special_form)
