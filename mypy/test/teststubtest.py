@@ -1949,6 +1949,99 @@ assert annotations
         )
 
     @collect_cases
+    def test_deprecated_class(self) -> Iterator[Case]:
+        # @deprecated (PEP 702) sets __deprecated__ and installs wrapper
+        # __new__/__init_subclass__ methods on the runtime class. These should
+        # not be reported as missing from the stub.
+        runtime_import = """
+            try:
+                from warnings import deprecated
+            except ImportError:
+                from typing_extensions import deprecated
+            """
+        yield Case(
+            stub="""
+            from typing_extensions import deprecated
+
+            @deprecated("")
+            class DepPlain: ...
+            """,
+            runtime=runtime_import + """
+            @deprecated("")
+            class DepPlain:
+                pass
+            """,
+            error=None,
+        )
+        yield Case(
+            stub="""
+            from typing_extensions import deprecated
+
+            @deprecated("")
+            class DepInitSubclass:
+                def __init_subclass__(cls) -> None: ...
+            """,
+            runtime=runtime_import + """
+            @deprecated("")
+            class DepInitSubclass:
+                pass
+            """,
+            error=None,
+        )
+        # A user-defined __new__/__init_subclass__ on a deprecated class is
+        # still verified against the stub.
+        yield Case(
+            stub="""
+            from typing_extensions import deprecated
+
+            @deprecated("")
+            class DepWithNew:
+                def __new__(cls, x: int) -> DepWithNew: ...
+                def __init_subclass__(cls, y: int = ...) -> None: ...
+            """,
+            runtime=runtime_import + """
+            @deprecated("")
+            class DepWithNew:
+                def __new__(cls, x):
+                    return super().__new__(cls)
+                def __init_subclass__(cls, y=1):
+                    super().__init_subclass__()
+            """,
+            error=None,
+        )
+        yield Case(
+            stub="""
+            from typing_extensions import deprecated
+
+            @deprecated("")
+            class DepMissingNew: ...
+            """,
+            runtime=runtime_import + """
+            @deprecated("")
+            class DepMissingNew:
+                def __new__(cls, x):
+                    return super().__new__(cls)
+            """,
+            error="DepMissingNew.__new__",
+        )
+        yield Case(
+            stub="""
+            from typing_extensions import deprecated
+
+            @deprecated("")
+            class DepBadNew:
+                def __new__(cls, x: int, z: int) -> DepBadNew: ...
+            """,
+            runtime=runtime_import + """
+            @deprecated("")
+            class DepBadNew:
+                def __new__(cls, x):
+                    return super().__new__(cls)
+            """,
+            error="DepBadNew.__new__",
+        )
+
+    @collect_cases
     def test_missing_wrapper_descriptors(self) -> Iterator[Case]:
         """
         Dunders present at runtime but missing in the stub are usually ignored
