@@ -180,11 +180,17 @@ class MessageBuilder:
     # Hack to deduplicate error messages from union types
     _disable_type_names: list[bool]
 
+    # Stack of (context, operator symbol) for active reflected operator checks
+    # (e.g. (ComparisonExpr, ">=") when checking __le__ for >=), so error messages
+    # report the written operator and operand order instead of the reflected method.
+    _reverse_operator_contexts: list[tuple[Context, str]]
+
     def __init__(self, errors: Errors, modules: dict[str, MypyFile]) -> None:
         self.errors = errors
         self.options = errors.options
         self.modules = modules
         self._disable_type_names = []
+        self._reverse_operator_contexts = []
 
     #
     # Helpers
@@ -221,6 +227,19 @@ class MessageBuilder:
 
     def are_type_names_disabled(self) -> bool:
         return len(self._disable_type_names) > 0 and self._disable_type_names[-1]
+
+    @contextmanager
+    def reverse_operator(self, context: Context, op: str) -> Iterator[None]:
+        self._reverse_operator_contexts.append((context, op))
+        try:
+            yield
+        finally:
+            self._reverse_operator_contexts.pop()
+
+    def get_reverse_operator(self, context: Context) -> str | None:
+        if self._reverse_operator_contexts and self._reverse_operator_contexts[-1][0] is context:
+            return self._reverse_operator_contexts[-1][1]
+        return None
 
     def prefer_simple_messages(self) -> bool:
         """Should we generate simple/fast error messages?
@@ -647,7 +666,14 @@ class MessageBuilder:
                     for variant in method, "__r" + method[2:]:
                         # FIX: do not rely on textual formatting
                         if name.startswith(f'"{variant}" of'):
-                            if op == "in" or variant != method:
+                            reverse_op = self.get_reverse_operator(outer_context)
+                            if reverse_op is not None:
+                                # Reflected operator call (e.g. __le__ for >=):
+                                # restore the original operator and operand order.
+                                return self.unsupported_operand_types(
+                                    reverse_op, arg_type, base, context, code=codes.OPERATOR
+                                )
+                            elif op == "in" or variant != method:
                                 # Reversed order of base/argument.
                                 return self.unsupported_operand_types(
                                     op, arg_type, base, context, code=codes.OPERATOR
