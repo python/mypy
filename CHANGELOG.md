@@ -2,6 +2,15 @@
 
 ## Next Release
 
+### Drop Support for Python 3.10
+
+Mypy no longer supports running with Python 3.10, which has reached end of life.
+When running mypy with Python 3.11+, it is still possible to type check code
+that needs to support Python 3.10 with the `--python-version 3.10` argument.
+Support for this will be dropped in the first half of 2027!
+
+Contributed by Marc Mueller (PR [22658](https://github.com/python/mypy/pull/22658)).
+
 ## Mypy 2.5
 
 We've just uploaded mypy 2.5.0 to the Python Package Index ([PyPI](https://pypi.org/project/mypy/)).
