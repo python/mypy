@@ -329,8 +329,8 @@ redundancy, it's possible to replace default values in overload definitions with
 Runtime behavior
 ----------------
 
-An overloaded function must consist of two or more overload *variants*
-followed by an *implementation*. The variants and the implementations
+In a ``.py`` file, an overloaded function must consist of two or more overload
+*variants* followed by an *implementation*. The variants and the implementation
 must be adjacent in the code: think of them as one indivisible unit.
 
 The variant bodies must all be empty; only the implementation is allowed
@@ -342,8 +342,9 @@ function! There is no automatic dispatch handling and you must manually
 handle the different types in the implementation (e.g. by using
 ``if`` statements and :py:func:`isinstance <isinstance>` checks).
 
-If you are adding an overload within a stub file, the implementation
-function should be omitted: stubs do not contain runtime logic.
+Stub files do not require an implementation. You can include a trailing
+non-``@overload`` definition to hold a docstring. Mypy uses only the
+``@overload`` variants when type checking calls.
 
 .. note::
 
