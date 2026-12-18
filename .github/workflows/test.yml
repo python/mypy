@@ -71,6 +71,12 @@ jobs:
           toxenv: py
           tox_extra_args: "-n 4"
           test_mypyc: true
+        - name: Selected tests for py316-ubuntu, alpha
+          python: '3.16.0-alpha.3'
+          os: ubuntu-24.04-arm
+          toxenv: py
+          # Only run selected tests while in alpha
+          tox_extra_args: "-n 4 mypy/test/testcheck.py::TypeCheckSuite::check-python316.test"
         - name: Test suite with py314-windows-64
           python: '3.14'
           os: windows-latest
