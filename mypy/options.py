@@ -577,7 +577,11 @@ class Options:
         # Unstructured glob configs are stored and are all checked for each module.
         unstructured_glob_keys = [k for k in self.per_module_options.keys() if "*" in k[:-1]]
         structured_keys = [k for k in self.per_module_options.keys() if "*" not in k[:-1]]
-        wildcards = sorted(k for k in structured_keys if k.endswith(".*"))
+        # A bare "*" is the least specific well-structured wildcard: it
+        # matches every module, so it must sort before (and be overridden
+        # by) every "foo.*" section rather than outranking them as an
+        # unstructured pattern would.
+        wildcards = sorted(k for k in structured_keys if k.endswith(".*") or k == "*")
         concrete = [k for k in structured_keys if not k.endswith(".*")]
 
         for glob in unstructured_glob_keys:
@@ -622,7 +626,8 @@ class Options:
         # don't actually get all that long.
         options = self
         path = module.split(".")
-        for i in range(len(path), 0, -1):
+        # i == 0 yields the bare "*" key, the least specific wildcard.
+        for i in range(len(path), -1, -1):
             key = ".".join(path[:i] + ["*"])
             if key in self._per_module_cache:
                 self._unused_configs.discard(key)
@@ -631,7 +636,7 @@ class Options:
 
         # OK and *now* we need to look for unstructured glob matches.
         # We only do this for concrete modules, not structured wildcards.
-        if not module.endswith(".*"):
+        if not module.endswith(".*") and module != "*":
             for key, pattern in self._glob_options:
                 if pattern.match(module):
                     self._unused_configs.discard(key)
@@ -647,13 +652,28 @@ class Options:
         return self._unused_configs.copy()
 
     def compile_glob(self, s: str) -> Pattern[str]:
-        # Compile one of the glob patterns to a regex so that '.*' can
-        # match *zero or more* module sections. This means we compile
-        # '.*' into '(\..*)?'.
+        # Compile one of the glob patterns to a regex so that a '*'
+        # component can match *zero or more* module sections. This means
+        # we compile a trailing or middle '*' into '(\..*)?', and a
+        # leading '*' into '(.*\.)?', so that e.g. '*.foo' matches both
+        # 'foo' and 'bar.foo'.
         parts = s.split(".")
-        expr = re.escape(parts[0]) if parts[0] != "*" else ".*"
-        for part in parts[1:]:
-            expr += re.escape("." + part) if part != "*" else r"(\..*)?"
+        expr = ""
+        # Whether the next concrete component needs a '.' separator.
+        # A leading '*' already includes the separator in its optional
+        # group, so the component after it must not add another one.
+        need_separator = False
+        for i, part in enumerate(parts):
+            if part == "*":
+                if not need_separator:
+                    expr += ".*" if i == len(parts) - 1 else r"(.*\.)?"
+                else:
+                    expr += r"(\..*)?"
+            else:
+                if need_separator:
+                    expr += r"\."
+                expr += re.escape(part)
+                need_separator = True
         return re.compile(expr + "\\Z")
 
     def select_options_affecting_cache(self) -> tuple[str, list[object]]:
