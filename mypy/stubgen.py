@@ -1324,6 +1324,13 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
         elif self.processing_enum:
             initializer, _ = self.get_str_default_of_node(rvalue)
             return f"{self._indent}{lvalue} = {initializer}\n"
+        elif self.is_inherited_class_var(lvalue):
+            typename = self.get_str_type_of_node(rvalue, can_be_incomplete=False)
+            if not typename:
+                # Leave it out, so that the type declared in the base class is used
+                # rather than Incomplete.
+                return None
+            typename = f"{self.add_name('typing.ClassVar')}[{typename}]"
         elif self.processing_dataclass:
             # attribute without annotation is not a dataclass field, don't add annotation.
             return f"{self._indent}{lvalue} = ...\n"
@@ -1331,6 +1338,17 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
             typename = self.get_str_type_of_node(rvalue)
         initializer = self.get_assign_initializer(rvalue)
         return f"{self._indent}{lvalue}: {typename}{initializer}\n"
+
+    def is_inherited_class_var(self, name: str) -> bool:
+        """Does a base class declare this attribute of the current class as a class variable?
+
+        Semantic analysis marks an attribute that the class assigns without an annotation
+        as a class variable if a base class declares one with the same name.
+        """
+        if not self.analyzed or self._current_class is None:
+            return False
+        sym = self._current_class.info.names.get(name)
+        return sym is not None and isinstance(sym.node, Var) and sym.node.is_classvar
 
     def get_assign_initializer(self, rvalue: Expression) -> str:
         """Does this rvalue need some special initializer value?"""
