@@ -9,7 +9,6 @@ requires = [
     "typing_extensions>=4.16.0; python_version>='3.15'",
     "mypy_extensions>=1.2.0",
     "pathspec>=1.0.0",
-    "tomli>=1.1.0; python_version<'3.11'",
     "librt>=0.17.0; platform_python_implementation != 'PyPy'",
     # the following is from build-requirements.txt
     "types-psutil",
@@ -56,7 +55,6 @@ dependencies = [
   "typing_extensions>=4.14.0; python_version>='3.15'",
   "mypy_extensions>=1.2.0",
   "pathspec>=1.0.0",
-  "tomli>=1.1.0; python_version<'3.11'",
   "librt>=0.17.0; platform_python_implementation != 'PyPy'",
   "ast-serialize>=0.13.1,<1.0.0",
 ]

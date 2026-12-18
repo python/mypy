@@ -1,7 +1,6 @@
 import argparse
+import tomllib
 from pathlib import Path
-
-import tomli as tomllib
 
 
 def main() -> None:
