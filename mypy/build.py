@@ -627,7 +627,7 @@ class FgDepMeta(TypedDict):
 PRI_HIGH: Final = 5  # top-level "from X import blah"
 PRI_MED: Final = 10  # top-level "import X"
 PRI_LOW: Final = 20  # either form inside a function
-PRI_MYPY: Final = 25  # inside "if MYPY" or "if TYPE_CHECKING"
+PRI_MYPY: Final = 25  # inside "if TYPE_CHECKING"
 PRI_INDIRECT: Final = 30  # an indirect dependency
 PRI_ALL: Final = 99  # include all priorities
 
