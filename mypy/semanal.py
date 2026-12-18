@@ -2524,7 +2524,7 @@ class SemanticAnalyzer(
             # Fix any residual UnboundTypes in the generated TypeVarLike, keep
             # TypeVarLikeExpr untouched as it may be shared by multiple classes.
             tvar_def.default = tvar_def.default.accept(
-                TypeVarDefaultTranslator(self, tvar_expr.name, context)
+                TypeVarDefaultTranslator(self, tvar_expr.name, context, tvar_expr.fullname)
             )
             if last_tvar_name_with_default is not None and not tvar_def.has_default():
                 self.msg.tvar_without_default_type(
@@ -4933,6 +4933,10 @@ class SemanticAnalyzer(
         if res is None:
             return False
         variance, upper_bound, default = res
+        # Reject the cycle before either a function or a class binds this TypeVar.
+        if isinstance(default, UnboundType) and default.name == name:
+            self.fail(f'Cannot resolve name "{name}" (possible cyclic definition)', s)
+            default = AnyType(TypeOfAny.from_error)
 
         existing = self.current_symbol_table().get(name)
         if existing and not (
