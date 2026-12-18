@@ -3635,6 +3635,24 @@ x = dictlike(ziplike("012", (f0, f1, g)))
 reveal_type(x)  # N: Revealed type is "__main__.dictlike[str, Overload(def (Any, Any) -> object, def (Any, Any) -> object, def (Any, Any) -> object, def (Any, Any) -> object)]"
 [builtins fixtures/dict.pyi]
 
+[case testDeterminismFromJoinOrderingInSolver3]
+# Used to fail non-deterministically
+# https://github.com/python/mypy/issues/22646
+from typing import Literal
+
+Kind = Literal["a", "b", "c", "d", "e"]
+Key = tuple[Kind, str]
+NAME = "x"
+
+def build(mapping: dict[Key, int]) -> None:
+    d = {
+        ("c", NAME): 1,
+        ("a", "y"): 2,
+        **mapping,
+    }
+    reveal_type(d)  # N: Revealed type is "builtins.dict[tuple[Literal['a'] | Literal['b'] | Literal['c'] | Literal['d'] | Literal['e'], builtins.str], builtins.int]"
+[builtins fixtures/dict.pyi]
+
 [case testPropertyWithGenericSetter]
 from typing import TypeVar
 
