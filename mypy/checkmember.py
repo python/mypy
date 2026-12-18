@@ -584,10 +584,11 @@ def analyze_member_var_access(
         and name not in ["__getattr__", "__setattr__", "__getattribute__"]
         and not mx.is_operator
         and mx.module_symbol_table is None
+        and not (itype.extra_attrs and itype.extra_attrs.mod_name)
     ):
         # Above we skip ModuleType.__getattr__ etc. if we have a
-        # module symbol table, since the symbol table allows precise
-        # checking.
+        # module symbol table or concrete module extra_attrs, since they
+        # allow precise checking.
         if not mx.is_lvalue:
             for method_name in ("__getattribute__", "__getattr__"):
                 method = info.get_method(method_name)
@@ -638,10 +639,35 @@ def analyze_member_var_access(
         return AnyType(TypeOfAny.special_form)
 
     # Could not find the member.
-    if itype.extra_attrs and name in itype.extra_attrs.attrs:
-        # For modules use direct symbol table lookup.
-        if not itype.extra_attrs.mod_name:
+    if itype.extra_attrs:
+        # For direct module expressions (module_symbol_table is set), skip names
+        # already present in the symbol table (e.g. unresolved cyclic definitions)
+        # while still honoring attributes injected by hasattr().
+        if name in itype.extra_attrs.attrs and (
+            mx.module_symbol_table is None or name not in mx.module_symbol_table
+        ):
+            if (
+                mx.is_lvalue
+                and not mx.chk.get_final_context()
+                and name in itype.extra_attrs.immutable
+            ):
+                mx.msg.cant_assign_to_final(name, attr_assign=True, ctx=mx.context)
             return itype.extra_attrs.attrs[name]
+        if (
+            itype.extra_attrs.mod_name
+            and mx.module_symbol_table is None
+            and not mx.is_lvalue
+            and name not in ["__getattr__", "__setattr__", "__getattribute__"]
+            and not mx.is_operator
+            and "__getattr__" in itype.extra_attrs.attrs
+        ):
+            getattr_type = get_proper_type(itype.extra_attrs.attrs["__getattr__"])
+            if isinstance(getattr_type, CallableType):
+                return getattr_type.ret_type
+            if isinstance(getattr_type, Overloaded):
+                return make_simplified_union([item.ret_type for item in getattr_type.items])
+            if isinstance(getattr_type, AnyType):
+                return getattr_type
 
     if mx.is_super and not mx.suppress_errors:
         mx.msg.undefined_in_superclass(name, mx.context)

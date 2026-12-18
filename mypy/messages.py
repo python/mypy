@@ -2728,7 +2728,17 @@ def format_type_inner(
         if itype.type.fullname == "types.ModuleType":
             # Make some common error messages simpler and tidier.
             base_str = "Module"
-            if itype.extra_attrs and itype.extra_attrs.mod_name and module_names:
+            if (
+                itype.extra_attrs
+                and itype.extra_attrs.mod_name
+                and (
+                    module_names
+                    or (
+                        fullnames is not None
+                        and f"{itype.type.fullname}:{itype.extra_attrs.mod_name}" in fullnames
+                    )
+                )
+            ):
                 return f'{base_str} "{itype.extra_attrs.mod_name}"'
             return base_str
         if itype.type.fullname == "typing._SpecialForm":
@@ -2951,7 +2961,16 @@ def find_type_overlaps(*types: Type) -> set[str]:
     for type in types:
         for t in collect_all_named_types(type):
             if isinstance(t, ProperType) and isinstance(t, Instance):
-                d.setdefault(t.type.name, set()).add(t.type.fullname)
+                if (
+                    t.type.fullname == "types.ModuleType"
+                    and t.extra_attrs
+                    and t.extra_attrs.mod_name
+                ):
+                    d.setdefault(t.type.name, set()).add(
+                        f"{t.type.fullname}:{t.extra_attrs.mod_name}"
+                    )
+                else:
+                    d.setdefault(t.type.name, set()).add(t.type.fullname)
             elif isinstance(t, TypeAliasType) and t.alias:
                 d.setdefault(t.alias.name, set()).add(t.alias.fullname)
             else:

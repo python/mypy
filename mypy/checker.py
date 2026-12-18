@@ -8529,13 +8529,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         typ = get_proper_type(typ)
         any_type = AnyType(TypeOfAny.unannotated)
         if isinstance(typ, Instance):
-            result = typ.copy_with_extra_attr(name, any_type)
-            # For instances, we erase the possible module name, so that restrictions
-            # become anonymous types.ModuleType instances, allowing hasattr() to
-            # have effect on modules.
-            assert result.extra_attrs is not None
-            result.extra_attrs.mod_name = None
-            return result
+            return typ.copy_with_extra_attr(name, any_type)
         if isinstance(typ, TupleType):
             fallback = typ.partial_fallback.copy_with_extra_attr(name, any_type)
             return typ.copy_modified(fallback=fallback)
@@ -8599,11 +8593,6 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         p_typ = get_proper_type(typ)
         if isinstance(p_typ, AnyType):
             return False
-        if isinstance(p_typ, Instance) and p_typ.extra_attrs and p_typ.extra_attrs.mod_name:
-            # Presence of module_symbol_table means this check will skip ModuleType.__getattr__
-            module_symbol_table = p_typ.type.names
-        else:
-            module_symbol_table = None
         with self.msg.filter_errors() as watcher:
             analyze_member_access(
                 name,
@@ -8616,7 +8605,6 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 chk=self,
                 # This is not a real attribute lookup so don't mess with deferring nodes.
                 no_deferral=True,
-                module_symbol_table=module_symbol_table,
             )
         return not watcher.has_new_errors()
 

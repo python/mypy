@@ -3254,3 +3254,102 @@ tmp/a.py:1: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#mi
 [out2]
 tmp/a.py:1: error: Cannot find implementation or library stub for module named "b"
 tmp/a.py:1: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports
+
+[case testUnionOfTwoConcreteModules]
+import m1
+import m2
+import empty1
+import empty2
+import types
+
+def f(flag: bool) -> None:
+    mod = m1 if flag else m2
+    reveal_type(mod)  # N: Revealed type is "types.ModuleType | types.ModuleType"
+    reveal_type(mod.common)  # N: Revealed type is "builtins.int | builtins.str"
+    reveal_type(mod.dumps)  # N: Revealed type is "(def (obj: builtins.object) -> builtins.str) | (def (obj: builtins.object) -> builtins.int)"
+    reveal_type(mod.__file__)  # N: Revealed type is "builtins.str"
+    mod.only_m1  # E: Item Module "m2" of Module "m1" | Module "m2" has no attribute "only_m1"
+    mod.does_not_exist  # E: Item Module "m1" of Module "m1" | Module "m2" has no attribute "does_not_exist" \
+                        # E: Item Module "m2" of Module "m1" | Module "m2" has no attribute "does_not_exist"
+    mod.CONST = 1  # E: Cannot assign to final attribute "CONST"
+
+    if hasattr(mod, "only_m1"):
+        reveal_type(mod.only_m1)  # N: Revealed type is "builtins.int | Any"
+        mod.does_not_exist  # E: Item Module "m1" of Module "m1" | Module "m2" has no attribute "does_not_exist" \
+                            # E: Item Module "m2" of Module "m1" | Module "m2" has no attribute "does_not_exist"
+    else:
+        reveal_type(mod)  # N: Revealed type is "types.ModuleType"
+        reveal_type(mod.common)  # N: Revealed type is "builtins.str"
+        mod.only_m1  # E: Module has no attribute "only_m1"
+
+def g(flag: bool) -> None:
+    same = m1 if flag else m1
+    reveal_type(same)  # N: Revealed type is "types.ModuleType"
+    reveal_type(same.common)  # N: Revealed type is "builtins.int"
+    same.does_not_exist  # E: Module has no attribute "does_not_exist"
+
+    empties = empty1 if flag else empty2
+    reveal_type(empties)  # N: Revealed type is "types.ModuleType | types.ModuleType"
+    empties.foo  # E: Item Module "empty1" of Module "empty1" | Module "empty2" has no attribute "foo" \
+                 # E: Item Module "empty2" of Module "empty1" | Module "empty2" has no attribute "foo"
+
+def h(flag: bool, generic_mod: types.ModuleType) -> None:
+    mixed1 = m1 if flag else generic_mod
+    reveal_type(mixed1)  # N: Revealed type is "types.ModuleType"
+    reveal_type(mixed1.anything)  # N: Revealed type is "Any"
+
+    mixed2 = generic_mod if flag else m1
+    reveal_type(mixed2)  # N: Revealed type is "types.ModuleType"
+    reveal_type(mixed2.anything)  # N: Revealed type is "Any"
+
+[file m1.py]
+from typing import Final
+common: int
+only_m1: int
+CONST: Final = 1
+def dumps(obj: object) -> str: ...
+[file m2.py]
+from typing import Final
+common: str
+only_m2: str
+CONST: Final = 2
+def dumps(obj: object) -> int: ...
+[file empty1.py]
+[file empty2.py]
+[builtins fixtures/module.pyi]
+
+[case testUnionOfConcreteModulesProtocolAndGetattr]
+from typing import Protocol
+import m1
+import m2
+import dyn
+
+class Dumper(Protocol):
+    def dumps(self, obj: object) -> str | int: ...
+
+class StrictDumper(Protocol):
+    def dumps(self, obj: object) -> str: ...
+
+def use_dumper(d: Dumper) -> None: ...
+def use_strict(d: StrictDumper) -> None: ...
+
+def f(flag: bool) -> None:
+    mod = m1 if flag else m2
+    use_dumper(mod)
+    use_strict(mod)  # E: Argument 1 to "use_strict" has incompatible type Module "m1" | Module "m2"; expected "StrictDumper"
+
+    mod_dyn = m1 if flag else dyn
+    reveal_type(mod_dyn.common)  # N: Revealed type is "builtins.int | builtins.str"
+    reveal_type(mod_dyn.only_m1)  # N: Revealed type is "builtins.int | builtins.str"
+    mod_dyn.missing  # E: Item Module "m1" of Module "m1" | Module "dyn" has no attribute "missing"
+
+[file m1.py]
+common: int
+only_m1: int
+def dumps(obj: object) -> str: ...
+[file m2.py]
+common: str
+def dumps(obj: object) -> int: ...
+[file dyn.py]
+def __getattr__(name: str) -> str: ...
+[builtins fixtures/module.pyi]
