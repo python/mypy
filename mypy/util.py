@@ -587,6 +587,23 @@ def hash_digest_bytes(data: bytes) -> bytes:
     return hashlib.sha1(data).digest()
 
 
+def stat_mtime_ns(st: os.stat_result) -> int:
+    """Return the nanosecond mtime of a stat result.
+
+    Synthetic stat results (for example the fake __init__.py files
+    created for --package-root) may have st_mtime_ns set to None.
+    Fall back to second precision for those instead of propagating
+    None into cache metadata, which cannot serialize it.
+    """
+    # Read via getattr: typeshed declares st_mtime_ns as int, so a
+    # direct attribute read raises under mypyc when a synthetic stat
+    # result carries None here.
+    mtime_ns = getattr(st, "st_mtime_ns", None)
+    if isinstance(mtime_ns, int):
+        return mtime_ns
+    return int(st.st_mtime) * 1_000_000_000
+
+
 def parse_gray_color(cup: bytes) -> str:
     """Reproduce a gray color in ANSI escape sequence"""
     assert sys.platform != "win32", "curses is not available on Windows"

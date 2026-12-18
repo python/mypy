@@ -137,6 +137,7 @@ from mypy.util import (
     module_prefix,
     os_path_join,
     read_py_file,
+    stat_mtime_ns,
     time_ref,
     time_spent_us,
 )
@@ -1740,8 +1741,8 @@ def read_plugins_snapshot(manager: BuildManager) -> dict[str, str] | None:
 
 def read_quickstart_file(
     options: Options, stdout: TextIO
-) -> dict[str, tuple[float, int, str]] | None:
-    quickstart: dict[str, tuple[float, int, str]] | None = None
+) -> dict[str, tuple[float | int, int, str]] | None:
+    quickstart: dict[str, tuple[float | int, int, str]] | None = None
     if options.quickstart_file:
         # This is very "best effort". If the file is missing or malformed,
         # just ignore it.
@@ -2226,7 +2227,12 @@ def validate_meta(
         return None
 
     # Bazel ensures the cache is valid.
-    mtime = 0 if bazel else int(st.st_mtime)
+    # Use nanosecond mtimes: with second granularity, an equal-size edit
+    # within the same second would wrongly be treated as unchanged.
+    # stat_mtime_ns falls back to second precision for synthetic stat
+    # results (e.g. --package-root fake __init__.py files) whose
+    # st_mtime_ns is None.
+    mtime = 0 if bazel else stat_mtime_ns(st)
     if not bazel and (mtime != meta.mtime or path != meta.path):
         if manager.quickstart_state and path in manager.quickstart_state:
             # If the mtime and the size of the file recorded in the quickstart dump matches
@@ -2234,7 +2240,16 @@ def validate_meta(
             # data as well. If that hash matches the hash in the metadata, then we know
             # the file is up to date even though the mtime is wrong, without needing to hash it.
             qmtime, qsize, qhash = manager.quickstart_state[path]
-            if int(qmtime) == mtime and qsize == size and qhash == meta.hash:
+            # Only integer mtimes are nanosecond timestamps from current
+            # dumps; older dumps recorded float seconds, which cannot
+            # distinguish edits within the same second, so fall through
+            # to the hash check for those.
+            if (
+                isinstance(qmtime, int)
+                and qmtime == mtime
+                and qsize == size
+                and qhash == meta.hash
+            ):
                 manager.log(f"Metadata fresh (by quickstart) for {id}: file {path}")
                 meta.mtime = mtime
                 meta.path = path
@@ -2401,7 +2416,7 @@ def write_cache(
         manager.log(f"Error in os.stat({data_file!r}), skipping cache write")
         return interface_hash, None
 
-    mtime = 0 if bazel else int(st.st_mtime)
+    mtime = 0 if bazel else stat_mtime_ns(st)
     size = st.st_size
     # Note that the options we store in the cache are the options as
     # specified by the command line/config file and *don't* reflect
