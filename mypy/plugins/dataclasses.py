@@ -51,7 +51,11 @@ from mypy.plugins.common import (
     add_method_to_class,
     deserialize_and_fixup_type,
 )
-from mypy.semanal_shared import find_dataclass_transform_spec, require_bool_literal_argument
+from mypy.semanal_shared import (
+    find_dataclass_transform_spec,
+    parse_bool,
+    require_bool_literal_argument,
+)
 from mypy.server.trigger import make_wildcard_trigger
 from mypy.state import state
 from mypy.typeops import map_type_from_supertype, try_getting_literals_from_type
@@ -246,7 +250,7 @@ class DataclassTransformer:
             "init": self._get_bool_arg("init", True),
             "eq": self._get_bool_arg("eq", self._spec.eq_default),
             "order": self._get_bool_arg("order", self._spec.order_default),
-            "frozen": self._get_bool_arg("frozen", self._spec.frozen_default),
+            "frozen": self._get_frozen_arg(),
             "slots": self._get_bool_arg("slots", False),
             "match_args": self._get_bool_arg("match_args", True),
         }
@@ -876,6 +880,24 @@ class DataclassTransformer:
                 args[name] = arg
             return True, args
         return False, {}
+
+    def _get_frozen_arg(self) -> bool:
+        # When a transform-based decorator is stacked with @dataclass, the explicit
+        # argument to @dataclass describes the actual dataclass behavior.
+        if not _is_dataclasses_decorator(self._reason):
+            explicit_frozen = self._get_explicit_stdlib_dataclass_frozen_arg()
+            if explicit_frozen is not None:
+                return explicit_frozen
+        return self._get_bool_arg("frozen", self._spec.frozen_default)
+
+    def _get_explicit_stdlib_dataclass_frozen_arg(self) -> bool | None:
+        for decorator in self._cls.decorators:
+            if not _is_dataclasses_decorator(decorator) or not isinstance(decorator, CallExpr):
+                continue
+            for arg_name, arg in zip(decorator.arg_names, decorator.args):
+                if arg_name == "frozen":
+                    return parse_bool(arg)
+        return None
 
     def _get_bool_arg(self, name: str, default: bool) -> bool:
         # Expressions are always CallExprs (either directly or via a wrapper like Decorator), so

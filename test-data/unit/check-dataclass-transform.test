@@ -1072,3 +1072,68 @@ class C:
 
 [typing fixtures/typing-full.pyi]
 [builtins fixtures/dataclasses.pyi]
+
+[case testDataclassTransformStackedWithFrozenDataclass]
+# flags: --python-version 3.11
+from dataclasses import dataclass
+from typing import dataclass_transform
+
+@dataclass_transform()
+def command(cls): ...
+
+@dataclass_transform()
+def command_with_name(name: str): ...
+
+@dataclass(frozen=True)
+class Base:
+    x: int
+
+@command
+@dataclass(frozen=True)
+class Sub(Base):
+    y: int
+
+@dataclass(frozen=True)
+@command
+class ReverseSub(Base):
+    y: int
+
+@command_with_name("factory")
+@dataclass(frozen=True)
+class FactorySub(Base):
+    y: int
+
+Sub(1, 2).y = 3  # E: Property "y" defined in "Sub" is read-only
+ReverseSub(1, 2).y = 3  # E: Property "y" defined in "ReverseSub" is read-only
+FactorySub(1, 2).y = 3  # E: Property "y" defined in "FactorySub" is read-only
+
+[typing fixtures/typing-full.pyi]
+[builtins fixtures/dataclasses.pyi]
+
+[case testDataclassTransformStackedWithNonFrozenDataclass]
+# flags: --python-version 3.11
+from dataclasses import dataclass
+from typing import dataclass_transform
+
+@dataclass_transform()
+def command(cls): ...
+
+@dataclass_transform()
+def command_with_name(name: str): ...
+
+@dataclass(frozen=True)
+class Base:
+    x: int
+
+@command
+@dataclass
+class Sub(Base):  # E: Non-frozen dataclass cannot inherit from a frozen dataclass
+    pass
+
+@command_with_name("factory")
+@dataclass(frozen=False)
+class FactorySub(Base):  # E: Non-frozen dataclass cannot inherit from a frozen dataclass
+    pass
+
+[typing fixtures/typing-full.pyi]
+[builtins fixtures/dataclasses.pyi]
