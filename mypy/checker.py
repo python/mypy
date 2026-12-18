@@ -9365,8 +9365,7 @@ def detach_callable(typ: CallableType, class_type_vars: list[TypeVarLikeType]) -
 def overload_can_never_match(signature: CallableType, other: CallableType) -> bool:
     """Check if the 'other' method can never be matched due to 'signature'.
 
-    This can happen if signature's parameters are all strictly broader then
-    other's parameters.
+    This can happen if signature accepts every argument list that other accepts.
 
     Assumes that both signatures have overlapping argument counts.
     """
@@ -9380,9 +9379,18 @@ def overload_can_never_match(signature: CallableType, other: CallableType) -> bo
     exp_signature = expand_type(
         signature, {tvar.id: erase_def_to_union_or_bound(tvar) for tvar in signature.variables}
     )
-    return is_callable_compatible(
+    if not is_callable_compatible(
         exp_signature, other, is_compat=is_more_precise, is_proper_subtype=True, ignore_return=True
-    )
+    ):
+        return False
+
+    # Erasure replaces a value-restricted type variable with a union of its values.
+    # Check the original signature too, since each call must pick a single value.
+    if any(isinstance(tvar, TypeVarType) and tvar.values for tvar in signature.variables):
+        return is_callable_compatible(
+            signature, other, is_compat=is_more_precise, is_proper_subtype=True, ignore_return=True
+        )
+    return True
 
 
 def is_more_general_arg_prefix(t: FunctionLike, s: FunctionLike) -> bool:
