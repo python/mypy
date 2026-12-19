@@ -135,7 +135,7 @@ def open(
 ) -> LZMAFile: ...
 @overload
 def open(
-    filename: StrOrBytesPath,
+    filename: _PathOrFile,
     mode: Literal["rt"],
     *,
     format: int | None = None,
@@ -148,7 +148,7 @@ def open(
 ) -> TextIOWrapper: ...
 @overload
 def open(
-    filename: StrOrBytesPath,
+    filename: _PathOrFile,
     mode: _OpenTextWritingMode,
     *,
     format: int | None = None,
