@@ -4338,7 +4338,7 @@ unimported: Unimported
 x: int
 if int():
     x = explicit
-    reveal_type(x)  # N: Revealed type is "Any"
+    reveal_type(x)  # N: Revealed type is "builtins.int"
 
 y: int
 if int():
@@ -4353,7 +4353,47 @@ if int():
 y1: int
 if int():
     y1 = unimported
+    reveal_type(y1)  # N: Revealed type is "builtins.int"
+
+[case testDeclareThenAssignExplicitAny]
+# flags: --warn-return-any
+from typing import Any
+
+def foo(): ...
+
+def one_line(x: Any) -> int:
+    y: int = x
     reveal_type(y)  # N: Revealed type is "builtins.int"
+    return y
+
+def separate_line(x: Any) -> int:
+    y: int
+    y = x
+    reveal_type(y)  # N: Revealed type is "builtins.int"
+    return y
+
+def derived_explicit_any(x: Any) -> int:
+    y: int
+    y = x.attr
+    reveal_type(y)  # N: Revealed type is "builtins.int"
+    return y
+
+def separate_line_imprecise() -> int:
+    y: int
+    y = foo()
+    reveal_type(y)  # N: Revealed type is "builtins.int"
+    return y
+
+def any_annotated_assigned_int_one_line() -> int:
+    a: Any = 1
+    reveal_type(a)  # N: Revealed type is "Any"
+    return a  # E: Returning Any from function declared to return "int"
+
+def any_annotated_assigned_int_separate_line() -> int:
+    a: Any
+    a = 1
+    reveal_type(a)  # N: Revealed type is "Any"
+    return a  # E: Returning Any from function declared to return "int"
 
 [case testNarrowingToImpreciseAnyFromUnionWithExplicit]
 from typing import Any, Union

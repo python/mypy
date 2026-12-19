@@ -500,9 +500,12 @@ class ConditionalTypeBinder:
             return
 
         p_declared = get_proper_type(declared_type)
-        if is_imprecise_any(type):
+        if is_imprecise_any(type) or is_explicit_any(type):
             # Any type requires some special casing, for both historical reasons,
             # and to optimise user experience without sacrificing correctness too much.
+            # Imprecise Any (from untyped/unimported code) and explicit Any both
+            # preserve the declared type here; other kinds such as from_error and
+            # special_form still narrow to Any.
             if isinstance(expr, RefExpr) and isinstance(expr.node, Var) and expr.node.is_inferred:
                 # First case: a local/global variable without explicit annotation,
                 # in this case we just assign Any (essentially following the SSA logic).
@@ -710,12 +713,22 @@ def collapse_variadic_union(typ: UnionType) -> Type:
     return UnionType.make_union([simplified] + other_items)
 
 
-def is_imprecise_any(tp: Type) -> bool:
-    """Is this an imprecise Any type?"""
+def _is_any_of_kind(tp: Type, kinds: tuple[int, ...]) -> bool:
+    """Is this an Any type whose underlying kind is in kinds?"""
     tp = get_proper_type(tp)
     if not isinstance(tp, AnyType):
         return False
     if tp.type_of_any == TypeOfAny.from_another_any:
         assert tp.source_any is not None
         tp = tp.source_any
-    return tp.type_of_any in IMPRECISE_ANYS
+    return tp.type_of_any in kinds
+
+
+def is_imprecise_any(tp: Type) -> bool:
+    """Is this an imprecise Any type?"""
+    return _is_any_of_kind(tp, IMPRECISE_ANYS)
+
+
+def is_explicit_any(tp: Type) -> bool:
+    """Is this an explicit Any type?"""
+    return _is_any_of_kind(tp, (TypeOfAny.explicit,))
