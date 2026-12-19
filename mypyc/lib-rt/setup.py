@@ -139,6 +139,10 @@ else:
                     "vecs/vec_i64.c",
                     "vecs/vec_i32.c",
                     "vecs/vec_i16.c",
+                    "vecs/vec_i8.c",
+                    "vecs/vec_u64.c",
+                    "vecs/vec_u32.c",
+                    "vecs/vec_u16.c",
                     "vecs/vec_u8.c",
                     "vecs/vec_float.c",
                     "vecs/vec_bool.c",
@@ -162,6 +166,12 @@ else:
                     "getargsfast.c",
                 ],
                 include_dirs=["."],
+                extra_compile_args=cflags,
+            ),
+            Extension(
+                "librt.threading",
+                ["threading/librt_threading.c"],
+                include_dirs=[".", "threading"],
                 extra_compile_args=cflags,
             ),
         ]

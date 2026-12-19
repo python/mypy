@@ -5,9 +5,16 @@ import unittest
 from mypy.test.helpers import assert_string_arrays_equal
 from mypyc.codegen.emit import Emitter, EmitterContext
 from mypyc.codegen.emitfunc import FunctionEmitterVisitor, generate_native_function
-from mypyc.common import HAVE_IMMORTAL, PLATFORM_SIZE
+from mypyc.common import PLATFORM_SIZE
 from mypyc.ir.class_ir import ClassIR
-from mypyc.ir.func_ir import FuncDecl, FuncIR, FuncSignature, RuntimeArg
+from mypyc.ir.func_ir import (
+    FUNC_CLASSMETHOD,
+    FUNC_STATICMETHOD,
+    FuncDecl,
+    FuncIR,
+    FuncSignature,
+    RuntimeArg,
+)
 from mypyc.ir.ops import (
     ERR_NEVER,
     Assign,
@@ -21,6 +28,7 @@ from mypyc.ir.ops import (
     ComparisonOp,
     CString,
     DecRef,
+    DeserMaps,
     Extend,
     GetAttr,
     GetElementPtr,
@@ -31,6 +39,7 @@ from mypyc.ir.ops import (
     LoadAddress,
     LoadLiteral,
     LoadMem,
+    MethodCall,
     Op,
     Register,
     Return,
@@ -54,8 +63,10 @@ from mypyc.ir.rtypes import (
     RVec,
     bool_rprimitive,
     c_int_rprimitive,
+    c_pointer_rprimitive,
     cstring_rprimitive,
     dict_rprimitive,
+    int16_rprimitive,
     int32_rprimitive,
     int64_rprimitive,
     int_rprimitive,
@@ -65,9 +76,14 @@ from mypyc.ir.rtypes import (
     pointer_rprimitive,
     short_int_rprimitive,
     str_rprimitive,
+    uint8_rprimitive,
+    uint16_rprimitive,
+    uint32_rprimitive,
+    uint64_rprimitive,
 )
 from mypyc.irbuild.vtable import compute_vtable
 from mypyc.namegen import NameGenerator
+from mypyc.options import TargetPython
 from mypyc.primitives.dict_ops import (
     dict_get_item_op,
     dict_new_op,
@@ -107,7 +123,15 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         self.i32_1 = add_local("i32_1", int32_rprimitive)
         self.i64 = add_local("i64", int64_rprimitive)
         self.i64_1 = add_local("i64_1", int64_rprimitive)
+        self.u8 = add_local("u8", uint8_rprimitive)
+        self.u8_1 = add_local("u8_1", uint8_rprimitive)
+        self.u16 = add_local("u16", uint16_rprimitive)
+        self.u16_1 = add_local("u16_1", uint16_rprimitive)
+        self.u32 = add_local("u32", uint32_rprimitive)
+        self.u32_1 = add_local("u32_1", uint32_rprimitive)
         self.ptr = add_local("ptr", pointer_rprimitive)
+        self.i16 = add_local("i16", int16_rprimitive)
+        self.u64 = add_local("u64", uint64_rprimitive)
         self.t = add_local("t", RTuple([int_rprimitive, bool_rprimitive]))
         self.tt = add_local(
             "tt", RTuple([RTuple([int_rprimitive, bool_rprimitive]), bool_rprimitive])
@@ -121,6 +145,7 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         ir.attributes = {
             "x": bool_rprimitive,
             "y": int_rprimitive,
+            "o": object_rprimitive,
             "i1": int64_rprimitive,
             "i2": int32_rprimitive,
             "t": RTuple([object_rprimitive, object_rprimitive]),
@@ -137,6 +162,16 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         self.st = add_local("st", self.struct_type)
 
         self.context = EmitterContext(NameGenerator([["mod"]]), True)
+
+    def use_free_threaded_target(self) -> None:
+        self.context = EmitterContext(
+            NameGenerator([["mod"]]), True, target_python=TargetPython((3, 14), True)
+        )
+
+    def use_gil_target(self) -> None:
+        self.context = EmitterContext(
+            NameGenerator([["mod"]]), True, target_python=TargetPython((3, 14), False)
+        )
 
     def test_goto(self) -> None:
         self.assert_emit(Goto(BasicBlock(2)), "goto CPyL2;")
@@ -297,6 +332,48 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         )
         self.assert_emit(
             Call(decl, [self.m, self.k], 55), "cpy_r_r0 = CPyDef_myfn(cpy_r_m, cpy_r_k);"
+        )
+
+    def test_final_method_calls_bypass_vtable(self) -> None:
+        assert isinstance(self.r.type, RInstance)
+        cl = self.r.type.class_ir
+        cl.allow_interpreted_subclasses = True
+        sig = FuncSignature(
+            [RuntimeArg("self", self.r.type), RuntimeArg("n", int_rprimitive)], int_rprimitive
+        )
+        final_decl = FuncDecl("final_method", "A", "mod", sig, is_final=True)
+        cl.method_decls["final_method"] = final_decl
+        assert FuncDecl.deserialize(final_decl.serialize(), DeserMaps({"mod.A": cl}, {})).is_final
+        assert cl.is_method_final("final_method")
+        self.assert_emit(
+            MethodCall(self.r, "final_method", [self.n]),
+            "cpy_r_r0 = CPyDef_A___final_method(cpy_r_r, cpy_r_n);",
+        )
+
+        cl.method_decls["final_class_method"] = FuncDecl(
+            "final_class_method", "A", "mod", sig, FUNC_CLASSMETHOD, is_final=True
+        )
+        self.assert_emit(
+            MethodCall(self.r, "final_class_method", [self.n]),
+            "cpy_r_r0 = CPyDef_A___final_class_method((PyObject *)Py_TYPE(cpy_r_r), cpy_r_n);",
+        )
+
+        static_sig = FuncSignature([RuntimeArg("n", int_rprimitive)], int_rprimitive)
+        cl.method_decls["final_static_method"] = FuncDecl(
+            "final_static_method", "A", "mod", static_sig, FUNC_STATICMETHOD, is_final=True
+        )
+        self.assert_emit(
+            MethodCall(self.r, "final_static_method", [self.n]),
+            "cpy_r_r0 = CPyDef_A___final_static_method(cpy_r_n);",
+        )
+
+        cl.method_decls["virtual_method"] = FuncDecl("virtual_method", "A", "mod", sig)
+        cl.vtable = {"virtual_method": 0}
+        assert not cl.is_method_final("virtual_method")
+        self.assert_emit(
+            MethodCall(self.r, "virtual_method", [self.n]),
+            "cpy_r_r0 = CPY_GET_METHOD(cpy_r_r, CPyType_A, 0, mod___AObject, "
+            "CPyTagged (*)(PyObject *, CPyTagged))(cpy_r_r, cpy_r_n); /* virtual_method */",
         )
 
     def test_inc_ref(self) -> None:
@@ -466,6 +543,7 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         )
 
     def test_get_attr(self) -> None:
+        self.use_gil_target()
         self.assert_emit(
             GetAttr(self.r, "y", 1),
             """cpy_r_r0 = ((mod___AObject *)cpy_r_r)->_y;
@@ -475,6 +553,37 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
                    CPyTagged_INCREF(cpy_r_r0);
                }
             """,
+        )
+
+    def test_get_attr_int_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        self.assert_emit(
+            GetAttr(self.r, "y", 1),
+            """\
+            cpy_r_r0 = CPyTagged_GetAttr((PyObject *)cpy_r_r, &((mod___AObject *)cpy_r_r)->_y);
+            if (unlikely(cpy_r_r0 == CPY_INT_TAG)) {
+                PyErr_SetString(PyExc_AttributeError, "attribute 'y' of 'A' undefined");
+            }
+            """,
+        )
+
+    def test_get_attr_int_merged_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        op = GetAttr(self.r, "y", 1)
+        branch = Branch(op, BasicBlock(8), BasicBlock(9), Branch.IS_ERROR)
+        branch.traceback_entry = ("foobar", 123)
+        self.assert_emit(
+            op,
+            """\
+            cpy_r_r0 = CPyTagged_GetAttr((PyObject *)cpy_r_r, &((mod___AObject *)cpy_r_r)->_y);
+            if (unlikely(cpy_r_r0 == CPY_INT_TAG)) {
+                CPy_AttributeError("prog.py", "foobar", "A", "y", 123, CPyStatic_prog___globals);
+                goto CPyL8;
+            }
+            goto CPyL9;
+            """,
+            next_branch=branch,
+            skip_next=True,
         )
 
     def test_get_attr_non_refcounted(self) -> None:
@@ -487,7 +596,20 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             """,
         )
 
+    def test_get_attr_ref_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        self.assert_emit(
+            GetAttr(self.r, "o", 1),
+            """\
+            cpy_r_r0 = CPy_GetAttrRef((PyObject *)cpy_r_r, (PyObject **)&((mod___AObject *)cpy_r_r)->_o);
+            if (unlikely(cpy_r_r0 == NULL)) {
+                PyErr_SetString(PyExc_AttributeError, "attribute 'o' of 'A' undefined");
+            }
+            """,
+        )
+
     def test_get_attr_merged(self) -> None:
+        self.use_gil_target()
         op = GetAttr(self.r, "y", 1)
         branch = Branch(op, BasicBlock(8), BasicBlock(9), Branch.IS_ERROR)
         branch.traceback_entry = ("foobar", 123)
@@ -506,7 +628,8 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             skip_next=True,
         )
 
-    def test_get_attr_with_bitmap(self) -> None:
+    def test_get_attr_with_bitmap_gil(self) -> None:
+        self.use_gil_target()
         self.assert_emit(
             GetAttr(self.r, "i1", 1),
             """cpy_r_r0 = ((mod___AObject *)cpy_r_r)->_i1;
@@ -516,18 +639,123 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             """,
         )
 
-    def test_get_attr_nullable_with_tuple(self) -> None:
+    def test_get_attr_with_bitmap_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        bitmap = "_Py_atomic_load_uint32(&((mod___AObject *)cpy_r_r)->bitmap)"
         self.assert_emit(
-            GetAttr(self.r, "t", 1, allow_error_value=True),
+            GetAttr(self.r, "i1", 1),
+            f"""cpy_r_r0 = ((mod___AObject *)cpy_r_r)->_i1;
+               if (unlikely(cpy_r_r0 == -113) && !({bitmap} & 1)) {{
+                   PyErr_SetString(PyExc_AttributeError, "attribute 'i1' of 'A' undefined");
+               }}
+            """,
+        )
+
+    def test_get_attr_nullable_with_tuple_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        expected = """char __tmp1 = 0;
+            Py_BEGIN_CRITICAL_SECTION(cpy_r_r);
+            cpy_r_r0 = ((mod___AObject *)cpy_r_r)->_t;
+            if (cpy_r_r0.f0 == NULL) {
+                __tmp1 = 1;
+            }
+            if (!__tmp1) {
+                CPy_INCREF(cpy_r_r0.f0);
+                CPy_INCREF(cpy_r_r0.f1);
+            }
+            Py_END_CRITICAL_SECTION();
+        """
+        self.assert_emit(GetAttr(self.r, "t", 1, allow_error_value=True), expected)
+
+    def test_get_tuple_attr_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        self.assert_emit(
+            GetAttr(self.r, "t", 1),
+            """char __tmp1 = 0;
+                Py_BEGIN_CRITICAL_SECTION(cpy_r_r);
+                cpy_r_r0 = ((mod___AObject *)cpy_r_r)->_t;
+                if (cpy_r_r0.f0 == NULL) {
+                    __tmp1 = 1;
+                }
+                if (!__tmp1) {
+                    CPy_INCREF(cpy_r_r0.f0);
+                    CPy_INCREF(cpy_r_r0.f1);
+                }
+                Py_END_CRITICAL_SECTION();
+                if (unlikely(__tmp1)) {
+                    PyErr_SetString(PyExc_AttributeError, "attribute 't' of 'A' undefined");
+                }
+            """,
+        )
+
+    def test_get_tuple_attr_final_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        assert isinstance(self.r.type, RInstance)
+        self.r.type.class_ir.final_attributes.add("t")
+        self.assert_emit(
+            GetAttr(self.r, "t", 1),
             """cpy_r_r0 = ((mod___AObject *)cpy_r_r)->_t;
-               if (cpy_r_r0.f0 != NULL) {
-                   CPy_INCREF(cpy_r_r0.f0);
-                   CPy_INCREF(cpy_r_r0.f1);
-               }
+                if (unlikely(cpy_r_r0.f0 == NULL)) {
+                    PyErr_SetString(PyExc_AttributeError, "attribute 't' of 'A' undefined");
+                } else {
+                    CPy_INCREF(cpy_r_r0.f0);
+                    CPy_INCREF(cpy_r_r0.f1);
+                }
+            """,
+        )
+
+    def test_set_tuple_attr_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        assert isinstance(self.r.type, RInstance)
+        src = Register(self.r.type.class_ir.attributes["t"], "tuple")
+        self.registers.append(src)
+        self.assert_emit(
+            SetAttr(self.r, "t", src, 1),
+            """tuple_T2OO __tmp1;
+                Py_BEGIN_CRITICAL_SECTION(cpy_r_r);
+                __tmp1 = ((mod___AObject *)cpy_r_r)->_t;
+                ((mod___AObject *)cpy_r_r)->_t = cpy_r_tuple;
+                Py_END_CRITICAL_SECTION();
+                if (__tmp1.f0 != NULL) {
+                    CPy_DECREF(__tmp1.f0);
+                    CPy_DECREF(__tmp1.f1);
+                }
+                cpy_r_r0 = 1;
+            """,
+        )
+
+    def test_tuple_attr_initializer_store_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        assert isinstance(self.r.type, RInstance)
+        src = Register(self.r.type.class_ir.attributes["t"], "tuple")
+        self.registers.append(src)
+        op = SetAttr(self.r, "t", src, 1)
+        op.is_init = True
+        # Lock even an initializer store, but preserve its ownership transfer:
+        # no incref of the source and no decref of a previous field value.
+        self.assert_emit(
+            op,
+            """Py_BEGIN_CRITICAL_SECTION(cpy_r_r);
+                ((mod___AObject *)cpy_r_r)->_t = cpy_r_tuple;
+                Py_END_CRITICAL_SECTION();
+                cpy_r_r0 = 1;
+            """,
+        )
+        cl = self.r.type.class_ir
+        cl.has_private_generator_frame = True
+        cl.has_running_flag = True
+        cl.needs_getseters = False
+        cl.is_generated = True
+        # Private generator frames remain protected by their running flag.
+        self.assert_emit(
+            op,
+            """((mod___AObject *)cpy_r_r)->_t = cpy_r_tuple;
+                cpy_r_r0 = 1;
             """,
         )
 
     def test_set_attr(self) -> None:
+        self.use_gil_target()
         self.assert_emit(
             SetAttr(self.r, "y", self.m, 1),
             """if (((mod___AObject *)cpy_r_r)->_y != CPY_INT_TAG) {
@@ -538,6 +766,32 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             """,
         )
 
+    def test_set_attr_ref_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        self.assert_emit(
+            SetAttr(self.r, "o", self.o, 1),
+            """\
+            CPy_SetAttrRef((PyObject *)cpy_r_r, (PyObject **)&((mod___AObject *)cpy_r_r)->_o, cpy_r_o);
+            cpy_r_r0 = 1;
+            """,
+        )
+
+    def test_set_attr_int_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        self.assert_emit(
+            SetAttr(self.r, "y", self.m, 1),
+            """\
+            CPyTagged_SetAttr((PyObject *)cpy_r_r, &((mod___AObject *)cpy_r_r)->_y, cpy_r_m);
+            cpy_r_r0 = 1;
+            """,
+        )
+
+    def test_set_attr_int_init_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        op = SetAttr(self.r, "y", self.m, 1)
+        op.mark_as_initializer()
+        self.assert_emit(op, "CPyTagged_InitAttr(&((mod___AObject *)cpy_r_r)->_y, cpy_r_m);")
+
     def test_set_attr_non_refcounted(self) -> None:
         self.assert_emit(
             SetAttr(self.r, "x", self.b, 1),
@@ -547,6 +801,7 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         )
 
     def test_set_attr_no_error(self) -> None:
+        self.use_gil_target()
         op = SetAttr(self.r, "y", self.m, 1)
         op.error_kind = ERR_NEVER
         self.assert_emit(
@@ -567,7 +822,8 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             """,
         )
 
-    def test_set_attr_with_bitmap(self) -> None:
+    def test_set_attr_with_bitmap_gil(self) -> None:
+        self.use_gil_target()
         # For some rtypes the error value overlaps a valid value, so we need
         # to use a separate bitmap to track defined attributes.
         self.assert_emit(
@@ -589,13 +845,51 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             """,
         )
 
-    def test_set_attr_init_with_bitmap(self) -> None:
+    def test_set_attr_with_bitmap_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        # For some rtypes the error value overlaps a valid value, so we need
+        # to use a separate bitmap to track defined attributes.
+        self.assert_emit(
+            SetAttr(self.r, "i1", self.i64, 1),
+            """if (unlikely(cpy_r_i64 == -113)) {
+                   _Py_atomic_or_uint32(&((mod___AObject *)cpy_r_r)->bitmap, 1);
+               }
+               ((mod___AObject *)cpy_r_r)->_i1 = cpy_r_i64;
+               cpy_r_r0 = 1;
+            """,
+        )
+        self.assert_emit(
+            SetAttr(self.r, "i2", self.i32, 1),
+            """if (unlikely(cpy_r_i32 == -113)) {
+                   _Py_atomic_or_uint32(&((mod___AObject *)cpy_r_r)->bitmap, 2);
+               }
+               ((mod___AObject *)cpy_r_r)->_i2 = cpy_r_i32;
+               cpy_r_r0 = 1;
+            """,
+        )
+
+    def test_set_attr_init_with_bitmap_gil(self) -> None:
+        self.use_gil_target()
         op = SetAttr(self.r, "i1", self.i64, 1)
         op.is_init = True
         self.assert_emit(
             op,
             """if (unlikely(cpy_r_i64 == -113)) {
                    ((mod___AObject *)cpy_r_r)->bitmap |= 1;
+               }
+               ((mod___AObject *)cpy_r_r)->_i1 = cpy_r_i64;
+               cpy_r_r0 = 1;
+            """,
+        )
+
+    def test_set_attr_init_with_bitmap_free_threaded(self) -> None:
+        self.use_free_threaded_target()
+        op = SetAttr(self.r, "i1", self.i64, 1)
+        op.is_init = True
+        self.assert_emit(
+            op,
+            """if (unlikely(cpy_r_i64 == -113)) {
+                   _Py_atomic_or_uint32(&((mod___AObject *)cpy_r_r)->bitmap, 1);
                }
                ((mod___AObject *)cpy_r_r)->_i1 = cpy_r_i64;
                cpy_r_r0 = 1;
@@ -709,6 +1003,179 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             """cpy_r_r0 = cpy_r_i64 >> cpy_r_i64_1;""",
         )
 
+    def test_int_op_narrow_unsigned(self) -> None:
+        # Unsigned types narrower than int would be promoted to signed int in C,
+        # and e.g. u16 * u16 could overflow int (undefined behavior), so calculate
+        # using an unsigned type that is at least as wide as int
+        self.assert_emit(
+            IntOp(uint16_rprimitive, self.u16, self.u16_1, IntOp.MUL, 1),
+            """cpy_r_r0 = (uint16_t)((uint32_t)cpy_r_u16 * (uint32_t)cpy_r_u16_1);""",
+        )
+        self.assert_emit(
+            IntOp(uint16_rprimitive, self.u16, self.u16_1, IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = (uint16_t)cpy_r_u16_1 < 16 ? (uint16_t)((uint32_t)cpy_r_u16 << cpy_r_u16_1) : 0;""",
+        )
+        self.assert_emit(
+            IntOp(uint8_rprimitive, self.u8, self.u8_1, IntOp.MUL, 1),
+            """cpy_r_r0 = (uint8_t)((uint32_t)cpy_r_u8 * (uint32_t)cpy_r_u8_1);""",
+        )
+        self.assert_emit(
+            IntOp(uint16_rprimitive, self.u16, self.u16_1, IntOp.ADD, 1),
+            """cpy_r_r0 = (uint16_t)((uint32_t)cpy_r_u16 + (uint32_t)cpy_r_u16_1);""",
+        )
+        self.assert_emit(
+            IntOp(uint32_rprimitive, self.u32, self.u32_1, IntOp.MUL, 1),
+            """cpy_r_r0 = cpy_r_u32 * cpy_r_u32_1;""",
+        )
+
+    def test_int_op_native_int_shift(self) -> None:
+        # Signed left shift is calculated using an unsigned type, so that it wraps around
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, Integer(3, int64_rprimitive), IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = (int64_t)((uint64_t)cpy_r_i64 << 3);""",
+        )
+        # Narrow types are promoted to (signed) int in C
+        self.assert_emit(
+            IntOp(int16_rprimitive, self.i16, Integer(3, int16_rprimitive), IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = (int16_t)((uint32_t)cpy_r_i16 << 3);""",
+        )
+        # A count that is negative or at least the bit width gives 0, or -1 for a right
+        # shift of a negative value
+        self.assert_emit(
+            IntOp(uint32_rprimitive, self.u32, self.u32_1, IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = (uint32_t)cpy_r_u32_1 < 32 ? cpy_r_u32 << cpy_r_u32_1 : 0;""",
+        )
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, self.i64_1, IntOp.RIGHT_SHIFT, 1),
+            """cpy_r_r0 = cpy_r_i64 >> ((uint64_t)cpy_r_i64_1 < 64 ? cpy_r_i64_1 : 63);""",
+        )
+        self.assert_emit(
+            IntOp(uint8_rprimitive, self.u8, self.u8_1, IntOp.RIGHT_SHIFT, 1),
+            """cpy_r_r0 = (uint8_t)cpy_r_u8_1 < 8 ? cpy_r_u8 >> cpy_r_u8_1 : 0;""",
+        )
+        # Constant count out of range
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, Integer(-1, int64_rprimitive), IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = 0;""",
+        )
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, Integer(64, int64_rprimitive), IntOp.RIGHT_SHIFT, 1),
+            """cpy_r_r0 = cpy_r_i64 >> 63;""",
+        )
+        # When untagging, the tagged operand is unsigned in C, but the shift must be signed
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.n, Integer(1, int64_rprimitive), IntOp.RIGHT_SHIFT, 1),
+            """cpy_r_r0 = (Py_ssize_t)cpy_r_n >> 1;""",
+        )
+        # Internal shifts of tagged values have counts that are known to be valid
+        self.assert_emit(
+            IntOp(short_int_rprimitive, self.s1, self.s2, IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = cpy_r_s1 << cpy_r_s2;""",
+        )
+
+    def test_int_op_wraps_around(self) -> None:
+        # Signed overflow is undefined behavior in C, so signed arithmetic is calculated
+        # using unsigned types
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, self.i64_1, IntOp.ADD, 1),
+            """cpy_r_r0 = (int64_t)((uint64_t)cpy_r_i64 + (uint64_t)cpy_r_i64_1);""",
+        )
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, self.i64_1, IntOp.SUB, 1),
+            """cpy_r_r0 = (int64_t)((uint64_t)cpy_r_i64 - (uint64_t)cpy_r_i64_1);""",
+        )
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, self.i64_1, IntOp.MUL, 1),
+            """cpy_r_r0 = (int64_t)((uint64_t)cpy_r_i64 * (uint64_t)cpy_r_i64_1);""",
+        )
+        self.assert_emit(
+            IntOp(int32_rprimitive, self.i32, self.i32_1, IntOp.ADD, 1),
+            """cpy_r_r0 = (int32_t)((uint32_t)cpy_r_i32 + (uint32_t)cpy_r_i32_1);""",
+        )
+        # Narrow types are promoted to (signed) int in C
+        self.assert_emit(
+            IntOp(int16_rprimitive, self.i16, self.i16, IntOp.MUL, 1),
+            """cpy_r_r0 = (int16_t)((uint32_t)cpy_r_i16 * (uint32_t)cpy_r_i16);""",
+        )
+        # Constant operands
+        self.assert_emit(
+            IntOp(int64_rprimitive, Integer(0, int64_rprimitive), self.i64, IntOp.SUB, 1),
+            """cpy_r_r0 = (int64_t)((uint64_t)0 - (uint64_t)cpy_r_i64);""",
+        )
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, Integer(-(1 << 63), int64_rprimitive), IntOp.ADD, 1),
+            """cpy_r_r0 = (int64_t)((uint64_t)cpy_r_i64 + (uint64_t)(-9223372036854775807LL - 1));""",
+        )
+        # Pointer arithmetic with a signed offset
+        self.assert_emit(
+            IntOp(pointer_rprimitive, self.ptr, self.i64, IntOp.ADD, 1),
+            """cpy_r_r0 = (CPyPtr)((uint64_t)cpy_r_ptr + (uint64_t)cpy_r_i64);""",
+        )
+
+    def test_int_op_unsigned_no_cast(self) -> None:
+        # Unsigned arithmetic already wraps around in C
+        self.assert_emit(
+            IntOp(pointer_rprimitive, self.ptr, self.ptr, IntOp.ADD, 1),
+            """cpy_r_r0 = cpy_r_ptr + cpy_r_ptr;""",
+        )
+        self.assert_emit(
+            IntOp(short_int_rprimitive, self.s1, self.s2, IntOp.ADD, 1),
+            """cpy_r_r0 = cpy_r_s1 + cpy_r_s2;""",
+        )
+
+    def test_int_op_constant_operand(self) -> None:
+        # A C integer literal has type int or long long, which can be narrower or wider than
+        # the type of the operation, so a constant operand is converted to the result type
+        self.assert_emit(
+            IntOp(uint64_rprimitive, Integer(3, uint64_rprimitive), self.u64, IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = (uint64_t)cpy_r_u64 < 64 ? (uint64_t)3 << cpy_r_u64 : 0;""",
+        )
+        self.assert_emit(
+            IntOp(uint32_rprimitive, Integer(3, uint32_rprimitive), self.u32, IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = (uint32_t)cpy_r_u32 < 32 ? (uint32_t)3 << cpy_r_u32 : 0;""",
+        )
+        self.assert_emit(
+            IntOp(int64_rprimitive, Integer(5, int64_rprimitive), self.i64, IntOp.RIGHT_SHIFT, 1),
+            """cpy_r_r0 = (int64_t)5 >> ((uint64_t)cpy_r_i64 < 64 ? cpy_r_i64 : 63);""",
+        )
+        self.assert_emit(
+            IntOp(
+                uint64_rprimitive, Integer(5, uint64_rprimitive), self.u64, IntOp.RIGHT_SHIFT, 1
+            ),
+            """cpy_r_r0 = (uint64_t)cpy_r_u64 < 64 ? (uint64_t)5 >> cpy_r_u64 : 0;""",
+        )
+        self.assert_emit(
+            IntOp(
+                uint32_rprimitive, self.u32, Integer(4000000000, uint32_rprimitive), IntOp.MUL, 1
+            ),
+            """cpy_r_r0 = cpy_r_u32 * (uint32_t)4000000000LL;""",
+        )
+        self.assert_emit(
+            IntOp(
+                uint32_rprimitive, Integer(4000000000, uint32_rprimitive), self.u32, IntOp.MUL, 1
+            ),
+            """cpy_r_r0 = (uint32_t)4000000000LL * cpy_r_u32;""",
+        )
+        # A cast to an unsigned type is already used for signed left shifts
+        self.assert_emit(
+            IntOp(int64_rprimitive, Integer(3, int64_rprimitive), self.i64, IntOp.LEFT_SHIFT, 1),
+            """cpy_r_r0 = (uint64_t)cpy_r_i64 < 64 ? (int64_t)((uint64_t)3 << cpy_r_i64) : 0;""",
+        )
+
+    def test_int_op_no_overflow(self) -> None:
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, self.i64_1, IntOp.ADD, 1, no_overflow=True),
+            """cpy_r_r0 = cpy_r_i64 + cpy_r_i64_1;""",
+        )
+        self.assert_emit(
+            IntOp(int64_rprimitive, self.i64, self.i64_1, IntOp.SUB, 1, no_overflow=True),
+            """cpy_r_r0 = cpy_r_i64 - cpy_r_i64_1;""",
+        )
+        self.assert_emit(
+            IntOp(int32_rprimitive, self.i32, self.i32_1, IntOp.MUL, 1, no_overflow=True),
+            """cpy_r_r0 = cpy_r_i32 * cpy_r_i32_1;""",
+        )
+
     def test_comparison_op(self) -> None:
         # signed
         self.assert_emit(
@@ -789,6 +1256,12 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
             """cpy_r_r0 = (PyObject *)&PyDict_Type;""",
         )
 
+    def test_load_address_of_wrapper(self) -> None:
+        decl = FuncDecl("myfn", None, "mod", FuncSignature([], int_rprimitive))
+        self.assert_emit(
+            LoadAddress(c_pointer_rprimitive, decl), """cpy_r_r0 = (void *)CPyPy_myfn;"""
+        )
+
     def test_assign_multi(self) -> None:
         t = RArray(object_rprimitive, 2)
         a = Register(t, "a")
@@ -798,21 +1271,22 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         )
 
     def test_long_unsigned(self) -> None:
-        a = Register(int64_rprimitive, "a")
         self.assert_emit(
-            Assign(a, Integer(1 << 31, int64_rprimitive)), """cpy_r_a = 2147483648LL;"""
+            Assign(self.i64, Integer(1 << 31, int64_rprimitive)), """cpy_r_i64 = 2147483648LL;"""
         )
         self.assert_emit(
-            Assign(a, Integer((1 << 31) - 1, int64_rprimitive)), """cpy_r_a = 2147483647;"""
+            Assign(self.i64, Integer((1 << 31) - 1, int64_rprimitive)),
+            """cpy_r_i64 = 2147483647;""",
         )
 
     def test_long_signed(self) -> None:
-        a = Register(int64_rprimitive, "a")
         self.assert_emit(
-            Assign(a, Integer(-(1 << 31) + 1, int64_rprimitive)), """cpy_r_a = -2147483647;"""
+            Assign(self.i64, Integer(-(1 << 31) + 1, int64_rprimitive)),
+            """cpy_r_i64 = -2147483647;""",
         )
         self.assert_emit(
-            Assign(a, Integer(-(1 << 31), int64_rprimitive)), """cpy_r_a = -2147483648LL;"""
+            Assign(self.i64, Integer(-(1 << 31), int64_rprimitive)),
+            """cpy_r_i64 = -2147483648LL;""",
         )
 
     def test_cast_and_branch_merge(self) -> None:
@@ -912,10 +1386,11 @@ else {
         )
 
     def test_extend(self) -> None:
-        a = Register(int32_rprimitive, "a")
-        self.assert_emit(Extend(a, int64_rprimitive, signed=True), """cpy_r_r0 = cpy_r_a;""")
         self.assert_emit(
-            Extend(a, int64_rprimitive, signed=False), """cpy_r_r0 = (uint32_t)cpy_r_a;"""
+            Extend(self.i32, int64_rprimitive, signed=True), """cpy_r_r0 = cpy_r_i32;"""
+        )
+        self.assert_emit(
+            Extend(self.i32, int64_rprimitive, signed=False), """cpy_r_r0 = (uint32_t)cpy_r_i32;"""
         )
         if PLATFORM_SIZE == 4:
             self.assert_emit(
@@ -926,23 +1401,33 @@ else {
                 Extend(self.n, int64_rprimitive, signed=False), """cpy_r_r0 = cpy_r_n;"""
             )
         if PLATFORM_SIZE == 8:
-            self.assert_emit(Extend(a, int_rprimitive, signed=True), """cpy_r_r0 = cpy_r_a;""")
             self.assert_emit(
-                Extend(a, int_rprimitive, signed=False), """cpy_r_r0 = (uint32_t)cpy_r_a;"""
+                Extend(self.i32, int_rprimitive, signed=True), """cpy_r_r0 = cpy_r_i32;"""
+            )
+            self.assert_emit(
+                Extend(self.i32, int_rprimitive, signed=False),
+                """cpy_r_r0 = (uint32_t)cpy_r_i32;""",
             )
 
     def test_inc_ref_none(self) -> None:
         b = Box(self.none)
-        self.assert_emit([b, IncRef(b)], "" if HAVE_IMMORTAL else "CPy_INCREF(cpy_r_r0);")
+        self.assert_emit(
+            [b, IncRef(b)], "" if TargetPython.host().have_immortal else "CPy_INCREF(cpy_r_r0);"
+        )
 
     def test_inc_ref_bool(self) -> None:
         b = Box(self.b)
-        self.assert_emit([b, IncRef(b)], "" if HAVE_IMMORTAL else "CPy_INCREF(cpy_r_r0);")
+        self.assert_emit(
+            [b, IncRef(b)], "" if TargetPython.host().have_immortal else "CPy_INCREF(cpy_r_r0);"
+        )
 
     def test_inc_ref_int_literal(self) -> None:
         for x in -5, 0, 1, 5, 255, 256:
             b = LoadLiteral(x, object_rprimitive)
-            self.assert_emit([b, IncRef(b)], "" if HAVE_IMMORTAL else "CPy_INCREF(cpy_r_r0);")
+            self.assert_emit(
+                [b, IncRef(b)],
+                "" if TargetPython.host().have_immortal else "CPy_INCREF(cpy_r_r0);",
+            )
         for x in -1123355, -6, 257, 123235345:
             b = LoadLiteral(x, object_rprimitive)
             self.assert_emit([b, IncRef(b)], "CPy_INCREF(cpy_r_r0);")

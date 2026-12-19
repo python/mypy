@@ -31,36 +31,24 @@ jobs:
         include:
         # Make sure to run mypyc compiled unit tests for both
         # the oldest and newest supported Python versions
-        - name: Test suite with py310-ubuntu, mypyc-compiled
-          python: '3.10'
-          os: ubuntu-24.04-arm
-          toxenv: py
-          tox_extra_args: "-n 4"
-          test_mypyc: true
-        - name: Test suite with py311-ubuntu
+        - name: Test suite with py311-ubuntu, mypyc-compiled
           python: '3.11'
           os: ubuntu-24.04-arm
           toxenv: py
           tox_extra_args: "-n 4"
+          test_mypyc: true
         - name: Test suite with py312-ubuntu
           python: '3.12'
           os: ubuntu-24.04-arm
           toxenv: py
           tox_extra_args: "-n 4"
-        - name: Test suite with py313-ubuntu, mypyc-compiled
+        - name: Test suite with py313-ubuntu
           python: '3.13'
           os: ubuntu-24.04-arm
           toxenv: py
           tox_extra_args: "-n 4"
-          test_mypyc: true
         - name: Test suite with py314-ubuntu, mypyc-compiled
           python: '3.14'
-          os: ubuntu-24.04-arm
-          toxenv: py
-          tox_extra_args: "-n 4"
-          test_mypyc: true
-        - name: Test suite with py315-ubuntu, mypyc-compiled
-          python: '3.15'
           os: ubuntu-24.04-arm
           toxenv: py
           tox_extra_args: "-n 4"
@@ -71,6 +59,24 @@ jobs:
           toxenv: py
           tox_extra_args: "-n 4"
           test_mypyc: true
+        - name: Test suite with py315-ubuntu, mypyc-compiled
+          python: '3.15'
+          os: ubuntu-24.04-arm
+          toxenv: py
+          tox_extra_args: "-n 4"
+          test_mypyc: true
+        - name: Test suite with py315t-ubuntu, mypyc-compiled
+          python: '3.15t'
+          os: ubuntu-24.04-arm
+          toxenv: py
+          tox_extra_args: "-n 4"
+          test_mypyc: true
+        - name: Selected tests for py316-ubuntu, alpha
+          python: '3.16.0-alpha.3'
+          os: ubuntu-24.04-arm
+          toxenv: py
+          # Only run selected tests while in alpha
+          tox_extra_args: "-n 4 mypy/test/testcheck.py::TypeCheckSuite::check-python316.test"
         - name: Test suite with py314-windows-64
           python: '3.14'
           os: windows-latest
@@ -85,14 +91,14 @@ jobs:
         #   # allow_failure: true
         #   test_mypyc: true
 
-        - name: mypyc runtime tests with py313-macos
-          python: '3.13'
+        - name: mypyc runtime tests with py314-macos
+          python: '3.14'
           os: macos-latest
           toxenv: py
           tox_extra_args: "-n 3 mypyc/test/test_run.py mypyc/test/test_external.py"
 
-        - name: mypyc runtime tests with py310-ubuntu
-          python: '3.10'
+        - name: mypyc runtime tests with py311-ubuntu
+          python: '3.11'
           os: ubuntu-latest
           toxenv: py
           tox_extra_args: "-n 3 mypyc/test/test_run.py mypyc/test/test_external.py"
@@ -124,12 +130,12 @@ jobs:
           toxenv: py
           tox_extra_args: "-n 2 --mypy-num-workers=2 mypy/test/testcheck.py -k 'incremental or modules or classes'"
 
-        - name: Type check our own code (py310-ubuntu)
-          python: '3.10'
+        - name: Type check our own code (py311-ubuntu)
+          python: '3.11'
           os: ubuntu-latest
           toxenv: type
-        - name: Type check our own code (py310-windows-64)
-          python: '3.10'
+        - name: Type check our own code (py311-windows-64)
+          python: '3.11'
           os: windows-latest
           toxenv: type
 
@@ -137,7 +143,7 @@ jobs:
           # but it's useful to run them with tox too,
           # to ensure the tox env works as expected
         - name: Formatting and code style with Black + ruff
-          python: '3.10'
+          python: '3.11'
           os: ubuntu-latest
           toxenv: lint
 
@@ -160,7 +166,7 @@ jobs:
       PYTEST_ADDOPTS: --color=yes
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         persist-credentials: false
 
@@ -198,7 +204,7 @@ jobs:
           sudo ln -s /opt/pythondev/bin/python3 /opt/pythondev/bin/python
           sudo ln -s /opt/pythondev/bin/pip3 /opt/pythondev/bin/pip
           echo "/opt/pythondev/bin" >> $GITHUB_PATH
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       if: ${{ !(matrix.debug_build || endsWith(matrix.python, '-dev')) }}
       with:
         python-version: ${{ matrix.python }}
@@ -253,7 +259,7 @@ jobs:
       CXX: i686-linux-gnu-g++
       CC: i686-linux-gnu-gcc
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Install 32-bit build dependencies
@@ -273,9 +279,9 @@ jobs:
             liblzma-dev:i386 \
             uuid-dev:i386
       - name: Compile, install, and activate 32-bit Python
-        uses: gabrielfalcao/pyenv-action@v13
+        uses: gabrielfalcao/pyenv-action@a1fc55906be92612782934c70e3985b940bd0165 # v18
         with:
-          default: 3.11.1
+          default: 3.11.11
           command: python -c "import platform; print(f'{platform.architecture()=} {platform.machine()=}');"
       - name: Install tox
         run: pip install tox==4.53.1

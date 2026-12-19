@@ -16,6 +16,7 @@ from mypy.nodes import (
     ArgKind,
     Context,
     Expression,
+    FuncBase,
     FuncItem,
     LambdaExpr,
     MypyFile,
@@ -28,6 +29,7 @@ from mypy.nodes import (
 from mypy.plugin import CheckerPluginInterface, Plugin
 from mypy.types import (
     CallableType,
+    FunctionLike,
     Instance,
     LiteralValue,
     Overloaded,
@@ -150,6 +152,10 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
         raise NotImplementedError
 
     @abstractmethod
+    def function_type(self, func: FuncBase) -> FunctionLike:
+        raise NotImplementedError
+
+    @abstractmethod
     def lookup_typeinfo(self, fullname: str) -> TypeInfo:
         raise NotImplementedError
 
@@ -254,7 +260,7 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
         operand_types: list[Type],
         expr_indices: list[int],
         narrowable_indices: AbstractSet[int],
-    ) -> tuple[dict[Expression, Type] | None, dict[Expression, Type] | None]:
+    ) -> tuple[dict[Expression, Type], dict[Expression, Type]]:
         raise NotImplementedError
 
     @abstractmethod

@@ -6,19 +6,14 @@ import glob as fileglob
 import os
 import re
 import sys
-from io import StringIO
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
-
+import tomllib
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
-from typing import Any, Final, TextIO, TypeAlias
-from typing_extensions import Never
+from io import StringIO
+from typing import Any, Final, Never, TextIO, TypeAlias
 
 from mypy import defaults
 from mypy.options import PER_MODULE_OPTIONS, Options
+from mypy.util import get_available_threads
 
 _CONFIG_VALUE_TYPES: TypeAlias = (
     str | bool | int | float | dict[str, str] | list[str] | tuple[int, int]
@@ -56,6 +51,19 @@ def parse_version(v: str | float) -> tuple[int, int]:
             f"Python major version '{major}' out of range (must be 3)"
         )
     return major, minor
+
+
+def parse_num_workers(v: str | int) -> int:
+    value = v.strip() if isinstance(v, str) else v
+    if value == "auto":
+        return min(defaults.MAX_AUTO_WORKERS, get_available_threads())
+
+    try:
+        return int(value)
+    except (TypeError, ValueError) as err:
+        raise argparse.ArgumentTypeError(
+            f"Invalid number of workers '{v}' (expected an integer or 'auto')"
+        ) from err
 
 
 def try_split(v: str | Sequence[str] | object, split_regex: str = ",") -> list[str]:
@@ -187,6 +195,7 @@ ini_config_types: Final[dict[str, _INI_PARSER_CALLABLE]] = {
     "mypy_path": lambda s: [expand_path(p.strip()) for p in re.split("[,:]", s)],
     "files": split_and_match_files,
     "quickstart_file": expand_path,
+    "changed_since_cache_file": expand_path,
     "junit_xml": expand_path,
     "junit_format": check_junit_format,
     "follow_imports": check_follow_imports,
@@ -207,6 +216,7 @@ ini_config_types: Final[dict[str, _INI_PARSER_CALLABLE]] = {
     "exclude": lambda s: [s.strip()],
     "packages": try_split,
     "modules": try_split,
+    "num_workers": parse_num_workers,
 }
 
 # Reuse the ini_config_types and overwrite the diff

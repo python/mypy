@@ -49,7 +49,11 @@ files = [
     "run-i64.test",
     "run-i32.test",
     "run-i16.test",
+    "run-i8.test",
     "run-u8.test",
+    "run-u64.test",
+    "run-u32.test",
+    "run-u16.test",
     "run-floats.test",
     "run-math.test",
     "run-bools.test",
@@ -66,6 +70,7 @@ files = [
     "run-classes.test",
     "run-traits.test",
     "run-generators.test",
+    "run-generator-exprs.test",
     "run-generics.test",
     "run-multimodule.test",
     "run-bench.test",
@@ -82,6 +87,7 @@ files = [
     "run-base64.test",
     "run-librt-time.test",
     "run-librt-random.test",
+    "run-threading.test",
     "run-match.test",
     "run-vecs-i64-interp.test",
     "run-vecs-misc-interp.test",
@@ -234,6 +240,10 @@ class TestRun(MypycDataSuite):
         # Avoid checking modules/packages named 'unchecked', to provide a way
         # to test interacting with code we don't have types for.
         options.per_module_options["unchecked.*"] = {"follow_imports": "error"}
+        # Avoid checking modules/packages named 'skipped', to provide a way
+        # to test interacting with code ignored by follow_imports=skip.
+        options.per_module_options["skipped"] = {"follow_imports": "skip"}
+        options.per_module_options["skipped.*"] = {"follow_imports": "skip"}
 
         source = build.BuildSource("native.py", "native", None)
         sources = [source]
@@ -288,6 +298,7 @@ class TestRun(MypycDataSuite):
                 depends_on_librt_internal=librt_internal,
                 experimental_features=experimental_features,
                 strict_traceback_checks=True,
+                strict_accept_checks=True,
             )
             result = emitmodule.parse_and_typecheck(
                 sources=sources,
@@ -434,7 +445,9 @@ class TestRun(MypycDataSuite):
                 outlines = [
                     fix_native_line_number(line, testcase.file, testcase.line) for line in outlines
                 ]
-            assert_test_output(testcase, outlines, msg, expected)
+            assert_test_output(
+                testcase, outlines, msg, expected, incremental_step=incremental_step
+            )
 
         if incremental_step > 1 and options.incremental:
             suffix = "" if incremental_step == 2 else str(incremental_step - 1)

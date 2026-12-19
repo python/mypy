@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from mypyc.common import IS_32_BIT_PLATFORM, PLATFORM_SIZE
+from mypyc.common import IS_32_BIT_PLATFORM, KEEP_ALIVE_SHORT_LIVED, PLATFORM_SIZE
 from mypyc.ir.ops import (
     ERR_MAGIC,
     Assign,
@@ -52,6 +52,7 @@ from mypyc.ir.rtypes import (
     vec_api_by_item_type,
     vec_item_type_tags,
 )
+from mypyc.primitives.librt_vecs_ops import vec_get_item_unsafe_borrow_op, vec_get_item_unsafe_op
 
 if TYPE_CHECKING:
     from mypyc.irbuild.ll_builder import LowLevelIRBuilder
@@ -241,6 +242,18 @@ def vec_len_native(builder: LowLevelIRBuilder, val: Value) -> Value:
     return builder.get_element(val, "len")
 
 
+def vec_set_len_unsafe(
+    builder: LowLevelIRBuilder, vecobj: Value, length: Value, line: int
+) -> Value:
+    """Return <vec> with a reduced length (steal <vec>).
+
+    Items at or after the new length must not have been initialized, so that
+    they don't need to be freed (vec_create initializes them to NULL if needed).
+    """
+    length = as_platform_int(builder, length, line)
+    return builder.add(SetElement(vecobj, "len", length, line))
+
+
 def vec_items(builder: LowLevelIRBuilder, vecobj: Value) -> Value:
     """Return pointer to first item in vec.
 
@@ -316,9 +329,10 @@ def vec_get_item(
 ) -> Value:
     """Generate inlined vec __getitem__ call.
 
-    We inline this, since it's simple but performance-critical.
+    We inline the length and bounds check, since they are simple but
+    performance-critical. The actual item load is emitted as a generic primitive
+    op that is lowered later.
     """
-    # TODO: Support more item types
     # TODO: Support more index types
     len_val = vec_len(builder, base)
     index = vec_check_and_adjust_index(builder, len_val, index, line)
@@ -328,13 +342,28 @@ def vec_get_item(
 def vec_get_item_unsafe(
     builder: LowLevelIRBuilder, base: Value, index: Value, line: int, *, can_borrow: bool = False
 ) -> Value:
-    """Get vec item, assuming index is non-negative and within bounds."""
+    """Get vec item, assuming index is non-negative and within bounds.
+
+    This emits a generic primitive op that is inlined during lowering.
+    """
+    assert isinstance(base.type, RVec)
+    if can_borrow:
+        desc = vec_get_item_unsafe_borrow_op
+    else:
+        desc = vec_get_item_unsafe_op
+    return builder.primitive_op(desc, [base, index], line, type_args=[base.type.item_type])
+
+
+def vec_get_item_unsafe_lower(
+    builder: LowLevelIRBuilder, base: Value, index: Value, line: int, *, can_borrow: bool = False
+) -> Value:
+    """Generate the low-level IR for an unsafe vec item load."""
     assert isinstance(base.type, RVec)
     index = as_platform_int(builder, index, line)
     vtype = base.type
     item_addr = vec_item_ptr(builder, base, index)
     result = vec_load_mem_item(builder, item_addr, vtype.item_type, can_borrow=can_borrow)
-    builder.keep_alives.append(base)
+    builder.add_keep_alive(base, KEEP_ALIVE_SHORT_LIVED)
     return result
 
 
@@ -350,11 +379,13 @@ def vec_set_item(
     item_type = vtype.item_type
     item = builder.coerce(item, item_type, line)
     if item_type.is_refcounted:
-        # Read an unborrowed reference to cause a decref to be
-        # generated for the old item.
+        # Decref the old item only after the new item has been stored, since
+        # the decref can run arbitrary code (such as __del__) that accesses the vec.
         old_item = vec_load_mem_item(builder, item_addr, item_type, can_borrow=True)
+        vec_set_mem_item(builder, item_addr, item_type, item)
         builder.add(DecRef(old_item))
-    vec_set_mem_item(builder, item_addr, item_type, item)
+    else:
+        vec_set_mem_item(builder, item_addr, item_type, item)
     builder.keep_alive([base], line)
 
 
@@ -551,7 +582,9 @@ def vec_contains(builder: LowLevelIRBuilder, vec: Value, target: Value, line: in
     for_loop = builder.begin_for(
         items_start, items_end, Integer(step, c_pyssize_t_rprimitive), signed=False
     )
-    item = vec_load_mem_item(builder, for_loop.index, item_type, can_borrow=True)
+    # Don't borrow the item, since the comparison can run arbitrary code that
+    # replaces the item in the vec
+    item = vec_load_mem_item(builder, for_loop.index, item_type)
     comp = builder.binary_op(item, target, "==", line)
     false = BasicBlock()
     builder.add(Branch(comp, true, false, Branch.BOOL))

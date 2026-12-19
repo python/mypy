@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
-from mypy.nodes import ARG_STAR, ARG_STAR2, GDEF, ArgKind, FuncDef, RefExpr, SymbolNode, TypeInfo
+from mypy.nodes import (
+    ARG_STAR,
+    ARG_STAR2,
+    GDEF,
+    ArgKind,
+    FuncDef,
+    NameExpr,
+    RefExpr,
+    SymbolNode,
+    TypeInfo,
+)
+from mypy.sharedparse import BINARY_MAGIC_METHODS
+from mypy.traverser import all_return_statements
 from mypy.types import (
     AnyType,
     CallableType,
+    DeletedType,
     Instance,
     LiteralType,
     NoneTyp,
@@ -37,6 +50,7 @@ from mypyc.ir.rtypes import (
     dict_rprimitive,
     float_rprimitive,
     frozenset_rprimitive,
+    int8_rprimitive,
     int16_rprimitive,
     int32_rprimitive,
     int64_rprimitive,
@@ -49,6 +63,9 @@ from mypyc.ir.rtypes import (
     str_rprimitive,
     tuple_rprimitive,
     uint8_rprimitive,
+    uint16_rprimitive,
+    uint32_rprimitive,
+    uint64_rprimitive,
     weakref_rprimitive,
 )
 
@@ -125,6 +142,14 @@ class Mapper:
                 return int32_rprimitive
             elif typ.type.fullname == "mypy_extensions.i16":
                 return int16_rprimitive
+            elif typ.type.fullname == "mypy_extensions.i8":
+                return int8_rprimitive
+            elif typ.type.fullname == "mypy_extensions.u64":
+                return uint64_rprimitive
+            elif typ.type.fullname == "mypy_extensions.u32":
+                return uint32_rprimitive
+            elif typ.type.fullname == "mypy_extensions.u16":
+                return uint16_rprimitive
             elif typ.type.fullname == "mypy_extensions.u8":
                 return uint8_rprimitive
             elif typ.type.fullname == "librt.vecs.vec":
@@ -168,6 +193,9 @@ class Mapper:
             return self.type_to_rtype(typ.fallback)
         elif isinstance(typ, (UninhabitedType, UnboundType)):
             # Sure, whatever!
+            return object_rprimitive
+        elif isinstance(typ, DeletedType):
+            # The type of an exception variable after the except block, for example
             return object_rprimitive
 
         # I think we've covered everything that is supposed to
@@ -228,6 +256,15 @@ class Mapper:
             # However, it also prevents some optimizations.
             if fdef.name in ("__eq__", "__ne__", "__lt__", "__gt__", "__le__", "__ge__"):
                 ret = object_rprimitive
+
+        if fdef.name in BINARY_MAGIC_METHODS and any(
+            isinstance(s.expr, NameExpr) and s.expr.fullname == "builtins.NotImplemented"
+            for s in all_return_statements(fdef)
+        ):
+            # Like mypy, accept "return NotImplemented" whatever the declared return type.
+            # Converting it to that type would raise TypeError, instead of letting Python
+            # try the other operand.
+            ret = object_rprimitive
 
         return FuncSignature(args, ret)
 

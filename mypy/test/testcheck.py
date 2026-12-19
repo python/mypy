@@ -44,14 +44,16 @@ import pytest
 typecheck_files = find_test_files(pattern="check-*.test")
 
 # Tests that use Python version specific features:
-if sys.version_info < (3, 11):
-    typecheck_files.remove("check-python311.test")
 if sys.version_info < (3, 12):
     typecheck_files.remove("check-python312.test")
 if sys.version_info < (3, 13):
     typecheck_files.remove("check-python313.test")
 if sys.version_info < (3, 14):
     typecheck_files.remove("check-python314.test")
+if sys.version_info < (3, 15):
+    typecheck_files.remove("check-python315.test")
+if sys.version_info < (3, 16):
+    typecheck_files.remove("check-python316.test")
 
 
 class TypeCheckSuite(DataSuite):
@@ -137,7 +139,6 @@ class TypeCheckSuite(DataSuite):
         options = parse_options(original_program_text, testcase, incremental_step)
         options.use_builtins_fixtures = True
         options.show_traceback = True
-        options.native_parser = bool(os.environ.get("TEST_NATIVE_PARSER"))
         options.reveal_verbose_types = not testcase.name.endswith("_no_verbose_reveal")
 
         if options.num_workers:
@@ -152,8 +153,9 @@ class TypeCheckSuite(DataSuite):
             if testcase.name.endswith("_parallel_only"):
                 raise pytest.skip("Test is only for parallel mode")
 
-        if options.native_parser and testcase.name.endswith("_no_native_parse"):
-            raise pytest.skip("Test not supported by native parser yet")
+        if testcase.name.endswith("_old_parser"):
+            # This test is only for the old parser.
+            options.native_parser = False
 
         # Enable some options automatically based on test file name.
         if "columns" in testcase.file:
@@ -187,7 +189,11 @@ class TypeCheckSuite(DataSuite):
             # Make sure we are running tests with current worktree files, *not* with
             # an installed version of mypy.
             root_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-            worker_env["PYTHONPATH"] = os.pathsep.join([root_dir, plugin_dir])
+            new_python_path = os.pathsep.join([root_dir, plugin_dir])
+            existing = worker_env.get("PYTHONPATH")
+            worker_env["PYTHONPATH"] = new_python_path + (
+                os.pathsep + existing if existing else ""
+            )
             worker_env["MYPY_TEST_PREFIX"] = root_dir
             worker_env["MYPY_ALT_LIB_PATH"] = test_temp_dir
 

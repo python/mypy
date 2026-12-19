@@ -6,8 +6,8 @@ See the docstring of class LowLevelIRBuilder for more information.
 
 from __future__ import annotations
 
-import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from typing import Final, TypeGuard, cast
 
 from mypy.argmap import map_actuals_to_formals
@@ -18,7 +18,7 @@ from mypyc.common import (
     BITMAP_BITS,
     FAST_ISINSTANCE_MAX_SUBCLASSES,
     FAST_PREFIX,
-    IS_FREE_THREADED,
+    KEEP_ALIVE_SHORT_LIVED,
     MAX_LITERAL_SHORT_INT,
     MAX_SHORT_INT,
     MIN_LITERAL_SHORT_INT,
@@ -27,7 +27,7 @@ from mypyc.common import (
 )
 from mypyc.errors import Errors
 from mypyc.ir.class_ir import ClassIR, all_concrete_classes
-from mypyc.ir.func_ir import FuncDecl, FuncSignature
+from mypyc.ir.func_ir import FUNC_STATICMETHOD, FuncDecl, FuncSignature, is_fastcall_supported
 from mypyc.ir.ops import (
     ERR_FALSE,
     ERR_NEVER,
@@ -102,12 +102,14 @@ from mypyc.ir.rtypes import (
     int64_rprimitive,
     int_rprimitive,
     is_bool_or_bit_rprimitive,
+    is_bytearray_rprimitive,
     is_bytes_rprimitive,
     is_c_py_ssize_t_rprimitive,
     is_dict_rprimitive,
     is_fixed_width_rtype,
     is_float_rprimitive,
     is_frozenset_rprimitive,
+    is_int8_rprimitive,
     is_int16_rprimitive,
     is_int32_rprimitive,
     is_int64_rprimitive,
@@ -122,6 +124,10 @@ from mypyc.ir.rtypes import (
     is_tagged,
     is_tuple_rprimitive,
     is_uint8_rprimitive,
+    is_uint16_rprimitive,
+    is_uint32_rprimitive,
+    is_uint64_rprimitive,
+    native_int_bounds,
     none_rprimitive,
     object_pointer_rprimitive,
     object_rprimitive,
@@ -129,6 +135,7 @@ from mypyc.ir.rtypes import (
     pointer_rprimitive,
     short_int_rprimitive,
     str_rprimitive,
+    wrap_native_int,
 )
 from mypyc.irbuild.util import concrete_arg_kind
 from mypyc.irbuild.vec import vec_contains, vec_get_item, vec_len_native
@@ -145,8 +152,12 @@ from mypyc.primitives.dict_ops import (
 from mypyc.primitives.exc_ops import err_occurred_op, keep_propagating_op
 from mypyc.primitives.float_ops import copysign_op, int_to_float_op
 from mypyc.primitives.generic_ops import (
+    call_fastcall_wrapper_op,
+    call_legacy_wrapper_op,
+    check_len_result_op,
     generic_len_op,
     generic_ssize_t_len_op,
+    len_from_result_op,
     py_call_op,
     py_call_with_kwargs_op,
     py_call_with_posargs_op,
@@ -156,6 +167,9 @@ from mypyc.primitives.generic_ops import (
     py_vectorcall_op,
 )
 from mypyc.primitives.int_ops import (
+    int8_divide_op,
+    int8_mod_op,
+    int8_overflow,
     int16_divide_op,
     int16_mod_op,
     int16_overflow,
@@ -164,13 +178,28 @@ from mypyc.primitives.int_ops import (
     int32_overflow,
     int64_divide_op,
     int64_mod_op,
+    int64_overflow,
     int64_to_int_op,
     int_to_int32_op,
     int_to_int64_op,
+    int_to_uint32_op,
+    int_to_uint64_op,
     ssize_t_to_int_op,
     uint8_overflow,
+    uint16_overflow,
+    uint32_overflow,
+    uint32_to_int_op,
+    uint64_overflow,
+    uint64_to_int_op,
 )
-from mypyc.primitives.list_ops import list_build_op, list_extend_op, list_items, new_list_op
+from mypyc.primitives.list_ops import (
+    list_build_op,
+    list_equal_op,
+    list_extend_op,
+    list_items,
+    list_not_equal_op,
+    new_list_op,
+)
 from mypyc.primitives.misc_ops import (
     bool_op,
     buf_init_item,
@@ -205,7 +234,10 @@ from mypyc.primitives.tuple_ops import (
     new_tuple_op,
     new_tuple_with_length_op,
     sequence_tuple_op,
+    tuple_equal_op,
+    tuple_not_equal_op,
 )
+from mypyc.rt_expandtype import expand_rtype
 from mypyc.rt_subtype import is_runtime_subtype
 from mypyc.sametype import is_same_type
 from mypyc.subtype import is_subtype
@@ -249,6 +281,33 @@ FIXED_WIDTH_INT_BINARY_OPS: Final = {
 BOOL_BINARY_OPS: Final = {"&", "&=", "|", "|=", "^", "^=", "==", "!=", "<", "<=", ">", ">="}
 
 
+def int_literal_value(value: Value) -> int | None:
+    """Return the numeric value if value is an int literal, otherwise None.
+
+    Recognize both short int literals (Integer) and literals that are too
+    large for a short int (LoadLiteral of a boxed int).
+    """
+    if isinstance(value, Integer) and is_short_int_rprimitive(value.type):
+        return value.numeric_value()
+    if (
+        isinstance(value, LoadLiteral)
+        and is_int_rprimitive(value.type)
+        and isinstance(value.value, int)
+        and not isinstance(value.value, bool)
+    ):
+        return value.value
+    return None
+
+
+class PendingKeepAlive:
+    __slots__ = ("value", "scope", "seq")
+
+    def __init__(self, value: Value, scope: int, seq: int) -> None:
+        self.value = value
+        self.scope = scope
+        self.seq = seq
+
+
 class LowLevelIRBuilder:
     """A "low-level" IR builder class.
 
@@ -275,7 +334,10 @@ class LowLevelIRBuilder:
         self.error_handlers: list[BasicBlock | None] = [None]
         # Values that we need to keep alive as long as we have borrowed
         # temporaries. Use flush_keep_alives() to mark the end of the live range.
-        self.keep_alives: list[Value] = []
+        # The second value is the scope/duration of keep alive (KEEP_ALIVE_* constant).
+        # Different values must be kept alive for different durations.
+        self.keep_alives: list[PendingKeepAlive] = []
+        self.next_keep_alive_seq = 0
 
     def set_module(self, module_name: str, module_path: str) -> None:
         """Set the name and path of the current module."""
@@ -366,10 +428,55 @@ class LowLevelIRBuilder:
         """
         return self.args[0]
 
-    def flush_keep_alives(self, line: int) -> None:
-        if self.keep_alives:
-            self.add(KeepAlive(self.keep_alives.copy(), line))
-            self.keep_alives = []
+    def flush_keep_alives(self, line: int, *, scope: int = KEEP_ALIVE_SHORT_LIVED) -> None:
+        if any(entry.scope == scope for entry in self.keep_alives):
+            self.add(
+                KeepAlive(
+                    [entry.value for entry in self.keep_alives if entry.scope == scope], line
+                )
+            )
+            self.keep_alives = [entry for entry in self.keep_alives if entry.scope != scope]
+
+    def keep_alive_checkpoint(self) -> int:
+        return self.next_keep_alive_seq
+
+    def flush_keep_alives_since(self, line: int, checkpoint: int) -> None:
+        """Flush keep-alives added after 'checkpoint' without touching earlier ones."""
+        new_keep_alives = [entry for entry in self.keep_alives if entry.seq >= checkpoint]
+        if new_keep_alives:
+            self.add(KeepAlive([entry.value for entry in new_keep_alives], line))
+        self.keep_alives = [entry for entry in self.keep_alives if entry.seq < checkpoint]
+
+    @contextmanager
+    def borrow_region(self, line: int) -> Iterator[None]:
+        """Confine borrows created in this region: flush them when leaving it.
+
+        Keep-alives added inside the region (regardless of their duration scope)
+        are flushed on exit, so borrows can't leak past a lexical boundary such as
+        a conditional branch, an 'and'/'or' branch or a comprehension iteration.
+        """
+        checkpoint = self.keep_alive_checkpoint()
+        yield
+        self.flush_keep_alives_since(line, checkpoint)
+
+    def add_keep_alive(self, value: Value, scope: int) -> None:
+        self.keep_alives.append(PendingKeepAlive(value, scope, self.next_keep_alive_seq))
+        self.next_keep_alive_seq += 1
+
+    def keep_borrow_source_alive(self, value: Value, borrow_scope: int) -> None:
+        """Ensure the source of borrowed value will be alive for given borrow scope.
+
+        A borrow keeps reading from 'value', so 'value' must stay valid for the
+        borrow's whole scope. When 'value' is itself a borrowed cast it holds no
+        reference of its own (and coerce() only kept its source alive short-term),
+        so we follow the cast to the underlying owned value and keep *that* alive
+        for the requested scope too. Otherwise, a longer-lived borrow through a cast
+        (e.g. a Final attribute read via cast(T, make())) could read freed memory.
+        """
+        self.add_keep_alive(value, borrow_scope)
+        while isinstance(value, Cast) and value.is_borrowed:
+            value = value.src
+            self.add_keep_alive(value, borrow_scope)
 
     def debug_print(self, toprint: str | Value) -> None:
         if isinstance(toprint, str):
@@ -399,7 +506,7 @@ class LowLevelIRBuilder:
             return self.add(Unbox(src, target_type, line))
         else:
             if can_borrow:
-                self.keep_alives.append(src)
+                self.add_keep_alive(src, KEEP_ALIVE_SHORT_LIVED)
             return self.add(Cast(src, target_type, line, borrow=can_borrow, unchecked=unchecked))
 
     def coerce(
@@ -428,15 +535,12 @@ class LowLevelIRBuilder:
         if (src_type.is_unboxed and target_type.is_unboxed) and not is_runtime_subtype(
             src_type, target_type
         ):
-            if (
-                isinstance(src, Integer)
-                and is_short_int_rprimitive(src_type)
-                and is_fixed_width_rtype(target_type)
-            ):
-                value = src.numeric_value()
+            if is_fixed_width_rtype(target_type) and (value := int_literal_value(src)) is not None:
+                # Integer literal (either a short int or a large one that needs a
+                # boxed int literal).
                 if not check_native_int_range(target_type, value):
                     self.error(f'Value {value} is out of range for "{target_type}"', line)
-                return Integer(src.value >> 1, target_type)
+                return Integer(value, target_type)
             elif is_int_rprimitive(src_type) and is_fixed_width_rtype(target_type):
                 return self.coerce_int_to_fixed_width(src, target_type, line)
             elif is_fixed_width_rtype(src_type) and is_int_rprimitive(target_type):
@@ -457,6 +561,24 @@ class LowLevelIRBuilder:
                 else:
                     # Extend to larger type
                     return self.add(Extend(src, target_type, target_type.is_signed, line))
+            elif (
+                isinstance(src_type, RPrimitive)
+                and isinstance(target_type, RPrimitive)
+                and src_type.is_native_int
+                and target_type.is_native_int
+                and not src_type.is_signed
+                and target_type.is_signed
+            ):
+                return self.coerce_unsigned_to_signed(src, target_type, line)
+            elif (
+                isinstance(src_type, RPrimitive)
+                and isinstance(target_type, RPrimitive)
+                and src_type.is_native_int
+                and target_type.is_native_int
+                and src_type.is_signed
+                and not target_type.is_signed
+            ):
+                return self.coerce_signed_to_unsigned(src, target_type, line)
             elif is_int64_rprimitive(src_type) and is_c_py_ssize_t_rprimitive(target_type):
                 return self.coerce_i64_to_ssize_t(src, line)
             elif is_bool_or_bit_rprimitive(src_type) and is_tagged(target_type):
@@ -509,11 +631,24 @@ class LowLevelIRBuilder:
             return tmp
         return src
 
-    def coerce_int_to_fixed_width(self, src: Value, target_type: RType, line: int) -> Value:
+    def coerce_int_to_fixed_width(
+        self,
+        src: Value,
+        target_type: RType,
+        line: int,
+        *,
+        slow_path_op: CFunctionDescription | None = None,
+    ) -> Value:
+        """Coerce a tagged int to a fixed-width native int.
+
+        If slow_path_op is given, use it instead of the default primitive to convert
+        an int that isn't a short int (only supported for i64 targets).
+        """
         assert is_fixed_width_rtype(target_type), target_type
+        assert slow_path_op is None or is_int64_rprimitive(target_type), target_type
         assert isinstance(target_type, RPrimitive), target_type
 
-        fast, slow, end = BasicBlock(), BasicBlock(), BasicBlock()
+        fast, slow, overflow, end = BasicBlock(), BasicBlock(), BasicBlock(), BasicBlock()
 
         check = self.check_tagged_short_int(src, line)
         self.add(Branch(check, fast, slow, Branch.BOOL))
@@ -521,6 +656,15 @@ class LowLevelIRBuilder:
         self.activate_block(fast)
 
         size = target_type.size
+        needs_unsigned_fast_range_check = not target_type.is_signed and size >= int_rprimitive.size
+        if needs_unsigned_fast_range_check:
+            # A tagged short int always fits in an unsigned type of the same
+            # width or larger, except for negative values. Don't send those to the slow
+            # path, which expects a tagged pointer rather than a short int.
+            nonnegative = self.add(ComparisonOp(src, Integer(0, src.type), ComparisonOp.SGE, line))
+            valid = BasicBlock()
+            self.add(Branch(nonnegative, valid, overflow, Branch.BOOL, line))
+            self.activate_block(valid)
         if size < int_rprimitive.size:
             # Add a range check when the target type is smaller than the source type
             # Use helper method to generate range checking and conversion
@@ -539,8 +683,11 @@ class LowLevelIRBuilder:
             self.goto(end)
 
         self.activate_block(slow)
-        if is_int64_rprimitive(target_type) or (
-            is_int32_rprimitive(target_type) and size == int_rprimitive.size
+        if (
+            is_int64_rprimitive(target_type)
+            or is_uint64_rprimitive(target_type)
+            or (is_int32_rprimitive(target_type) and size == int_rprimitive.size)
+            or (is_uint32_rprimitive(target_type) and size == int_rprimitive.size)
         ):
             # Slow path calls a library function that handles more complex logic
             ptr = self.int_op(
@@ -548,8 +695,14 @@ class LowLevelIRBuilder:
             )
             ptr2 = Register(c_pointer_rprimitive)
             self.add(Assign(ptr2, ptr))
-            if is_int64_rprimitive(target_type):
+            if slow_path_op is not None:
+                conv_op = slow_path_op
+            elif is_int64_rprimitive(target_type):
                 conv_op = int_to_int64_op
+            elif is_uint64_rprimitive(target_type):
+                conv_op = int_to_uint64_op
+            elif is_uint32_rprimitive(target_type):
+                conv_op = int_to_uint32_op
             else:
                 conv_op = int_to_int32_op
             tmp = self.call_c(conv_op, [ptr2], line)
@@ -558,6 +711,10 @@ class LowLevelIRBuilder:
             self.goto(end)
         else:
             # Slow path just always generates an OverflowError
+            self.emit_fixed_width_overflow_error(target_type, line)
+
+        if needs_unsigned_fast_range_check:
+            self.activate_block(overflow)
             self.emit_fixed_width_overflow_error(target_type, line)
 
         self.activate_block(end)
@@ -579,10 +736,8 @@ class LowLevelIRBuilder:
         """
         in_range, in_range2 = BasicBlock(), BasicBlock()
 
-        size = target_type.size
-        upper_bound = 1 << (size * 8 - 1)
-        if not target_type.is_signed:
-            upper_bound *= 2
+        lower_bound, max_value = native_int_bounds(target_type)
+        upper_bound = max_value + 1
 
         # Check if value < upper_bound
         check_upper = self.add(
@@ -593,10 +748,6 @@ class LowLevelIRBuilder:
         self.activate_block(in_range)
 
         # Check if value >= lower_bound
-        if target_type.is_signed:
-            lower_bound = -upper_bound
-        else:
-            lower_bound = 0
         check_lower = self.add(
             ComparisonOp(src, Integer(lower_bound, src.type), ComparisonOp.SGE, line)
         )
@@ -657,10 +808,20 @@ class LowLevelIRBuilder:
 
     def emit_fixed_width_overflow_error(self, target_type: RType, line: int) -> None:
         """Emit overflow error for fixed-width type conversion."""
-        if is_int32_rprimitive(target_type):
+        if is_int64_rprimitive(target_type):
+            self.call_c(int64_overflow, [], line)
+        elif is_int32_rprimitive(target_type):
             self.call_c(int32_overflow, [], line)
         elif is_int16_rprimitive(target_type):
             self.call_c(int16_overflow, [], line)
+        elif is_int8_rprimitive(target_type):
+            self.call_c(int8_overflow, [], line)
+        elif is_uint64_rprimitive(target_type):
+            self.call_c(uint64_overflow, [], line)
+        elif is_uint32_rprimitive(target_type):
+            self.call_c(uint32_overflow, [], line)
+        elif is_uint16_rprimitive(target_type):
+            self.call_c(uint16_overflow, [], line)
         elif is_uint8_rprimitive(target_type):
             self.call_c(uint8_overflow, [], line)
         else:
@@ -674,6 +835,19 @@ class LowLevelIRBuilder:
         assert is_fixed_width_rtype(target_type), target_type
         assert isinstance(target_type, RPrimitive), target_type
 
+        if not target_type.is_signed and target_type.size >= short_int_rprimitive.size:
+            # Any non-negative short int fits in the target type, so only negative
+            # values need to be rejected.
+            overflow, valid = BasicBlock(), BasicBlock()
+            nonnegative = self.add(ComparisonOp(src, Integer(0, src.type), ComparisonOp.SGE, line))
+            self.add(Branch(nonnegative, valid, overflow, Branch.BOOL, line))
+            self.activate_block(overflow)
+            self.emit_fixed_width_overflow_error(target_type, line)
+            self.activate_block(valid)
+            tmp = src
+            if target_type.size > short_int_rprimitive.size:
+                tmp = self.add(Extend(src, target_type, signed=True))
+            return self.int_op(target_type, tmp, Integer(1, target_type), IntOp.RIGHT_SHIFT, line)
         if is_int64_rprimitive(target_type) or (
             PLATFORM_SIZE == 4 and is_int32_rprimitive(target_type)
         ):
@@ -695,9 +869,19 @@ class LowLevelIRBuilder:
         return res
 
     def coerce_fixed_width_to_int(self, src: Value, line: int) -> Value:
+        if isinstance(src, Integer):
+            value = src.numeric_value()
+            if not (MIN_SHORT_INT <= value <= MAX_SHORT_INT):
+                # The constant doesn't fit in a short int, so load it as an int literal.
+                # The fast path below would be unreachable, and C compilers may reject
+                # it, since it would truncate the constant (e.g. u64 on 32-bit platforms).
+                return self.load_int(value, line)
         if (
             (is_int32_rprimitive(src.type) and PLATFORM_SIZE == 8)
             or is_int16_rprimitive(src.type)
+            or is_int8_rprimitive(src.type)
+            or (is_uint32_rprimitive(src.type) and PLATFORM_SIZE == 8)
+            or is_uint16_rprimitive(src.type)
             or is_uint8_rprimitive(src.type)
         ):
             # Simple case -- just sign extend and shift.
@@ -719,12 +903,23 @@ class LowLevelIRBuilder:
 
         fast, fast2, slow, end = BasicBlock(), BasicBlock(), BasicBlock(), BasicBlock()
 
-        c1 = self.add(ComparisonOp(src, Integer(MAX_SHORT_INT, src_type), ComparisonOp.SLE, line))
-        self.add(Branch(c1, fast, slow, Branch.BOOL))
+        if src_type.is_signed:
+            c1 = self.add(
+                ComparisonOp(src, Integer(MAX_SHORT_INT, src_type), ComparisonOp.SLE, line)
+            )
+            self.add(Branch(c1, fast, slow, Branch.BOOL))
 
-        self.activate_block(fast)
-        c2 = self.add(ComparisonOp(src, Integer(MIN_SHORT_INT, src_type), ComparisonOp.SGE, line))
-        self.add(Branch(c2, fast2, slow, Branch.BOOL))
+            self.activate_block(fast)
+            c2 = self.add(
+                ComparisonOp(src, Integer(MIN_SHORT_INT, src_type), ComparisonOp.SGE, line)
+            )
+            self.add(Branch(c2, fast2, slow, Branch.BOOL))
+        else:
+            # Unsigned values only need an upper bound check
+            c1 = self.add(
+                ComparisonOp(src, Integer(MAX_SHORT_INT, src_type), ComparisonOp.ULE, line)
+            )
+            self.add(Branch(c1, fast2, slow, Branch.BOOL))
 
         self.activate_block(slow)
         if is_int64_rprimitive(src_type):
@@ -732,6 +927,11 @@ class LowLevelIRBuilder:
         elif is_int32_rprimitive(src_type):
             assert PLATFORM_SIZE == 4
             conv_op = ssize_t_to_int_op
+        elif is_uint64_rprimitive(src_type):
+            conv_op = uint64_to_int_op
+        elif is_uint32_rprimitive(src_type):
+            assert PLATFORM_SIZE == 4
+            conv_op = uint32_to_int_op
         else:
             assert False, src_type
         x = self.call_c(conv_op, [src], line)
@@ -776,6 +976,53 @@ class LowLevelIRBuilder:
         self.activate_block(end)
         return res
 
+    def coerce_unsigned_to_signed(self, src: Value, target_type: RPrimitive, line: int) -> Value:
+        """Coerce an unsigned native int to a signed native int, preserving the value.
+
+        Raise ValueError if the value doesn't fit in the target type.
+        """
+        assert isinstance(src.type, RPrimitive), src.type
+        if src.type.size < target_type.size:
+            # Every value fits in the target type
+            return self.add(Extend(src, target_type, signed=False, line=line))
+        max_value = (1 << (target_type.size * 8 - 1)) - 1
+        overflow, end = BasicBlock(), BasicBlock()
+        in_range = self.add(
+            ComparisonOp(src, Integer(max_value, src.type), ComparisonOp.ULE, line)
+        )
+        self.add(Branch(in_range, end, overflow, Branch.BOOL, line))
+        self.activate_block(overflow)
+        self.emit_fixed_width_overflow_error(target_type, line)
+        self.activate_block(end)
+        return self.add(Truncate(src, target_type, line))
+
+    def coerce_signed_to_unsigned(self, src: Value, target_type: RPrimitive, line: int) -> Value:
+        """Coerce a signed native int to an unsigned native int, preserving the value.
+
+        Raise ValueError if the value is negative or doesn't fit in the target type.
+        """
+        assert isinstance(src.type, RPrimitive), src.type
+        overflow, end = BasicBlock(), BasicBlock()
+        non_negative = self.add(ComparisonOp(src, Integer(0, src.type), ComparisonOp.SGE, line))
+        if src.type.size > target_type.size:
+            # Large non-negative values don't fit in the target type
+            max_value = (1 << (target_type.size * 8)) - 1
+            check_max = BasicBlock()
+            self.add(Branch(non_negative, check_max, overflow, Branch.BOOL, line))
+            self.activate_block(check_max)
+            in_range = self.add(
+                ComparisonOp(src, Integer(max_value, src.type), ComparisonOp.SLE, line)
+            )
+            self.add(Branch(in_range, end, overflow, Branch.BOOL, line))
+        else:
+            self.add(Branch(non_negative, end, overflow, Branch.BOOL, line))
+        self.activate_block(overflow)
+        self.emit_fixed_width_overflow_error(target_type, line)
+        self.activate_block(end)
+        if src.type.size < target_type.size:
+            return self.add(Extend(src, target_type, signed=False, line=line))
+        return self.add(Truncate(src, target_type, line))
+
     def coerce_nullable(self, src: Value, target_type: RType, line: int) -> Value:
         """Generate a coercion from a potentially null value."""
         if src.type.is_unboxed == target_type.is_unboxed and (
@@ -804,19 +1051,32 @@ class LowLevelIRBuilder:
     # Attribute access
 
     def get_attr(
-        self, obj: Value, attr: str, result_type: RType, line: int, *, borrow: bool = False
+        self,
+        obj: Value,
+        attr: str,
+        result_type: RType,
+        line: int,
+        *,
+        borrow: bool = False,
+        borrow_scope: int = KEEP_ALIVE_SHORT_LIVED,
     ) -> Value:
-        """Get a native or Python attribute of an object."""
+        """Get a native or Python attribute of an object.
+
+        If the result is borrowed, borrow_scope controls how long it stays valid
+        (a KEEP_ALIVE_* constant). The caller is responsible for choosing a scope
+        that is actually safe (e.g. downgrading to short-lived if the borrow root
+        may be rebound during the borrow's live range).
+        """
         if (
             isinstance(obj.type, RInstance)
             and obj.type.class_ir.is_ext_class
             and obj.type.class_ir.has_attr(attr)
         ):
-            op = GetAttr(obj, attr, line, borrow=borrow)
+            op = GetAttr(obj, attr, line, borrow=borrow, borrow_scope=borrow_scope)
             # For non-refcounted attribute types, the borrow might be
             # disabled even if requested, so don't check 'borrow'.
             if op.is_borrowed:
-                self.keep_alives.append(obj)
+                self.keep_borrow_source_alive(obj, borrow_scope)
             return self.add(op)
         elif isinstance(obj.type, RUnion):
             return self.union_get_attr(obj, obj.type, attr, result_type, line)
@@ -1292,11 +1552,48 @@ class LowLevelIRBuilder:
         arguments used to track the presence of values for certain arguments. By
         default, the values of the bitmap arguments are inferred from args.
         """
+        if not decl.internal and not self.can_pass_args_natively(arg_kinds, arg_names, decl.sig):
+            return self.call_wrapper(decl, args, arg_kinds, arg_names, line)
         # Normalize args to positionals.
         args = self.native_args_to_positional(
             args, arg_kinds, arg_names, decl.sig, line, bitmap_args=bitmap_args
         )
         return self.add(Call(decl, args, line))
+
+    def call_wrapper(
+        self,
+        decl: FuncDecl,
+        args: Sequence[Value],
+        arg_kinds: list[ArgKind],
+        arg_names: Sequence[str | None],
+        line: int,
+    ) -> Value:
+        """Call a native function through its wrapper function, which unpacks the arguments.
+
+        This is much slower than a native call, but it can unpack *args and **kwargs into
+        ordinary arguments. Like a native call, it calls the given function without a
+        lookup. A lookup could find an override, or the __init__ slot wrapper of a native
+        class, which usually does nothing (__init__ is called when the object is created).
+        """
+        pos_args, kw_args = self._construct_varargs(
+            list(zip(args, arg_kinds, arg_names)), line, has_star=True, has_star2=True
+        )
+        assert pos_args is not None
+        wrapper = self.add(LoadAddress(c_pointer_rprimitive, decl, line))
+        if kw_args is None:
+            kw_args = Integer(0, object_rprimitive)
+        if is_fastcall_supported(decl):
+            # The wrapper of a function or a static method doesn't take self.
+            takes_self = decl.class_name is not None and decl.kind != FUNC_STATICMETHOD
+            result = self.call_c(
+                call_fastcall_wrapper_op,
+                [wrapper, Integer(int(takes_self), c_int_rprimitive), pos_args, kw_args],
+                line,
+            )
+        else:
+            # The wrappers of __init__ and __new__ take the first argument as self.
+            result = self.call_c(call_legacy_wrapper_op, [wrapper, pos_args, kw_args], line)
+        return self.coerce(result, decl.sig.ret_type, line)
 
     def native_args_to_positional(
         self,
@@ -1317,22 +1614,9 @@ class LowLevelIRBuilder:
         and coerce arguments to the appropriate type.
         """
 
-        sig_args = sig.args
+        sig_args = sig.real_args()
         n = sig.num_bitmap_args
-        if n:
-            sig_args = sig_args[:-n]
-
-        sig_arg_kinds = [arg.kind for arg in sig_args]
-        sig_arg_names = [arg.name for arg in sig_args]
-
-        concrete_kinds = [concrete_arg_kind(arg_kind) for arg_kind in arg_kinds]
-        formal_to_actual = map_actuals_to_formals(
-            concrete_kinds,
-            arg_names,
-            sig_arg_kinds,
-            sig_arg_names,
-            lambda n: AnyType(TypeOfAny.special_form),
-        )
+        formal_to_actual = self.map_native_call_args(arg_kinds, arg_names, sig)
 
         # First scan for */** and construct those
         has_star = has_star2 = False
@@ -1392,6 +1676,41 @@ class LowLevelIRBuilder:
 
         return output_args
 
+    def map_native_call_args(
+        self, arg_kinds: list[ArgKind], arg_names: Sequence[str | None], sig: FuncSignature
+    ) -> list[list[int]]:
+        """Map the arguments of a call to the arguments of a native function.
+
+        Return the indexes of the call arguments that each argument of the function
+        (excluding bitmap arguments) may get its value from.
+        """
+        sig_args = sig.real_args()
+        return map_actuals_to_formals(
+            [concrete_arg_kind(arg_kind) for arg_kind in arg_kinds],
+            arg_names,
+            [arg.kind for arg in sig_args],
+            [arg.name for arg in sig_args],
+            lambda n: AnyType(TypeOfAny.special_form),
+        )
+
+    def can_pass_args_natively(
+        self, arg_kinds: list[ArgKind], arg_names: Sequence[str | None], sig: FuncSignature
+    ) -> bool:
+        """Can native_args_to_positional() prepare the arguments of a call?
+
+        It can't unpack a *args or **kwargs argument, since we don't know at compile
+        time which arguments of the function the items are for. It can only pass one
+        on as a whole to the *args or **kwargs argument of the function.
+        """
+        if not any(kind.is_star() for kind in arg_kinds):
+            return True
+        formal_to_actual = self.map_native_call_args(arg_kinds, arg_names, sig)
+        for formal, actuals in zip(sig.real_args(), formal_to_actual):
+            for actual in actuals:
+                if arg_kinds[actual].is_star() and arg_kinds[actual] != formal.kind:
+                    return False
+        return True
+
     def gen_method_call(
         self,
         base: Value,
@@ -1416,8 +1735,15 @@ class LowLevelIRBuilder:
             and not base.type.class_ir.builtin_base
         ):
             name = name if base.type.class_ir.is_ext_class else fast_name
-            if base.type.class_ir.has_method(name):
+            # Property getters are also stored as methods, but obj.prop(...) calls the
+            # property's value, so handle properties like attributes below.
+            if (
+                base.type.class_ir.has_method(name)
+                and not base.type.class_ir.method_decl(name).is_prop_getter
+            ):
                 decl = base.type.class_ir.method_decl(name)
+                if decl.is_decorated_override:
+                    return self.py_method_call(base, name, arg_values, line, arg_kinds, arg_names)
                 if arg_kinds is None:
                     assert arg_names is None, "arg_kinds not present but arg_names is"
                     arg_kinds = [ARG_POS for _ in arg_values]
@@ -1791,6 +2117,27 @@ class LowLevelIRBuilder:
         op_type = ComparisonOp.EQ if op == "==" else ComparisonOp.NEQ
         return self.add(ComparisonOp(compare_result, Integer(1, c_int_rprimitive), op_type, line))
 
+    def compare_sequences(
+        self,
+        equal_op: CFunctionDescription,
+        not_equal_op: CFunctionDescription,
+        lhs: Value,
+        rhs: Value,
+        op: str,
+        line: int,
+    ) -> Value:
+        """Compare two lists or two variable-length tuples for (in)equality.
+
+        The ops return 1 if the comparison is true, 0 if it's false and -1 on error.
+        Use a separate op for != instead of negating ==, since a subclass may
+        override __ne__ (or inherit it while overriding only __eq__).
+        """
+        compare_op = equal_op if op == "==" else not_equal_op
+        compare_result = self.call_c(compare_op, [lhs, rhs], line)
+        return self.add(
+            ComparisonOp(compare_result, Integer(1, c_int_rprimitive), ComparisonOp.EQ, line)
+        )
+
     def compare_tuples(self, lhs: Value, rhs: Value, op: str, line: int = -1) -> Value:
         """Compare two tuples item by item"""
         # type cast to pass mypy check
@@ -1892,13 +2239,15 @@ class LowLevelIRBuilder:
             or is_list_rprimitive(typ)
             or is_tuple_rprimitive(typ)
             or is_dict_rprimitive(typ)
-            or isinstance(typ, RInstance)
+            or isinstance(typ, (RInstance, RTuple))
         ):
             bool_val = self.bool_value(value)
             return self.unary_not(bool_val, line)
         if is_optional_type(typ):
             value_typ = optional_value_type(typ)
             assert value_typ
+            if isinstance(value_typ, RTuple) and value_typ.types:
+                return self.add(ComparisonOp(value, self.none_object(), ComparisonOp.EQ, line))
             if (
                 is_str_rprimitive(value_typ)
                 or is_list_rprimitive(value_typ)
@@ -1951,8 +2300,7 @@ class LowLevelIRBuilder:
         """Perform unary '-'."""
         typ = value.type
         if isinstance(value, Integer):
-            # TODO: Overflow? Unsigned?
-            return Integer(-value.numeric_value(), typ, line)
+            return Integer(wrap_native_int(typ, -value.numeric_value()), typ, line)
         elif isinstance(value, Float):
             return Float(-value.value, line)
         elif is_fixed_width_rtype(typ):
@@ -2111,18 +2459,20 @@ class LowLevelIRBuilder:
         # it is the right side if the left is false.
         true_body, false_body = (right_body, left_body) if op == "and" else (left_body, right_body)
 
-        left_value = left()
-        self.add_bool_branch(left_value, true_body, false_body)
+        with self.borrow_region(line):
+            left_value = left()
+            self.add_bool_branch(left_value, true_body, false_body)
 
-        self.activate_block(left_body)
-        left_coerced = self.coerce(left_value, expr_type, line)
-        self.add(Assign(target, left_coerced, line))
+            self.activate_block(left_body)
+            left_coerced = self.coerce(left_value, expr_type, line)
+            self.add(Assign(target, left_coerced, line))
         self.goto(next_block)
 
         self.activate_block(right_body)
-        right_value = right()
-        right_coerced = self.coerce(right_value, expr_type, line)
-        self.add(Assign(target, right_coerced, line))
+        with self.borrow_region(line):
+            right_value = right()
+            right_coerced = self.coerce(right_value, expr_type, line)
+            self.add(Assign(target, right_coerced, line))
         self.goto(next_block)
 
         self.activate_block(next_block)
@@ -2141,6 +2491,8 @@ class LowLevelIRBuilder:
         elif is_fixed_width_rtype(value.type):
             zero = Integer(0, value.type)
             result = self.add(ComparisonOp(value, zero, ComparisonOp.NEQ))
+        elif isinstance(value.type, RTuple):
+            result = self.true() if value.type.types else self.false()
         elif is_str_rprimitive(value.type):
             result = self.call_c(str_check_if_true, [value], value.line)
         elif (
@@ -2164,15 +2516,7 @@ class LowLevelIRBuilder:
             value_type = optional_value_type(value.type)
             if value_type is not None:
                 not_none = self.translate_is_op(value, self.none_object(), "is not", value.line)
-                always_truthy = False
-                if isinstance(value_type, RInstance):
-                    # check whether X.__bool__ is always just the default (object.__bool__)
-                    if not value_type.class_ir.has_method(
-                        "__bool__"
-                    ) and value_type.class_ir.is_method_final("__bool__"):
-                        always_truthy = True
-
-                if always_truthy:
+                if self.is_always_truthy(value_type):
                     result = not_none
                 else:
                     # "X | None" where X may be falsey and requires a check
@@ -2195,6 +2539,14 @@ class LowLevelIRBuilder:
                 result = self.primitive_op(bool_op, [value], value.line)
         return result
 
+    def is_always_truthy(self, typ: RType) -> bool:
+        if isinstance(typ, RInstance):
+            return not typ.class_ir.has_method("__bool__") and typ.class_ir.is_method_final(
+                "__bool__"
+            )
+        # Fixed-length tuples ignore subclass truthiness overrides, even when boxed.
+        return isinstance(typ, RTuple) and len(typ.types) > 0
+
     def add_bool_branch(self, value: Value, true: BasicBlock, false: BasicBlock) -> None:
         opt_value_type = optional_value_type(value.type)
         if opt_value_type is None:
@@ -2205,15 +2557,7 @@ class LowLevelIRBuilder:
             is_none = self.translate_is_op(value, self.none_object(), "is not", value.line)
             branch = Branch(is_none, true, false, Branch.BOOL, value.line)
             self.add(branch)
-            always_truthy = False
-            if isinstance(opt_value_type, RInstance):
-                # check whether X.__bool__ is always just the default (object.__bool__)
-                if not opt_value_type.class_ir.has_method(
-                    "__bool__"
-                ) and opt_value_type.class_ir.is_method_final("__bool__"):
-                    always_truthy = True
-
-            if not always_truthy:
+            if not self.is_always_truthy(opt_value_type):
                 # Optional[X] where X may be falsey and requires a check
                 branch.true = BasicBlock()
                 self.activate_block(branch.true)
@@ -2280,7 +2624,7 @@ class LowLevelIRBuilder:
             # immediately freed, at the risk of a dangling pointer.
             for arg in coerced:
                 if not isinstance(arg, (Integer, LoadLiteral)):
-                    self.keep_alives.append(arg)
+                    self.add_keep_alive(arg, KEEP_ALIVE_SHORT_LIVED)
         if desc.error_kind == ERR_NEG_INT:
             comp = ComparisonOp(target, Integer(0, desc.return_type, line), ComparisonOp.SGE, line)
             comp.error_kind = ERR_FALSE
@@ -2308,12 +2652,28 @@ class LowLevelIRBuilder:
         result_type: RType | None = None,
         can_borrow: bool = False,
     ) -> Value | None:
+        matching = self.find_matching_c_op(candidates, [arg.type for arg in args], can_borrow)
+        if matching:
+            return self.call_c(matching, args, line, result_type)
+        return None
+
+    def find_matching_c_op(
+        self,
+        candidates: list[CFunctionDescription],
+        arg_types: list[RType],
+        can_borrow: bool = False,
+    ) -> CFunctionDescription | None:
+        """Find the op that matching_call_c() would call with args of the given types.
+
+        This is useful for checking if a specialized op is available before evaluating
+        the arguments.
+        """
         matching: CFunctionDescription | None = None
         for desc in candidates:
-            if len(desc.arg_types) != len(args):
+            if len(desc.arg_types) != len(arg_types):
                 continue
             if all(
-                is_subtype(actual.type, formal) for actual, formal in zip(args, desc.arg_types)
+                is_subtype(actual, formal) for actual, formal in zip(arg_types, desc.arg_types)
             ) and (not desc.is_borrowed or can_borrow):
                 if matching:
                     assert matching.priority != desc.priority, "Ambiguous:\n1) {}\n2) {}".format(
@@ -2323,10 +2683,7 @@ class LowLevelIRBuilder:
                         matching = desc
                 else:
                     matching = desc
-        if matching:
-            target = self.call_c(matching, args, line, result_type)
-            return target
-        return None
+        return matching
 
     def primitive_op(
         self,
@@ -2334,6 +2691,7 @@ class LowLevelIRBuilder:
         args: list[Value],
         line: int,
         result_type: RType | None = None,
+        type_args: list[RType] | None = None,
     ) -> Value:
         """Add a primitive op."""
         # Does this primitive map into calling a Python C API
@@ -2363,10 +2721,20 @@ class LowLevelIRBuilder:
         # This primitive gets transformed in a lowering pass to
         # lower-level IR ops using a custom transform function.
 
+        # Evaluate argument and return types for generic primitives
+        return_type = None
+        if desc.type_params is not None:
+            assert type_args is not None, "Generic primitive op requires explicit type arguments"
+            assert len(type_args) == len(desc.type_params)
+            arg_types = [expand_rtype(arg_type, type_args) for arg_type in desc.arg_types]
+            return_type = expand_rtype(desc.return_type, type_args)
+        else:
+            arg_types = desc.arg_types
+
         coerced = []
         # Coerce fixed number arguments
-        for i in range(min(len(args), len(desc.arg_types))):
-            formal_type = desc.arg_types[i]
+        for i in range(min(len(args), len(arg_types))):
+            formal_type = arg_types[i]
             arg = args[i]
             assert formal_type is not None  # TODO
             arg = self.coerce(arg, formal_type, line)
@@ -2374,14 +2742,23 @@ class LowLevelIRBuilder:
         assert desc.ordering is None
         assert desc.var_arg_type is None
         assert not desc.extra_int_constants
-        target = self.add(PrimitiveOp(coerced, desc, line=line))
+        target = self.add(
+            PrimitiveOp(
+                coerced,
+                desc,
+                line=line,
+                arg_types=arg_types,
+                return_type=return_type,
+                type_args=type_args,
+            )
+        )
         if desc.is_borrowed:
             # If the result is borrowed, force the arguments to be
             # kept alive afterwards, as otherwise the result might be
             # immediately freed, at the risk of a dangling pointer.
             for arg in coerced:
                 if not isinstance(arg, (Integer, LoadLiteral)):
-                    self.keep_alives.append(arg)
+                    self.add_keep_alive(arg, KEEP_ALIVE_SHORT_LIVED)
         if desc.error_kind == ERR_NEG_INT:
             comp = ComparisonOp(target, Integer(0, desc.return_type, line), ComparisonOp.SGE, line)
             comp.error_kind = ERR_FALSE
@@ -2418,6 +2795,8 @@ class LowLevelIRBuilder:
                 continue
             if desc.experimental and not self.options.experimental_features:
                 continue
+            if desc.gil_only and self.options.target_python.free_threaded:
+                continue
             if all(
                 # formal is not None and # TODO
                 is_subtype(actual.type, formal, relaxed=not strict)
@@ -2441,17 +2820,27 @@ class LowLevelIRBuilder:
 
         return None
 
-    def int_op(self, type: RType, lhs: Value, rhs: Value, op: int, line: int = -1) -> Value:
+    def int_op(
+        self,
+        type: RType,
+        lhs: Value,
+        rhs: Value,
+        op: int,
+        line: int = -1,
+        *,
+        no_overflow: bool = False,
+    ) -> Value:
         """Generate a native integer binary op.
 
-        Use native/C semantics, which sometimes differ from Python
-        semantics.
+        Use native semantics, which sometimes differ from Python semantics.
+        For example, arithmetic wraps around on overflow (see IntOp).
 
         Args:
-            type: Either int64_rprimitive or int32_rprimitive
+            type: Result type (a fixed-width or another low-level integer type)
             op: IntOp.* constant (e.g. IntOp.ADD)
+            no_overflow: The operation can't overflow (see IntOp)
         """
-        return self.add(IntOp(type, lhs, rhs, op, line))
+        return self.add(IntOp(type, lhs, rhs, op, line, no_overflow=no_overflow))
 
     def float_op(self, lhs: Value, rhs: Value, op: str, line: int) -> Value:
         """Generate a native float binary arithmetic operation.
@@ -2509,42 +2898,44 @@ class LowLevelIRBuilder:
     def compare_floats(self, lhs: Value, rhs: Value, op: int, line: int) -> Value:
         return self.add(FloatComparisonOp(lhs, rhs, op, line))
 
-    def int_add(self, lhs: Value, rhs: Value | int) -> Value:
+    def int_add(self, lhs: Value, rhs: Value | int, *, no_overflow: bool = False) -> Value:
         """Helper to add two native integers.
 
-        The result has the type of lhs.
+        The result has the type of lhs. Set no_overflow if the result can't overflow.
         """
         if isinstance(rhs, int):
             rhs = Integer(rhs, lhs.type)
-        return self.int_op(lhs.type, lhs, rhs, IntOp.ADD, lhs.line)
+        return self.int_op(lhs.type, lhs, rhs, IntOp.ADD, lhs.line, no_overflow=no_overflow)
 
-    def int_sub(self, lhs: Value, rhs: Value | int) -> Value:
+    def int_sub(self, lhs: Value, rhs: Value | int, *, no_overflow: bool = False) -> Value:
         """Helper to subtract a native integer from another one.
 
-        The result has the type of lhs.
+        The result has the type of lhs. Set no_overflow if the result can't overflow.
         """
         if isinstance(rhs, int):
             rhs = Integer(rhs, lhs.type)
-        return self.int_op(lhs.type, lhs, rhs, IntOp.SUB, lhs.line)
+        return self.int_op(lhs.type, lhs, rhs, IntOp.SUB, lhs.line, no_overflow=no_overflow)
 
-    def int_mul(self, lhs: Value, rhs: Value | int) -> Value:
+    def int_mul(self, lhs: Value, rhs: Value | int, *, no_overflow: bool = False) -> Value:
         """Helper to multiply two native integers.
 
-        The result has the type of lhs.
+        The result has the type of lhs. Set no_overflow if the result can't overflow.
         """
         if isinstance(rhs, int):
             rhs = Integer(rhs, lhs.type)
-        return self.int_op(lhs.type, lhs, rhs, IntOp.MUL, lhs.line)
+        return self.int_op(lhs.type, lhs, rhs, IntOp.MUL, lhs.line, no_overflow=no_overflow)
 
     def fixed_width_int_op(
         self, type: RPrimitive, lhs: Value, rhs: Value, op: int, line: int
     ) -> Value:
-        """Generate a binary op using Python fixed-width integer semantics.
+        """Generate a binary op on fixed-width native ints, as in compiled Python code.
 
-        These may differ in overflow/rounding behavior from native/C ops.
+        Unlike a plain IntOp, division and modulus round toward negative infinity,
+        and they raise ZeroDivisionError if the divisor is zero. Signed MIN // -1 raises
+        OverflowError. Other ops wrap around on overflow (see IntOp).
 
         Args:
-            type: Either int64_rprimitive or int32_rprimitive
+            type: A fixed-width native int type (e.g. int64_rprimitive)
             op: IntOp.* constant (e.g. IntOp.ADD)
         """
         lhs = self.coerce(lhs, type, line)
@@ -2563,6 +2954,17 @@ class LowLevelIRBuilder:
                 prim = int32_divide_op
             elif is_int16_rprimitive(type):
                 prim = int16_divide_op
+            elif is_int8_rprimitive(type):
+                prim = int8_divide_op
+            elif is_uint64_rprimitive(type):
+                self.check_for_zero_division(rhs, type, line)
+                return self.int_op(type, lhs, rhs, op, line)
+            elif is_uint32_rprimitive(type):
+                self.check_for_zero_division(rhs, type, line)
+                return self.int_op(type, lhs, rhs, op, line)
+            elif is_uint16_rprimitive(type):
+                self.check_for_zero_division(rhs, type, line)
+                return self.int_op(type, lhs, rhs, op, line)
             elif is_uint8_rprimitive(type):
                 self.check_for_zero_division(rhs, type, line)
                 return self.int_op(type, lhs, rhs, op, line)
@@ -2583,6 +2985,17 @@ class LowLevelIRBuilder:
                 prim = int32_mod_op
             elif is_int16_rprimitive(type):
                 prim = int16_mod_op
+            elif is_int8_rprimitive(type):
+                prim = int8_mod_op
+            elif is_uint64_rprimitive(type):
+                self.check_for_zero_division(rhs, type, line)
+                return self.int_op(type, lhs, rhs, op, line)
+            elif is_uint32_rprimitive(type):
+                self.check_for_zero_division(rhs, type, line)
+                return self.int_op(type, lhs, rhs, op, line)
+            elif is_uint16_rprimitive(type):
+                self.check_for_zero_division(rhs, type, line)
+                return self.int_op(type, lhs, rhs, op, line)
             elif is_uint8_rprimitive(type):
                 self.check_for_zero_division(rhs, type, line)
                 return self.int_op(type, lhs, rhs, op, line)
@@ -2662,7 +3075,12 @@ class LowLevelIRBuilder:
         """
         typ = val.type
         size_value = None
-        if is_list_rprimitive(typ) or is_tuple_rprimitive(typ) or is_bytes_rprimitive(typ):
+        if (
+            is_list_rprimitive(typ)
+            or is_tuple_rprimitive(typ)
+            or is_bytes_rprimitive(typ)
+            or is_bytearray_rprimitive(typ)
+        ):
             size_value = self.primitive_op(var_object_size, [val], line)
         elif is_set_rprimitive(typ) or is_frozenset_rprimitive(typ):
             elem_address = self.add(GetElementPtr(val, PySetObject, "used"))
@@ -2683,18 +3101,16 @@ class LowLevelIRBuilder:
             # TODO: Support use_pyssize_t
             assert not use_pyssize_t
             length = self.gen_method_call(val, "__len__", [], int_rprimitive, line)
+            rtype = length.type
+            if not (
+                is_tagged(rtype) or is_fixed_width_rtype(rtype) or is_bool_or_bit_rprimitive(rtype)
+            ):
+                # Like len(), accept any int (or object with __index__) that is a valid length
+                obj = self.coerce(length, object_rprimitive, line)
+                return self.call_c(len_from_result_op, [obj], line)
             length = self.coerce(length, int_rprimitive, line)
-            ok, fail = BasicBlock(), BasicBlock()
-            cond = self.binary_op(length, Integer(0), ">=", line)
-            self.add_bool_branch(cond, ok, fail)
-            self.activate_block(fail)
-            self.add(
-                RaiseStandardError(
-                    RaiseStandardError.VALUE_ERROR, "__len__() should return >= 0", line
-                )
-            )
-            self.add(Unreachable())
-            self.activate_block(ok)
+            # The length must not be negative and must fit in Py_ssize_t
+            self.call_c(check_len_result_op, [length], line)
             return length
 
         elif isinstance(typ, RVec):
@@ -2740,7 +3156,8 @@ class LowLevelIRBuilder:
 
     def set_immortal_if_free_threaded(self, v: Value, line: int) -> None:
         """Make an object immortal on free-threaded builds (to avoid contention)."""
-        if IS_FREE_THREADED and sys.version_info >= (3, 14):
+        target = self.options.target_python
+        if target.free_threaded and target.version >= (3, 14):
             self.primitive_op(set_immortal_op, [v], line)
 
     # Internal helpers
@@ -2790,7 +3207,12 @@ class LowLevelIRBuilder:
                 true_block, false_block = BasicBlock(), BasicBlock()
                 self.add_bool_branch(op, true_block, false_block)
                 self.activate_block(true_block)
-            coerced = self.coerce(obj, item, line)
+            if is_subtype(obj.type, item):
+                # All union items are subclasses of this item, so coerce() would keep
+                # the union type and we'd recurse infinitely
+                coerced: Value = self.add(Cast(obj, item, line, unchecked=True))
+            else:
+                coerced = self.coerce(obj, item, line)
             temp = process_item(coerced)
             temp2 = self.coerce(temp, result_type, line)
             self.add(Assign(result, temp2, line))
@@ -2870,6 +3292,14 @@ class LowLevelIRBuilder:
             return self.compare_strings(lreg, rreg, expr_op, line)
         if is_bytes_rprimitive(ltype) and is_bytes_rprimitive(rtype):
             return self.compare_bytes(lreg, rreg, expr_op, line)
+        if is_list_rprimitive(ltype) and is_list_rprimitive(rtype):
+            return self.compare_sequences(
+                list_equal_op, list_not_equal_op, lreg, rreg, expr_op, line
+            )
+        if is_tuple_rprimitive(ltype) and is_tuple_rprimitive(rtype):
+            return self.compare_sequences(
+                tuple_equal_op, tuple_not_equal_op, lreg, rreg, expr_op, line
+            )
 
         lopt = optional_value_type(ltype)
         ropt = optional_value_type(rtype)

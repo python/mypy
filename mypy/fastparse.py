@@ -152,11 +152,6 @@ def ast3_parse(
 
 AstNode = ast3.expr | ast3.stmt | ast3.pattern | ast3.ExceptHandler
 
-if sys.version_info >= (3, 11):
-    TryStar = ast3.TryStar
-else:
-    TryStar = Any
-
 if sys.version_info >= (3, 12):
     ast_TypeAlias = ast3.TypeAlias
     ast_ParamSpec = ast3.ParamSpec
@@ -174,6 +169,11 @@ if sys.version_info >= (3, 14):
 else:
     ast_TemplateStr = Any
     ast_Interpolation = Any
+
+if sys.version_info >= (3, 16):
+    ast_Coalesce = ast3.Coalesce
+else:
+    ast_Coalesce = Any
 
 N = TypeVar("N", bound=Node)
 
@@ -206,12 +206,14 @@ def parse(
         options = Options()
     errors.set_file(fnam, module, options=options)
     is_stub_file = fnam.endswith(".pyi")
-    if is_stub_file:
+    if ignore_errors:
+        feature_version = sys.version_info[1]
+    elif is_stub_file:
         feature_version = defaults.PYTHON3_VERSION[1]
-        if options.python_version[0] == 3 and options.python_version[1] > feature_version:
-            feature_version = options.python_version[1]
     else:
         assert options.python_version[0] >= 3
+        feature_version = options.python_version[1]
+    if options.python_version[0] == 3 and options.python_version[1] > feature_version:
         feature_version = options.python_version[1]
     try:
         # Disable
@@ -1381,7 +1383,7 @@ class ASTConverter:
         )
         return self.set_line(node, n)
 
-    def visit_TryStar(self, n: TryStar) -> TryStmt:
+    def visit_TryStar(self, n: ast3.TryStar) -> TryStmt:
         vs = [
             self.set_line(NameExpr(h.name), h) if h.name is not None else None for h in n.handlers
         ]
@@ -1481,6 +1483,8 @@ class ASTConverter:
             op = "and"
         elif isinstance(op_node, ast3.Or):
             op = "or"
+        elif sys.version_info >= (3, 16) and isinstance(op_node, ast_Coalesce):
+            op = "??"
         else:
             raise RuntimeError("unknown BoolOp " + str(type(n)))
 
@@ -1567,9 +1571,15 @@ class ASTConverter:
         iters = [self.visit(c.iter) for c in n.generators]
         ifs_list = [self.translate_expr_list(c.ifs) for c in n.generators]
         is_async = [bool(c.is_async) for c in n.generators]
-        e = DictionaryComprehension(
-            self.visit(n.key), self.visit(n.value), targets, iters, ifs_list, is_async
-        )
+        key = self.visit(n.key)
+        if n.value is not None:
+            value = self.visit(n.value)
+        else:
+            # Our convention for ** unpack in dictionary comprehension matches Ruff
+            # parser, while Python parser has an opposite one.
+            value = key  # type: ignore[unreachable]
+            key = None
+        e = DictionaryComprehension(key, value, targets, iters, ifs_list, is_async)
         return self.set_line(e, n)
 
     # GeneratorExp(expr elt, comprehension* generators)

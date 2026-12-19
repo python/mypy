@@ -6,8 +6,7 @@ import traceback
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from itertools import chain
-from typing import Final, Literal, NoReturn, TextIO, TypeVar
-from typing_extensions import Self
+from typing import Final, Literal, NoReturn, Self, TextIO, TypeVar
 
 from librt.internal import (
     ReadBuffer,
@@ -916,7 +915,9 @@ class Errors:
             if codes.UNUSED_IGNORE.code in ignored_codes:
                 continue
             used_ignored_codes = set(used_ignored_lines[line])
-            unused_ignored_codes = [c for c in ignored_codes if c not in used_ignored_codes]
+            unused_ignored_codes = [
+                c for c in ignored_codes if c not in used_ignored_codes and c in codes.error_codes
+            ]
             # `ignore` is used
             if not ignored_codes and used_ignored_codes:
                 continue
@@ -1053,7 +1054,7 @@ class Errors:
             a.append(s)
             if self.options.pretty:
                 # Add source code fragment and a location marker.
-                if severity == "error" and source_lines and line > 0:
+                if severity == "error" and source_lines and 0 < line <= len(source_lines):
                     source_line = source_lines[line - 1]
                     source_line_expanded = source_line.expandtabs()
                     min_column = len(source_line) - len(source_line.lstrip())

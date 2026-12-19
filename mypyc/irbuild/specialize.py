@@ -15,7 +15,7 @@ See comment below for more documentation.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Final, cast
+from typing import Final
 
 from mypy.nodes import (
     ARG_NAMED,
@@ -30,28 +30,34 @@ from mypy.nodes import (
     MemberExpr,
     NameExpr,
     RefExpr,
+    SliceExpr,
+    StarExpr,
     StrExpr,
     SuperExpr,
     TupleExpr,
     Var,
 )
 from mypy.types import AnyType, TypeOfAny
+from mypyc.ir.class_ir import ClassIR
 from mypyc.ir.ops import (
+    ERR_FALSE,
     BasicBlock,
     Call,
+    ComparisonOp,
     Extend,
     Integer,
+    LoadErrorValue,
     PrimitiveDescription,
     RaiseStandardError,
     Register,
     SetAttr,
     Truncate,
+    TupleGet,
     Unreachable,
     Value,
 )
 from mypyc.ir.rtypes import (
     RInstance,
-    RPrimitive,
     RTuple,
     RType,
     RVec,
@@ -59,15 +65,21 @@ from mypyc.ir.rtypes import (
     bytes_rprimitive,
     bytes_writer_rprimitive,
     c_int_rprimitive,
+    c_pyssize_t_rprimitive,
     dict_rprimitive,
+    int8_rprimitive,
     int16_rprimitive,
     int32_rprimitive,
     int64_rprimitive,
     int_rprimitive,
+    is_any_int,
+    is_bool_or_bit_rprimitive,
     is_bool_rprimitive,
+    is_bytes_rprimitive,
     is_dict_rprimitive,
     is_fixed_width_rtype,
     is_float_rprimitive,
+    is_int8_rprimitive,
     is_int16_rprimitive,
     is_int32_rprimitive,
     is_int64_rprimitive,
@@ -77,6 +89,9 @@ from mypyc.ir.rtypes import (
     is_str_rprimitive,
     is_tagged,
     is_uint8_rprimitive,
+    is_uint16_rprimitive,
+    is_uint32_rprimitive,
+    is_uint64_rprimitive,
     is_weakref_rprimitive,
     list_rprimitive,
     object_rprimitive,
@@ -84,14 +99,19 @@ from mypyc.ir.rtypes import (
     str_rprimitive,
     string_writer_rprimitive,
     uint8_rprimitive,
+    uint16_rprimitive,
+    uint32_rprimitive,
+    uint64_rprimitive,
 )
-from mypyc.irbuild.builder import IRBuilder, get_call_target_fullname
+from mypyc.irbuild.builder import IRBuilder, find_walrus_targets, get_call_target_fullname
 from mypyc.irbuild.constant_fold import constant_fold_expr
 from mypyc.irbuild.for_helpers import (
-    comprehension_helper,
+    can_preallocate_from_generator,
+    comprehension_scope,
+    generator_loop_helper,
     get_expr_length_value,
     sequence_from_generator_preallocate_helper,
-    translate_list_comprehension,
+    translate_generator_to_list,
     translate_set_comprehension,
 )
 from mypyc.irbuild.format_str_tokenizer import (
@@ -109,7 +129,7 @@ from mypyc.irbuild.vec import (
     vec_to_list,
     vec_to_tuple,
 )
-from mypyc.primitives.bytearray_ops import isinstance_bytearray
+from mypyc.primitives.bytearray_ops import bytearray_from_bytes_slice_op, isinstance_bytearray
 from mypyc.primitives.bytes_ops import (
     bytes_adjust_index_op,
     bytes_get_item_unsafe_op,
@@ -126,8 +146,10 @@ from mypyc.primitives.dict_ops import (
 from mypyc.primitives.float_ops import isinstance_float
 from mypyc.primitives.generic_ops import generic_setattr, setup_object
 from mypyc.primitives.int_ops import (
+    int_abs_op,
     int_to_big_endian_op,
     int_to_bytes_op,
+    int_to_index_op,
     int_to_little_endian_op,
     isinstance_int,
 )
@@ -141,8 +163,17 @@ from mypyc.primitives.librt_strings_ops import (
     string_writer_range_check_op,
 )
 from mypyc.primitives.librt_vecs_ops import isinstance_vec
-from mypyc.primitives.list_ops import isinstance_list, new_list_set_item_op
-from mypyc.primitives.misc_ops import isinstance_bool
+from mypyc.primitives.list_ops import isinstance_list
+from mypyc.primitives.misc_ops import (
+    isinstance_bool,
+    isinstance_complex,
+    isinstance_memoryview,
+    isinstance_range,
+    isinstance_slice,
+    isinstance_type,
+    slow_isinstance_op,
+    type_of_int_op,
+)
 from mypyc.primitives.set_ops import isinstance_frozenset, isinstance_set
 from mypyc.primitives.str_ops import (
     bytes_decode_ascii_strict,
@@ -156,7 +187,17 @@ from mypyc.primitives.str_ops import (
     str_get_item_unsafe_as_int_op,
     str_range_check_op,
 )
-from mypyc.primitives.tuple_ops import isinstance_tuple, new_tuple_set_item_op
+from mypyc.primitives.tuple_ops import (
+    isinstance_tuple,
+    new_tuple_set_item_grow_op,
+    new_tuple_set_item_op,
+    new_tuple_set_size_op,
+    tuple_hash_add_op,
+    tuple_hash_finish_op,
+    tuple_hash_int_op,
+    tuple_hash_object_op,
+    tuple_hash_start_op,
+)
 from mypyc.primitives.weakref_ops import weakref_deref_op
 
 # Specializers are attempted before compiling the arguments to the
@@ -174,6 +215,11 @@ Specializer = Callable[["IRBuilder", CallExpr, RefExpr], Value | None]
 # They take four arguments: the IRBuilder, the base expression (target object),
 # the list of argument expressions (positional arguments to the dunder), and the
 # context expression (e.g., IndexExpr) for error reporting.
+#
+# A specializer must return None before evaluating any expressions if it doesn't
+# apply, since the caller then evaluates them using the generic code path. A
+# __setitem__ specializer gets the assigned value as the last argument, and it must
+# evaluate it first, before the base and the index, to match Python semantics.
 DunderSpecializer = Callable[["IRBuilder", Expression, list[Expression], Expression], Value | None]
 
 # Dictionary containing all configured specializers.
@@ -193,6 +239,14 @@ def _apply_specialization(
 ) -> Value | None:
     # TODO: Allow special cases to have default args or named args. Currently they don't since
     #       they check that everything in arg_kinds is ARG_POS.
+
+    # Specializers translate generator expression arguments inline, which doesn't support
+    # unpacking (Python 3.15+). Use the generic path, where transform_generator_expr
+    # reports an error.
+    if any(
+        isinstance(arg, GeneratorExpr) and isinstance(arg.left_expr, StarExpr) for arg in expr.args
+    ):
+        return None
 
     # If there is a specializer for this function, try calling it.
     # Return the first successful one.
@@ -285,6 +339,50 @@ def apply_dunder_specialization(
     return None
 
 
+@specialize_function("builtins.hash")
+def translate_hash(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    """Hash a fixed-length tuple without boxing it (and its items) into a tuple object."""
+    if len(expr.args) == 1 and expr.arg_kinds == [ARG_POS]:
+        if isinstance(builder.node_type(expr.args[0]), RTuple):
+            t = builder.accept(expr.args[0])
+            return builder.coerce(tuple_hash(builder, t, expr.line), int_rprimitive, expr.line)
+    return None
+
+
+def tuple_hash(builder: IRBuilder, t: Value, line: int) -> Value:
+    """Return the hash of an unboxed tuple as a C Py_hash_t, like hash() of the boxed tuple."""
+    assert isinstance(t.type, RTuple)
+    acc = builder.call_c(tuple_hash_start_op, [], line)
+    for i in range(len(t.type.types)):
+        item_hash = tuple_item_hash(builder, builder.add(TupleGet(t, i, line)), line)
+        acc = builder.call_c(tuple_hash_add_op, [acc, item_hash], line)
+    length = Integer(len(t.type.types), c_pyssize_t_rprimitive, line)
+    return builder.call_c(tuple_hash_finish_op, [acc, length], line)
+
+
+def tuple_item_hash(builder: IRBuilder, item: Value, line: int) -> Value:
+    """Return the hash of a tuple item as a C Py_hash_t."""
+    typ = item.type
+    if isinstance(typ, RTuple):
+        return tuple_hash(builder, item, line)
+    if is_bool_or_bit_rprimitive(typ):
+        # hash(False) is 0 and hash(True) is 1
+        return builder.add(Extend(item, c_pyssize_t_rprimitive, signed=False, line=line))
+    if is_tagged(typ) or is_fixed_width_rtype(typ):
+        # A fixed-width int hashes like the int object it boxes to
+        value = builder.coerce(item, int_rprimitive, line)
+        return builder.call_c(tuple_hash_int_op, [value], line)
+    obj = builder.coerce(item, object_rprimitive, line)
+    item_hash = builder.call_c(tuple_hash_object_op, [obj], line)
+    # -1 means that the item couldn't be hashed
+    check = ComparisonOp(
+        item_hash, Integer(-1, c_pyssize_t_rprimitive, line), ComparisonOp.NEQ, line
+    )
+    check.error_kind = ERR_FALSE
+    builder.add(check)
+    return item_hash
+
+
 @specialize_function("builtins.globals")
 def translate_globals(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
     if len(expr.args) == 0:
@@ -299,6 +397,10 @@ def translate_globals(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Va
 @specialize_function("mypy_extensions.i64")
 @specialize_function("mypy_extensions.i32")
 @specialize_function("mypy_extensions.i16")
+@specialize_function("mypy_extensions.i8")
+@specialize_function("mypy_extensions.u64")
+@specialize_function("mypy_extensions.u32")
+@specialize_function("mypy_extensions.u16")
 @specialize_function("mypy_extensions.u8")
 def translate_builtins_with_unary_dunder(
     builder: IRBuilder, expr: CallExpr, callee: RefExpr
@@ -311,7 +413,7 @@ def translate_builtins_with_unary_dunder(
         arg = expr.args[0]
         arg_typ = builder.node_type(arg)
         shortname = callee.fullname.split(".")[1]
-        if shortname in ("i64", "i32", "i16", "u8"):
+        if shortname in ("i64", "i32", "i16", "i8", "u64", "u32", "u16", "u8"):
             method = "__int__"
         else:
             method = f"__{shortname}__"
@@ -319,6 +421,45 @@ def translate_builtins_with_unary_dunder(
             obj = builder.accept(arg)
             return builder.gen_method_call(obj, method, [], None, expr.line)
 
+    return None
+
+
+@specialize_function("builtins.abs")
+def translate_abs(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    if len(expr.args) == 1 and expr.arg_kinds == [ARG_POS]:
+        arg_type = builder.node_type(expr.args[0])
+        if is_fixed_width_rtype(arg_type):
+            arg = builder.accept(expr.args[0])
+            return builder.builder.primitive_op(int_abs_op, [arg], expr.line, type_args=[arg_type])
+    return None
+
+
+@specialize_function("builtins.round")
+def translate_round(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    if len(expr.args) == 1 and expr.arg_kinds == [ARG_POS]:
+        arg_type = builder.node_type(expr.args[0])
+        if is_int_rprimitive(arg_type):
+            arg = builder.accept(expr.args[0])
+            # A long int can be an instance of an int subclass that overrides __round__.
+            arg_class = builder.primitive_op(type_of_int_op, [arg], expr.line)
+            int_class = builder.load_builtin("builtins.int", expr.line)
+            assert int_class is not None
+            is_exact_int = builder.translate_is_op(arg_class, int_class, "is", expr.line)
+            exact_block, subclass_block, next_block = BasicBlock(), BasicBlock(), BasicBlock()
+            result = Register(int_rprimitive)
+            builder.add_bool_branch(is_exact_int, exact_block, subclass_block)
+
+            builder.activate_block(exact_block)
+            builder.assign(result, arg, expr.line)
+            builder.goto(next_block)
+
+            builder.activate_block(subclass_block)
+            rounded = builder.call_refexpr_with_args(expr, callee, [arg])
+            builder.assign(result, builder.coerce(rounded, int_rprimitive, expr.line), expr.line)
+            builder.goto(next_block)
+
+            builder.activate_block(next_block)
+            return result
     return None
 
 
@@ -350,6 +491,38 @@ def translate_vec_to_list(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -
             vec = builder.accept(expr.args[0])
             return vec_to_list(builder.builder, vec, expr.line)
     return None
+
+
+@specialize_function("builtins.bytearray")
+def translate_bytearray_from_bytes_slice(
+    builder: IRBuilder, expr: CallExpr, callee: RefExpr
+) -> Value | None:
+    """Construct a bytearray from a bytes slice without an intermediate copy."""
+    if len(expr.args) != 1 or expr.arg_kinds != [ARG_POS]:
+        return None
+    arg = expr.args[0]
+    if not isinstance(arg, IndexExpr) or not is_bytes_rprimitive(builder.node_type(arg.base)):
+        return None
+    index = arg.index
+    if (
+        not isinstance(index, SliceExpr)
+        or index.stride is not None
+        or (index.begin_index is not None and not is_any_int(builder.node_type(index.begin_index)))
+        or (index.end_index is not None and not is_any_int(builder.node_type(index.end_index)))
+    ):
+        return None
+
+    obj = builder.accept(arg.base)
+    # Use the default-argument sentinel so subclass slicing still receives None.
+    if index.begin_index is None:
+        start = builder.add(LoadErrorValue(int_rprimitive, is_borrowed=True))
+    else:
+        start = builder.accept(index.begin_index)
+    if index.end_index is None:
+        end = builder.add(LoadErrorValue(int_rprimitive, is_borrowed=True))
+    else:
+        end = builder.accept(index.end_index)
+    return builder.primitive_op(bytearray_from_bytes_slice_op, [obj, start, end], expr.line)
 
 
 @specialize_function("builtins.list")
@@ -387,28 +560,17 @@ def dict_methods_fast_path(builder: IRBuilder, expr: CallExpr, callee: RefExpr) 
 def translate_list_from_generator_call(
     builder: IRBuilder, expr: CallExpr, callee: RefExpr
 ) -> Value | None:
-    """Special case for simplest list comprehension.
+    """Special case for list(<generator expression>), which acts like a list comprehension.
 
     For example:
-        list(f(x) for x in some_list/some_tuple/some_str)
-    'translate_list_comprehension()' would take care of other cases
-    if this fails.
+        list(f(x) for x in some_iterable)
     """
     if (
         len(expr.args) == 1
         and expr.arg_kinds[0] == ARG_POS
         and isinstance(expr.args[0], GeneratorExpr)
     ):
-
-        def set_item(x: Value, y: Value, z: Value, line: int) -> None:
-            builder.call_c(new_list_set_item_op, [x, y, z], line)
-
-        return sequence_from_generator_preallocate_helper(
-            builder,
-            expr.args[0],
-            empty_op_llbuilder=builder.builder.new_list_op_with_length,
-            set_item_op=set_item,
-        )
+        return translate_generator_to_list(builder, expr.args[0])
     return None
 
 
@@ -437,17 +599,28 @@ def translate_tuple_from_generator_call(
         len(expr.args) == 1
         and expr.arg_kinds[0] == ARG_POS
         and isinstance(expr.args[0], GeneratorExpr)
+        and can_preallocate_from_generator(builder, expr.args[0], resizable=True)
     ):
+        gen = expr.args[0]
 
         def set_item(x: Value, y: Value, z: Value, line: int) -> None:
             builder.call_c(new_tuple_set_item_op, [x, y, z], line)
 
-        return sequence_from_generator_preallocate_helper(
-            builder,
-            expr.args[0],
-            empty_op_llbuilder=builder.builder.new_tuple_with_length,
-            set_item_op=set_item,
-        )
+        def set_item_grow(x: Value, y: Value, z: Value, line: int) -> Value:
+            return builder.call_c(new_tuple_set_item_grow_op, [x, y, z], line)
+
+        def set_size(x: Value, y: Value, line: int) -> Value:
+            return builder.call_c(new_tuple_set_size_op, [x, y], line)
+
+        with comprehension_scope(builder, gen):
+            return sequence_from_generator_preallocate_helper(
+                builder,
+                gen,
+                empty_op_llbuilder=builder.builder.new_tuple_with_length,
+                set_item_op=set_item,
+                append_op=set_item_grow,
+                set_size_op=set_size,
+            )
     return None
 
 
@@ -465,7 +638,9 @@ def translate_set_from_generator_call(
         and expr.arg_kinds[0] == ARG_POS
         and isinstance(expr.args[0], GeneratorExpr)
     ):
-        return translate_set_comprehension(builder, expr.args[0])
+        gen = expr.args[0]
+        with comprehension_scope(builder, gen):
+            return translate_set_comprehension(builder, gen)
     return None
 
 
@@ -519,28 +694,29 @@ def translate_safe_generator_call(
         and expr.arg_kinds[0] == ARG_POS
         and isinstance(expr.args[0], GeneratorExpr)
     ):
-        if isinstance(callee, MemberExpr):
+        receiver = builder.accept(callee.expr) if isinstance(callee, MemberExpr) else None
+        other_args: list[Value] = []
+
+        def gen_other_args() -> None:
+            other_args.extend(builder.accept(arg) for arg in expr.args[1:])
+
+        items = translate_generator_to_list(
+            builder, expr.args[0], before_loop=gen_other_args if len(expr.args) > 1 else None
+        )
+        args = [items] + other_args
+        if receiver is not None:
+            assert isinstance(callee, MemberExpr)
             return builder.gen_method_call(
-                builder.accept(callee.expr),
+                receiver,
                 callee.name,
-                (
-                    [translate_list_comprehension(builder, expr.args[0])]
-                    + [builder.accept(arg) for arg in expr.args[1:]]
-                ),
+                args,
                 builder.node_type(expr),
                 expr.line,
                 expr.arg_kinds,
                 expr.arg_names,
             )
         else:
-            return builder.call_refexpr_with_args(
-                expr,
-                callee,
-                (
-                    [translate_list_comprehension(builder, expr.args[0])]
-                    + [builder.accept(arg) for arg in expr.args[1:]]
-                ),
-            )
+            return builder.call_refexpr_with_args(expr, callee, args)
     return None
 
 
@@ -582,7 +758,6 @@ def any_all_helper(
     init_val = initial_value()
     retval = Register(bool_rprimitive, line=init_val.line)
     builder.assign(retval, init_val, init_val.line)
-    loop_params = list(zip(gen.indices, gen.sequences, gen.condlists, gen.is_async))
     true_block, false_block, exit_block = BasicBlock(), BasicBlock(), BasicBlock()
 
     def gen_inner_stmts() -> None:
@@ -594,7 +769,7 @@ def any_all_helper(
         builder.goto(exit_block)
         builder.activate_block(false_block)
 
-    comprehension_helper(builder, loop_params, gen_inner_stmts, gen.line)
+    generator_loop_helper(builder, gen, gen_inner_stmts)
     builder.goto_and_activate(exit_block)
 
     return retval
@@ -625,9 +800,10 @@ def translate_sum_call(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> V
     gen_expr = expr.args[0]
     target_type = builder.node_type(expr)
     retval = Register(target_type, line=expr.line)
-    builder.assign(
-        retval, builder.coerce(builder.accept(start_expr), target_type, expr.line), expr.line
-    )
+
+    def gen_start() -> None:
+        start = builder.coerce(builder.accept(start_expr), target_type, expr.line)
+        builder.assign(retval, start, expr.line)
 
     def gen_inner_stmts() -> None:
         call_expr = builder.accept(gen_expr.left_expr)
@@ -635,10 +811,7 @@ def translate_sum_call(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> V
             retval, builder.binary_op(retval, call_expr, "+", call_expr.line), call_expr.line
         )
 
-    loop_params = list(
-        zip(gen_expr.indices, gen_expr.sequences, gen_expr.condlists, gen_expr.is_async)
-    )
-    comprehension_helper(builder, loop_params, gen_inner_stmts, gen_expr.line)
+    generator_loop_helper(builder, gen_expr, gen_inner_stmts, before_loop=gen_start)
 
     return retval
 
@@ -678,8 +851,12 @@ def translate_next_call(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> 
 
     gen = expr.args[0]
     retval = Register(builder.node_type(expr))
-    default_val = builder.accept(expr.args[1]) if len(expr.args) > 1 else None
+    default_val: Value | None = None
     exit_block = BasicBlock()
+
+    def gen_default() -> None:
+        nonlocal default_val
+        default_val = builder.accept(expr.args[1])
 
     def gen_inner_stmts() -> None:
         # next takes the first element of the generator, so if
@@ -687,8 +864,9 @@ def translate_next_call(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> 
         builder.assign(retval, builder.accept(gen.left_expr), gen.left_expr.line)
         builder.goto(exit_block)
 
-    loop_params = list(zip(gen.indices, gen.sequences, gen.condlists, gen.is_async))
-    comprehension_helper(builder, loop_params, gen_inner_stmts, gen.line)
+    generator_loop_helper(
+        builder, gen, gen_inner_stmts, before_loop=gen_default if len(expr.args) > 1 else None
+    )
 
     # Now we need the case for when nothing got hit. If there was
     # a default value, we produce it, and otherwise we raise
@@ -708,16 +886,25 @@ isinstance_primitives: Final = {
     "builtins.bool": isinstance_bool,
     "builtins.bytearray": isinstance_bytearray,
     "builtins.bytes": isinstance_bytes,
+    "builtins.complex": isinstance_complex,
     "builtins.dict": isinstance_dict,
     "builtins.float": isinstance_float,
     "builtins.frozenset": isinstance_frozenset,
     "builtins.int": isinstance_int,
     "builtins.list": isinstance_list,
+    "builtins.memoryview": isinstance_memoryview,
+    "builtins.range": isinstance_range,
     "builtins.set": isinstance_set,
+    "builtins.slice": isinstance_slice,
     "builtins.str": isinstance_str,
     "builtins.tuple": isinstance_tuple,
+    "builtins.type": isinstance_type,
     "librt.vecs.vec": isinstance_vec,
 }
+
+
+# A function that generates a check of an isinstance() argument against one class
+IsinstanceCheck = Callable[[], Value]
 
 
 @specialize_function("builtins.isinstance")
@@ -733,10 +920,6 @@ def translate_isinstance(builder: IRBuilder, expr: CallExpr, callee: RefExpr) ->
 
     obj_expr = expr.args[0]
     type_expr = expr.args[1]
-
-    if isinstance(type_expr, TupleExpr) and not type_expr.items:
-        # we can compile this case to a noop
-        return builder.false()
 
     if isinstance(type_expr, (RefExpr, TupleExpr)):
         builder.types[obj_expr] = AnyType(TypeOfAny.from_error)
@@ -759,54 +942,111 @@ def translate_isinstance(builder: IRBuilder, expr: CallExpr, callee: RefExpr) ->
                 return builder.primitive_op(desc, [obj], expr.line)
 
     elif isinstance(type_expr, TupleExpr):
-        node_names: list[str] = []
-        for item in type_expr.items:
-            if not isinstance(item, RefExpr):
-                return None
-            if item.node is None:
-                return None
-            if item.node.fullname not in node_names:
-                node_names.append(item.node.fullname)
-
-        descs = [isinstance_primitives.get(fullname) for fullname in node_names]
-        if None in descs:
-            # not all types are primitive types, abort
+        items = flatten_isinstance_classes(type_expr)
+        if any(isinstance(item, StarExpr) for item in items) or find_walrus_targets(type_expr):
+            # Fall back to building a tuple. A star item has an unknown number of classes,
+            # and a walrus could reassign a variable used as an earlier class before the
+            # check that uses it.
             return None
 
         obj = builder.accept(obj_expr)
 
-        retval = Register(bool_rprimitive)
-        pass_block = BasicBlock()
-        fail_block = BasicBlock()
-        exit_block = BasicBlock()
+        # Generate checks for all the classes. Classes that need to be evaluated are
+        # evaluated now, in order, so that errors are raised before any checks are
+        # performed (as with an explicit tuple). Native classes and primitive types
+        # can be checked without evaluating them.
+        checks: list[IsinstanceCheck] = []
+        seen: set[str] = set()
+        for item in items:
+            if isinstance(item, RefExpr) and item.node is not None:
+                fullname = item.node.fullname
+                if fullname in seen:
+                    continue
+                irs = builder.flatten_classes(item)
+                # Non-extension classes may have a metaclass with __instancecheck__, so
+                # they are checked using PyObject_IsInstance below.
+                if irs is not None and irs[0].is_ext_class:
+                    seen.add(fullname)
+                    checks.append(native_isinstance_check(builder, obj, irs[0], expr.line))
+                    continue
+                desc = isinstance_primitives.get(fullname)
+                if desc is not None:
+                    seen.add(fullname)
+                    checks.append(primitive_isinstance_check(builder, obj, desc, expr.line))
+                    continue
+            cls = builder.accept(item)
+            checks.append(generic_isinstance_check(builder, obj, cls, expr.line))
 
-        # Chain the checks: if any succeed, jump to pass_block; else, continue
-        for i, desc in enumerate(descs):
-            is_last = i == len(descs) - 1
-            next_block = fail_block if is_last else BasicBlock()
-            builder.add_bool_branch(
-                builder.primitive_op(cast(PrimitiveDescription, desc), [obj], expr.line),
-                pass_block,
-                next_block,
-            )
-            if not is_last:
-                builder.activate_block(next_block)
-
-        # If any check passed
-        builder.activate_block(pass_block)
-        builder.assign(retval, builder.true(), expr.line)
-        builder.goto(exit_block)
-
-        # If all checks failed
-        builder.activate_block(fail_block)
-        builder.assign(retval, builder.false(), expr.line)
-        builder.goto(exit_block)
-
-        # Return the result
-        builder.activate_block(exit_block)
-        return retval
+        return isinstance_any_of(builder, checks, expr.line)
 
     return None
+
+
+def flatten_isinstance_classes(type_expr: TupleExpr) -> list[Expression]:
+    """Flatten nested tuples in isinstance(obj, (A, (B, C))).
+
+    isinstance() treats these the same as a flat tuple of classes.
+    """
+    result: list[Expression] = []
+    for item in type_expr.items:
+        if isinstance(item, TupleExpr):
+            result.extend(flatten_isinstance_classes(item))
+        else:
+            result.append(item)
+    return result
+
+
+def native_isinstance_check(
+    builder: IRBuilder, obj: Value, class_ir: ClassIR, line: int
+) -> IsinstanceCheck:
+    return lambda: builder.builder.isinstance_native(obj, class_ir, line)
+
+
+def primitive_isinstance_check(
+    builder: IRBuilder, obj: Value, desc: PrimitiveDescription, line: int
+) -> IsinstanceCheck:
+    return lambda: builder.primitive_op(desc, [obj], line)
+
+
+def generic_isinstance_check(
+    builder: IRBuilder, obj: Value, cls: Value, line: int
+) -> IsinstanceCheck:
+    return lambda: builder.primitive_op(slow_isinstance_op, [obj, cls], line)
+
+
+def isinstance_any_of(builder: IRBuilder, checks: list[IsinstanceCheck], line: int) -> Value:
+    """Generate checks in order, stopping at the first one that succeeds."""
+    if not checks:
+        return builder.false()
+    if len(checks) == 1:
+        return checks[0]()
+
+    retval = Register(bool_rprimitive)
+    pass_block = BasicBlock()
+    fail_block = BasicBlock()
+    exit_block = BasicBlock()
+
+    # Chain the checks: if any succeed, jump to pass_block; else, continue
+    for i, check in enumerate(checks):
+        is_last = i == len(checks) - 1
+        next_block = fail_block if is_last else BasicBlock()
+        builder.add_bool_branch(check(), pass_block, next_block)
+        if not is_last:
+            builder.activate_block(next_block)
+
+    # If any check passed
+    builder.activate_block(pass_block)
+    builder.assign(retval, builder.true(), line)
+    builder.goto(exit_block)
+
+    # If all checks failed
+    builder.activate_block(fail_block)
+    builder.assign(retval, builder.false(), line)
+    builder.goto(exit_block)
+
+    # Return the result
+    builder.activate_block(exit_block)
+    return retval
 
 
 @specialize_function("setdefault", dict_rprimitive)
@@ -1061,9 +1301,22 @@ def translate_i64(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value 
     arg_type = builder.node_type(arg)
     if is_int64_rprimitive(arg_type):
         return builder.accept(arg)
-    elif is_int32_rprimitive(arg_type) or is_int16_rprimitive(arg_type):
+    elif (
+        is_int32_rprimitive(arg_type)
+        or is_int16_rprimitive(arg_type)
+        or is_int8_rprimitive(arg_type)
+    ):
         val = builder.accept(arg)
         return builder.add(Extend(val, int64_rprimitive, signed=True, line=expr.line))
+    elif is_uint64_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int64_rprimitive, line=expr.line))
+    elif is_uint32_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Extend(val, int64_rprimitive, signed=False, line=expr.line))
+    elif is_uint16_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Extend(val, int64_rprimitive, signed=False, line=expr.line))
     elif is_uint8_rprimitive(arg_type):
         val = builder.accept(arg)
         return builder.add(Extend(val, int64_rprimitive, signed=False, line=expr.line))
@@ -1084,15 +1337,23 @@ def translate_i32(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value 
     elif is_int64_rprimitive(arg_type):
         val = builder.accept(arg)
         return builder.add(Truncate(val, int32_rprimitive, line=expr.line))
-    elif is_int16_rprimitive(arg_type):
+    elif is_int16_rprimitive(arg_type) or is_int8_rprimitive(arg_type):
         val = builder.accept(arg)
         return builder.add(Extend(val, int32_rprimitive, signed=True, line=expr.line))
+    elif is_uint64_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int32_rprimitive, line=expr.line))
+    elif is_uint32_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int32_rprimitive, line=expr.line))
+    elif is_uint16_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Extend(val, int32_rprimitive, signed=False, line=expr.line))
     elif is_uint8_rprimitive(arg_type):
         val = builder.accept(arg)
         return builder.add(Extend(val, int32_rprimitive, signed=False, line=expr.line))
     elif is_int_rprimitive(arg_type) or is_bool_rprimitive(arg_type):
         val = builder.accept(arg)
-        val = truncate_literal(val, int32_rprimitive)
         return builder.coerce(val, int32_rprimitive, expr.line)
     return None
 
@@ -1108,13 +1369,142 @@ def translate_i16(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value 
     elif is_int32_rprimitive(arg_type) or is_int64_rprimitive(arg_type):
         val = builder.accept(arg)
         return builder.add(Truncate(val, int16_rprimitive, line=expr.line))
+    elif is_uint64_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int16_rprimitive, line=expr.line))
+    elif is_uint32_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int16_rprimitive, line=expr.line))
+    elif is_uint16_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int16_rprimitive, line=expr.line))
     elif is_uint8_rprimitive(arg_type):
         val = builder.accept(arg)
         return builder.add(Extend(val, int16_rprimitive, signed=False, line=expr.line))
+    elif is_int8_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Extend(val, int16_rprimitive, signed=True, line=expr.line))
     elif is_int_rprimitive(arg_type) or is_bool_rprimitive(arg_type):
         val = builder.accept(arg)
-        val = truncate_literal(val, int16_rprimitive)
         return builder.coerce(val, int16_rprimitive, expr.line)
+    return None
+
+
+@specialize_function("mypy_extensions.i8")
+def translate_i8(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    if len(expr.args) != 1 or expr.arg_kinds[0] != ARG_POS:
+        return None
+    arg = expr.args[0]
+    arg_type = builder.node_type(arg)
+    if is_int8_rprimitive(arg_type):
+        return builder.accept(arg)
+    elif (
+        is_int16_rprimitive(arg_type)
+        or is_int32_rprimitive(arg_type)
+        or is_int64_rprimitive(arg_type)
+    ):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int8_rprimitive, line=expr.line))
+    elif (
+        is_uint64_rprimitive(arg_type)
+        or is_uint32_rprimitive(arg_type)
+        or is_uint16_rprimitive(arg_type)
+        or is_uint8_rprimitive(arg_type)
+    ):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, int8_rprimitive, line=expr.line))
+    elif is_int_rprimitive(arg_type) or is_bool_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.coerce(val, int8_rprimitive, expr.line)
+    return None
+
+
+@specialize_function("mypy_extensions.u64")
+def translate_u64(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    if len(expr.args) != 1 or expr.arg_kinds[0] != ARG_POS:
+        return None
+    arg = expr.args[0]
+    arg_type = builder.node_type(arg)
+    if is_uint64_rprimitive(arg_type):
+        return builder.accept(arg)
+    elif is_int64_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.add(Truncate(val, uint64_rprimitive, line=expr.line))
+    elif (
+        is_int32_rprimitive(arg_type)
+        or is_int16_rprimitive(arg_type)
+        or is_int8_rprimitive(arg_type)
+    ):
+        val = builder.accept(arg)
+        return builder.add(Extend(val, uint64_rprimitive, signed=True, line=expr.line))
+    elif (
+        is_uint32_rprimitive(arg_type)
+        or is_uint16_rprimitive(arg_type)
+        or is_uint8_rprimitive(arg_type)
+    ):
+        val = builder.accept(arg)
+        return builder.add(Extend(val, uint64_rprimitive, signed=False, line=expr.line))
+    elif is_int_rprimitive(arg_type) or is_bool_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.coerce(val, uint64_rprimitive, expr.line)
+    return None
+
+
+@specialize_function("mypy_extensions.u32")
+def translate_u32(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    if len(expr.args) != 1 or expr.arg_kinds[0] != ARG_POS:
+        return None
+    arg = expr.args[0]
+    arg_type = builder.node_type(arg)
+    if is_uint32_rprimitive(arg_type):
+        return builder.accept(arg)
+    elif (
+        is_int16_rprimitive(arg_type)
+        or is_int8_rprimitive(arg_type)
+        or is_int32_rprimitive(arg_type)
+        or is_int64_rprimitive(arg_type)
+        or is_uint64_rprimitive(arg_type)
+        or is_uint16_rprimitive(arg_type)
+        or is_uint8_rprimitive(arg_type)
+    ):
+        val = builder.accept(arg)
+        if is_uint16_rprimitive(arg_type) or is_uint8_rprimitive(arg_type):
+            return builder.add(Extend(val, uint32_rprimitive, signed=False, line=expr.line))
+        if is_int16_rprimitive(arg_type) or is_int8_rprimitive(arg_type):
+            return builder.add(Extend(val, uint32_rprimitive, signed=True, line=expr.line))
+        return builder.add(Truncate(val, uint32_rprimitive, line=expr.line))
+    elif is_int_rprimitive(arg_type) or is_bool_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.coerce(val, uint32_rprimitive, expr.line)
+    return None
+
+
+@specialize_function("mypy_extensions.u16")
+def translate_u16(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    if len(expr.args) != 1 or expr.arg_kinds[0] != ARG_POS:
+        return None
+    arg = expr.args[0]
+    arg_type = builder.node_type(arg)
+    if is_uint16_rprimitive(arg_type):
+        return builder.accept(arg)
+    elif (
+        is_int16_rprimitive(arg_type)
+        or is_int8_rprimitive(arg_type)
+        or is_int32_rprimitive(arg_type)
+        or is_int64_rprimitive(arg_type)
+        or is_uint64_rprimitive(arg_type)
+        or is_uint32_rprimitive(arg_type)
+        or is_uint8_rprimitive(arg_type)
+    ):
+        val = builder.accept(arg)
+        if is_uint8_rprimitive(arg_type):
+            return builder.add(Extend(val, uint16_rprimitive, signed=False, line=expr.line))
+        if is_int8_rprimitive(arg_type):
+            return builder.add(Extend(val, uint16_rprimitive, signed=True, line=expr.line))
+        return builder.add(Truncate(val, uint16_rprimitive, line=expr.line))
+    elif is_int_rprimitive(arg_type) or is_bool_rprimitive(arg_type):
+        val = builder.accept(arg)
+        return builder.coerce(val, uint16_rprimitive, expr.line)
     return None
 
 
@@ -1127,33 +1517,20 @@ def translate_u8(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value |
     if is_uint8_rprimitive(arg_type):
         return builder.accept(arg)
     elif (
-        is_int16_rprimitive(arg_type)
+        is_int8_rprimitive(arg_type)
+        or is_int16_rprimitive(arg_type)
         or is_int32_rprimitive(arg_type)
         or is_int64_rprimitive(arg_type)
+        or is_uint64_rprimitive(arg_type)
+        or is_uint32_rprimitive(arg_type)
+        or is_uint16_rprimitive(arg_type)
     ):
         val = builder.accept(arg)
         return builder.add(Truncate(val, uint8_rprimitive, line=expr.line))
     elif is_int_rprimitive(arg_type) or is_bool_rprimitive(arg_type):
         val = builder.accept(arg)
-        val = truncate_literal(val, uint8_rprimitive)
         return builder.coerce(val, uint8_rprimitive, expr.line)
     return None
-
-
-def truncate_literal(value: Value, rtype: RPrimitive) -> Value:
-    """If value is an integer literal value, truncate it to given native int rtype.
-
-    For example, truncate 256 into 0 if rtype is u8.
-    """
-    if not isinstance(value, Integer):
-        return value  # Not a literal, nothing to do
-    x = value.numeric_value()
-    max_unsigned = (1 << (rtype.size * 8)) - 1
-    x = x & max_unsigned
-    if rtype.is_signed and x >= (max_unsigned + 1) // 2:
-        # Adjust to make it a negative value
-        x -= max_unsigned + 1
-    return Integer(x, rtype)
 
 
 @specialize_function("builtins.int")
@@ -1193,6 +1570,35 @@ def translate_float(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Valu
     return None
 
 
+@specialize_function("builtins.type")
+def translate_type(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    """Get the type of an unboxed int, float or bool without boxing it.
+
+    Only these exact types are handled. A union such as 'bool | int' is boxed
+    already, and unboxing it as an int would lose the type of a bool.
+    """
+    if len(expr.args) != 1 or expr.arg_kinds[0] != ARG_POS:
+        return None
+    arg = expr.args[0]
+    arg_type = builder.node_type(arg)
+    if is_int_rprimitive(arg_type):
+        # A long int can be an instance of a subclass of int
+        return builder.primitive_op(type_of_int_op, [builder.accept(arg)], expr.line)
+    if is_bool_rprimitive(arg_type):
+        type_name = "builtins.bool"
+    elif is_float_rprimitive(arg_type):
+        type_name = "builtins.float"
+    elif is_fixed_width_rtype(arg_type):
+        type_name = "builtins.int"
+    else:
+        return None
+    # The type doesn't depend on the value, but the argument can have side effects
+    builder.accept(arg)
+    type_obj = builder.load_builtin(type_name, expr.line)
+    assert type_obj is not None
+    return type_obj
+
+
 @specialize_function("builtins.ord")
 def translate_ord(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
     if len(expr.args) != 1 or expr.arg_kinds[0] != ARG_POS:
@@ -1221,6 +1627,7 @@ def translate_ord(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value 
                     str_adjust_index_op,
                     str_range_check_op,
                     str_get_item_unsafe_as_int_op,
+                    "string index out of range",
                 )
                 return result
 
@@ -1287,23 +1694,24 @@ def translate_object_setattr(builder: IRBuilder, expr: CallExpr, callee: RefExpr
     if not ((is_super and len(expr.args) >= 2) or (is_object_callee and len(expr.args) >= 3)):
         return None
 
-    self_reg = builder.accept(expr.args[0]) if is_object_callee else builder.self()
     ir = builder.get_current_class_ir()
     if ir and (not ir.is_ext_class or ir.builtin_base or ir.inherits_python):
         return None
+    self_reg = builder.accept(expr.args[0]) if is_object_callee else builder.self()
     # Need to offset by 1 for super().__setattr__ calls because there is no self arg in this case.
     name_idx = 0 if is_super else 1
     value_idx = 1 if is_super else 2
     attr_name = expr.args[name_idx]
     attr_value = expr.args[value_idx]
-    value = builder.accept(attr_value)
 
     if isinstance(attr_name, StrExpr) and ir and ir.has_attr(attr_name.value):
         name = attr_name.value
-        value = builder.coerce(value, ir.attributes[name], expr.line)
+        value = builder.coerce(builder.accept(attr_value), ir.attributes[name], expr.line)
         return builder.add(SetAttr(self_reg, name, value, expr.line))
 
+    # Evaluate the name before the value, in the order of the arguments.
     name_reg = builder.accept(attr_name)
+    value = builder.accept(attr_value)
     return builder.call_c(generic_setattr, [self_reg, name_reg, value], expr.line)
 
 
@@ -1378,6 +1786,17 @@ def specialize_int_to_bytes(builder: IRBuilder, expr: CallExpr, callee: RefExpr)
     )
 
 
+def coerce_int_index_to_int64(builder: IRBuilder, index: Value, line: int) -> Value:
+    """Coerce an int index to i64 for the specialized item access primitives.
+
+    Like CPython, raise IndexError (instead of ValueError, as a regular
+    coercion would) if the index doesn't fit in Py_ssize_t.
+    """
+    return builder.builder.coerce_int_to_fixed_width(
+        index, int64_rprimitive, line, slow_path_op=int_to_index_op
+    )
+
+
 def translate_getitem_with_bounds_check(
     builder: IRBuilder,
     base_expr: Expression,
@@ -1386,6 +1805,7 @@ def translate_getitem_with_bounds_check(
     adjust_index_op: PrimitiveDescription,
     range_check_op: PrimitiveDescription,
     get_item_unsafe_op: PrimitiveDescription,
+    index_error_msg: str = "index out of range",
 ) -> Value | None:
     """Shared helper for optimized __getitem__ with bounds checking.
 
@@ -1411,11 +1831,35 @@ def translate_getitem_with_bounds_check(
     if len(args) != 1:
         return None
 
+    # The index could also be a slice (or Any), for example
+    index_type = builder.node_type(args[0])
+    if not (is_tagged(index_type) or is_fixed_width_rtype(index_type)):
+        return None
+
     # Get the object
     obj = builder.accept(base_expr)
 
     # Get the index argument
     index = builder.accept(args[0])
+    if is_int_rprimitive(index.type):
+        index = coerce_int_index_to_int64(builder, index, ctx_expr.line)
+
+    # Create blocks for branching
+    valid_block = BasicBlock()
+    invalid_block = BasicBlock()
+
+    if is_uint64_rprimitive(index.type):
+        # A u64 value that doesn't fit in i64 is always out of range, so raise
+        # IndexError (instead of the generic overflow error from coercion)
+        fits = builder.add(
+            ComparisonOp(
+                index, Integer(2**63 - 1, uint64_rprimitive), ComparisonOp.ULE, ctx_expr.line
+            )
+        )
+        fits_block = BasicBlock()
+        builder.add_bool_branch(fits, fits_block, invalid_block)
+        builder.activate_block(fits_block)
+        index = builder.add(Truncate(index, int64_rprimitive, ctx_expr.line))
 
     # Adjust the index (handle negative indices)
     adjusted_index = builder.primitive_op(adjust_index_op, [obj, index], ctx_expr.line)
@@ -1423,17 +1867,11 @@ def translate_getitem_with_bounds_check(
     # Check if the adjusted index is in valid range
     range_check = builder.primitive_op(range_check_op, [obj, adjusted_index], ctx_expr.line)
 
-    # Create blocks for branching
-    valid_block = BasicBlock()
-    invalid_block = BasicBlock()
-
     builder.add_bool_branch(range_check, valid_block, invalid_block)
 
     # Handle invalid index - raise IndexError
     builder.activate_block(invalid_block)
-    builder.add(
-        RaiseStandardError(RaiseStandardError.INDEX_ERROR, "index out of range", ctx_expr.line)
-    )
+    builder.add(RaiseStandardError(RaiseStandardError.INDEX_ERROR, index_error_msg, ctx_expr.line))
     builder.add(Unreachable())
 
     # Handle valid index - get the item
@@ -1456,6 +1894,7 @@ def translate_bytes_writer_get_item(
         bytes_writer_adjust_index_op,
         bytes_writer_range_check_op,
         bytes_writer_get_item_unsafe_op,
+        "BytesWriter index out of range",
     )
 
 
@@ -1468,12 +1907,19 @@ def translate_bytes_writer_set_item(
     if len(args) != 2:
         return None
 
-    # Get the BytesWriter object
-    obj = builder.accept(base_expr)
-
-    # Get the index and value arguments
-    index = builder.accept(args[0])
+    # Evaluate the value first, then the BytesWriter object and the index, as Python
+    # evaluates the rvalue of an assignment before the target.
     value = builder.accept(args[1])
+    obj = builder.accept(base_expr)
+    index = builder.accept(args[0])
+
+    # Convert the index and value before checking the index, since the conversions
+    # can call __index__, which can change the length or the buffer of the writer.
+    if is_int_rprimitive(index.type):
+        index = coerce_int_index_to_int64(builder, index, ctx_expr.line)
+    else:
+        index = builder.coerce(index, int64_rprimitive, ctx_expr.line)
+    value = builder.coerce(value, uint8_rprimitive, ctx_expr.line)
 
     # Adjust the index (handle negative indices)
     adjusted_index = builder.primitive_op(
@@ -1494,7 +1940,9 @@ def translate_bytes_writer_set_item(
     # Handle invalid index - raise IndexError
     builder.activate_block(invalid_block)
     builder.add(
-        RaiseStandardError(RaiseStandardError.INDEX_ERROR, "index out of range", ctx_expr.line)
+        RaiseStandardError(
+            RaiseStandardError.INDEX_ERROR, "BytesWriter index out of range", ctx_expr.line
+        )
     )
     builder.add(Unreachable())
 
@@ -1520,6 +1968,7 @@ def translate_string_writer_get_item(
         string_writer_adjust_index_op,
         string_writer_range_check_op,
         string_writer_get_item_unsafe_op,
+        "StringWriter index out of range",
     )
 
 
@@ -1590,4 +2039,38 @@ def translate_vec_pop(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Va
             else:
                 index_value = Integer(-1, int64_rprimitive)
             return vec_pop(builder.builder, vec_value, index_value, vec_arg.line)
+    return None
+
+
+@specialize_function("weakref.ReferenceType")
+@specialize_function("_weakref.proxy")
+def check_weakref_target(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    """Report an error if a weak reference to a native instance can't be created.
+
+    Native classes only support weak references if requested explicitly, so a
+    weakref.ref() or weakref.proxy() call would fail at runtime. This is best effort:
+    we only detect calls where the argument has a precise native class type.
+    Interpreted subclasses always support weak references, so the call may succeed
+    if the class allows interpreted subclasses.
+
+    This doesn't generate any code, so translation continues as usual.
+    """
+    if expr.args and expr.arg_kinds[0] == ARG_POS:
+        rtype = builder.node_type(expr.args[0])
+        if (
+            isinstance(rtype, RInstance)
+            and not rtype.class_ir.is_trait
+            and not rtype.class_ir.supports_weakrefs()
+            and not rtype.class_ir.allow_interpreted_subclasses
+        ):
+            builder.error(
+                "Cannot create weak reference to instance of native class "
+                f'"{rtype.class_ir.fullname}"',
+                expr.line,
+            )
+            builder.note(
+                'Add "@mypy_extensions.mypyc_attr(weakrefs=True)" to the class '
+                "definition to enable support for weak references",
+                expr.line,
+            )
     return None

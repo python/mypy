@@ -11,10 +11,12 @@ check that the priorities are configured properly.
 
 from __future__ import annotations
 
-from mypyc.ir.ops import ERR_MAGIC, ERR_NEVER
+from mypyc.ir.ops import ERR_FALSE, ERR_MAGIC, ERR_NEVER
 from mypyc.ir.rtypes import (
+    bit_rprimitive,
     bool_rprimitive,
     c_int_rprimitive,
+    c_pointer_rprimitive,
     c_pyssize_t_rprimitive,
     c_size_t_rprimitive,
     int_rprimitive,
@@ -178,6 +180,14 @@ function_op(
     priority=0,
 )
 
+# operator.index(obj)
+index_op = custom_op(
+    arg_types=[object_rprimitive],
+    return_type=object_rprimitive,
+    c_function_name="PyNumber_Index",
+    error_kind=ERR_MAGIC,
+)
+
 # obj1[obj2]
 py_get_item_op = method_op(
     name="__getitem__",
@@ -248,9 +258,10 @@ py_setattr_op = function_op(
 py_hasattr_op = function_op(
     name="builtins.hasattr",
     arg_types=[object_rprimitive, object_rprimitive],
-    return_type=bool_rprimitive,
-    c_function_name="PyObject_HasAttr",
-    error_kind=ERR_NEVER,
+    return_type=c_int_rprimitive,
+    c_function_name="PyObject_HasAttrWithError",
+    error_kind=ERR_NEG_INT,
+    truncated_type=bool_rprimitive,
 )
 
 # del obj.attr
@@ -317,6 +328,26 @@ py_call_with_posargs_op = custom_op(
     error_kind=ERR_MAGIC,
 )
 
+# Call a native function's vectorcall wrapper: func(*args, **kwargs)
+# Arguments are (wrapper, takes_self, *args tuple, **kwargs dict or NULL).
+# If takes_self is nonzero, pass the first positional argument separately as self.
+call_fastcall_wrapper_op = custom_op(
+    arg_types=[c_pointer_rprimitive, c_int_rprimitive, object_rprimitive, object_rprimitive],
+    return_type=object_rprimitive,
+    c_function_name="CPy_CallFastcallWrapper",
+    error_kind=ERR_MAGIC,
+)
+
+# Call a native class's __init__ or __new__ wrapper: func(*args, **kwargs)
+# Arguments are (wrapper, *args tuple, **kwargs dict or NULL).
+# Pass the first positional argument separately as self (or cls).
+call_legacy_wrapper_op = custom_op(
+    arg_types=[c_pointer_rprimitive, object_rprimitive, object_rprimitive],
+    return_type=object_rprimitive,
+    c_function_name="CPy_CallLegacyWrapper",
+    error_kind=ERR_MAGIC,
+)
+
 # Call method with positional arguments: obj.method(arg1, ...)
 # Arguments are (object, attribute name, arg1, ...).
 py_method_call_op = custom_op(
@@ -343,6 +374,22 @@ generic_ssize_t_len_op = custom_op(
     return_type=c_pyssize_t_rprimitive,
     c_function_name="PyObject_Size",
     error_kind=ERR_NEG_INT,
+)
+
+# Check that the result of a native __len__ method is a valid length, like len() does
+check_len_result_op = custom_op(
+    arg_types=[int_rprimitive],
+    return_type=bit_rprimitive,
+    c_function_name="CPyTagged_CheckLen",
+    error_kind=ERR_FALSE,
+)
+
+# Convert the result of a native __len__ method that isn't an int to a length
+len_from_result_op = custom_op(
+    arg_types=[object_rprimitive],
+    return_type=int_rprimitive,
+    c_function_name="CPyObject_LenFromResult",
+    error_kind=ERR_MAGIC,
 )
 
 # iter(obj)
