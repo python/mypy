@@ -812,6 +812,7 @@ def prepare_methods_and_attributes(
 ) -> None:
     """Populate attribute and method declarations."""
     info = cdef.info
+    ir.defines_format = "__format__" in info.names
     for name, node in info.names.items():
         # Currently all plugin generated methods are dummies and not included.
         if node.plugin_generated:

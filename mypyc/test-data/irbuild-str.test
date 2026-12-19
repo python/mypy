@@ -210,12 +210,12 @@ def f(s, num):
     num :: int
     r0, r1, r2, r3, r4, r5, s1, r6, s2, r7, s3, r8, r9, r10, r11, r12, r13, r14, s4 :: str
 L0:
-    r0 = CPyObject_Format(s)
-    r1 = CPyTagged_Str(num)
+    r0 = CPyTagged_Str(num)
+    r1 = CPyObject_Format(s)
     r2 = "Hi! I'm "
     r3 = ", and I'm "
     r4 = ' years old.'
-    r5 = CPyStr_Build(5, r2, r0, r3, r1, r4)
+    r5 = CPyStr_Build(5, r2, r1, r3, r0, r4)
     s1 = r5
     r6 = ''
     s2 = r6
@@ -312,12 +312,12 @@ L0:
     r6 = ' years old.'
     r7 = CPyStr_Build(3, r5, r4, r6)
     s2 = r7
-    r8 = PyObject_Str(var)
-    r9 = CPyTagged_Str(num)
+    r8 = CPyTagged_Str(num)
+    r9 = PyObject_Str(var)
     r10 = "Hi! I'm "
     r11 = '. I am '
     r12 = ' years old.'
-    r13 = CPyStr_Build(5, r10, r8, r11, r9, r12)
+    r13 = CPyStr_Build(5, r10, r9, r11, r8, r12)
     s3 = r13
     r14 = 'Float: %f'
     r15 = box(int, num)

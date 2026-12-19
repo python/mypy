@@ -140,6 +140,7 @@ def convert_format_expr_to_str(
     line: int,
     *,
     use_format: bool,
+    eval_args_first: bool,
 ) -> list[Value] | None:
     """Convert expressions into string literal objects with the guidance
     of FormatOps. Return None when fails.
@@ -149,6 +150,11 @@ def convert_format_expr_to_str(
 
     If use_format is true, convert values like format(x) (str.format() and f-strings),
     which calls __format__. Otherwise convert them like str(x) (printf-style formatting).
+
+    If eval_args_first is true, evaluate all the expressions before converting any of
+    the values (str.format() and printf-style formatting). Otherwise convert each value
+    before evaluating the next expression (f-strings). Conversions can run arbitrary code,
+    so the order matters.
     """
     if len(format_ops) != len(exprs):
         return None
@@ -159,19 +165,28 @@ def convert_format_expr_to_str(
         ):
             return None
 
-    converted = []
+    def convert(value: Value, typ: RType) -> Value:
+        if use_format and not is_format_same_as_str(typ):
+            # This also handles str subclasses, which may override __format__
+            return builder.call_c(format_obj_op, [value], line)
+        return builder.primitive_op(str_op, [value], line)
+
+    converted: list[Value] = []
+    # Values that are converted after evaluating all expressions
+    pending: list[tuple[int, RType]] = []
     for x, format_op in zip(exprs, format_ops):
         node_type = builder.node_type(x)
         if format_op == FormatOp.STR:
             if isinstance(folded := constant_fold_expr(builder, x), str):
                 var_str = builder.load_literal_value(folded)
             elif is_int_rprimitive(node_type) or is_short_int_rprimitive(node_type):
+                # The result only depends on the int value, so this can be done immediately
                 var_str = builder.primitive_op(int_to_str_op, [builder.accept(x)], line)
-            elif use_format and not is_format_same_as_str(node_type):
-                # This also handles str subclasses, which may override __format__
-                var_str = builder.call_c(format_obj_op, [builder.accept(x)], line)
+            elif eval_args_first:
+                var_str = builder.accept(x)
+                pending.append((len(converted), node_type))
             else:
-                var_str = builder.primitive_op(str_op, [builder.accept(x)], line)
+                var_str = convert(builder.accept(x), node_type)
         else:
             assert format_op == FormatOp.INT
             if isinstance(folded := constant_fold_expr(builder, x), int):
@@ -179,6 +194,8 @@ def convert_format_expr_to_str(
             else:
                 var_str = builder.primitive_op(int_to_str_op, [builder.accept(x)], line)
         converted.append(var_str)
+    for i, typ in pending:
+        converted[i] = convert(converted[i], typ)
     return converted
 
 
@@ -195,7 +212,7 @@ def is_format_same_as_str(typ: RType) -> bool:
     for cl in (typ.class_ir, *subs):
         if not cl.is_ext_class or cl.inherits_python:
             return False
-        if any("__format__" in base.methods for base in cl.mro):
+        if any(base.defines_format for base in cl.mro):
             return False
     return True
 

@@ -1102,7 +1102,7 @@ def translate_str_format(builder: IRBuilder, expr: CallExpr, callee: RefExpr) ->
             literals, format_ops = tokens
             # Convert variables to strings
             substitutions = convert_format_expr_to_str(
-                builder, format_ops, expr.args, expr.line, use_format=True
+                builder, format_ops, expr.args, expr.line, use_format=True, eval_args_first=True
             )
             if substitutions is None:
                 return None
@@ -1171,7 +1171,7 @@ def translate_fstring(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Va
                 format_ops = [*format_ops[:i], FormatOp.STR, *format_ops[i + 2 :]]
 
         substitutions = convert_format_expr_to_str(
-            builder, format_ops, exprs, expr.line, use_format=True
+            builder, format_ops, exprs, expr.line, use_format=True, eval_args_first=False
         )
         if substitutions is None:
             return None

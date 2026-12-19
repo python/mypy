@@ -1029,6 +1029,106 @@ def test_printf_style() -> None:
     e: str = E.A
     assert 'x%sy' % e == 'x' + str(E.A) + 'y'
 
+[case testStringFormattingClassesDefinedAfterUse]
+from typing import Any
+
+# These functions are compiled before the methods of the classes
+
+def format_derived(x: "Derived") -> str:
+    return f'<{x}>' + '<{}>'.format(x)
+
+def format_base(x: "Base2") -> str:
+    return f'<{x}>' + '<{}>'.format(x)
+
+def format_decorated(x: "Decorated") -> str:
+    return f'<{x}>' + '<{}>'.format(x)
+
+def test_classes_defined_after_use() -> None:
+    assert format_derived(Derived()) == '<Base>' * 2
+    assert format_base(Derived2()) == '<Derived2>' * 2
+    assert format_decorated(Decorated()) == '<Decorated>' * 2
+
+class Base:
+    def __format__(self, spec: str) -> str:
+        return 'Base'
+
+class Derived(Base):
+    pass
+
+class Base2:
+    pass
+
+class Derived2(Base2):
+    def __format__(self, spec: str) -> str:
+        return 'Derived2'
+
+def identity(f: Any) -> Any:
+    return f
+
+class Decorated:
+    @identity
+    def __format__(self, spec: str) -> str:
+        return 'Decorated'
+
+[case testStringFormattingEvaluationOrder]
+from typing import Any
+
+class C:
+    def __init__(self, val: str) -> None:
+        self.val = val
+
+    def __format__(self, spec: str) -> str:
+        return self.val
+
+    def __str__(self) -> str:
+        return self.val
+
+def change(c: C) -> C:
+    c.val = 'changed'
+    return c
+
+def change_int(c: C) -> int:
+    c.val = 'changed'
+    return 5
+
+def test_format_method() -> None:
+    # All arguments are evaluated before any of them is formatted
+    c = C('original')
+    assert '{} {}'.format(c, change(c)) == 'changed changed'
+    c = C('original')
+    assert '{!s} {}'.format(c, change(c)) == 'changed changed'
+    c = C('original')
+    assert '{} {}'.format(c, change_int(c)) == 'changed 5'
+    a: Any = C('original')
+    assert '{} {}'.format(a, change(a)) == 'changed changed'
+
+def test_printf_style() -> None:
+    c = C('original')
+    assert '%s %s' % (c, change(c)) == 'changed changed'
+    c = C('original')
+    assert '%s %s' % (c, change_int(c)) == 'changed 5'
+
+def test_f_string() -> None:
+    # Each value is formatted before evaluating the next one
+    c = C('original')
+    assert f'{c} {change(c)}' == 'original changed'
+    c = C('original')
+    assert f'{c} {change_int(c)}' == 'original 5'
+
+def test_reassigned_argument() -> None:
+    n = 1
+    assert '{} {}'.format(n, (n := 2)) == '1 2'
+    f = 1.5
+    assert '{} {}'.format(f, (f := 2.5)) == '1.5 2.5'
+    c = C('a')
+    assert '{} {}'.format(c, (c := C('b'))) == 'a b'
+    assert '%s %s' % (c, (c := C('c'))) == 'b c'
+    s = 'x' + str()
+    assert '{} {}'.format(s, (s := 'y' + str())) == 'x y'
+    assert '%s %s' % (s, (s := 'z' + str())) == 'y z'
+    o: Any = 1
+    assert '{} {}'.format(o, (o := 2)) == '1 2'
+
 [case testChr]
 # Some test cases are from https://docs.python.org/3/howto/unicode.html
 from typing import Any
