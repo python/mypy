@@ -933,6 +933,202 @@ def test_format_method_python_doc() -> None:
                         '   10    A   12 1010',\
                         '   11    B   13 1011']
 
+[case testStringFormattingUsesDunderFormat]
+from enum import Enum, IntEnum
+from typing import Any
+
+from mypy_extensions import mypyc_attr
+
+class E(str, Enum):
+    A = 'a'
+
+class IE(IntEnum):
+    X = 1
+
+class Native:
+    def __format__(self, spec: str) -> str:
+        return 'format:' + spec
+
+    def __str__(self) -> str:
+        return 'str'
+
+class Plain:
+    def __str__(self) -> str:
+        return 'Plain.__str__'
+
+class Base:
+    def __str__(self) -> str:
+        return 'Base.__str__'
+
+class Derived(Base):
+    def __format__(self, spec: str) -> str:
+        return 'Derived.__format__'
+
+def identity(f: Any) -> Any:
+    return f
+
+class Decorated:
+    @identity
+    def __format__(self, spec: str) -> str:
+        return 'Decorated.__format__'
+
+@mypyc_attr(native_class=False)
+class S(str):
+    def __format__(self, spec: str) -> str:
+        return 'S.__format__'
+
+    def __str__(self) -> str:
+        return 'S.__str__'
+
+def test_format_method() -> None:
+    n = Native()
+    assert '{}'.format(n) == 'format:'
+    assert 'x{}y'.format(n) == 'xformat:y'
+    assert '{!s}'.format(n) == 'str'
+    assert '{:>5}'.format(n) == 'format:>5'
+    # The result depends on the Python version
+    assert '{}'.format(E.A) == format(E.A)
+    assert '<{}>'.format(IE.X) == '<' + format(IE.X) + '>'
+    s: str = S('value')
+    assert '{}'.format(s) == 'S.__format__'
+    assert '{}-{}'.format(s, 'x') == 'S.__format__-x'
+
+def test_f_string() -> None:
+    n = Native()
+    assert f'{n}' == 'format:'
+    assert f'x{n}y' == 'xformat:y'
+    assert f'x{n!s}y' == 'xstry'
+    assert f'x{n:>5}y' == 'xformat:>5y'
+    a: Any = n
+    assert f'x{a}y' == 'xformat:y'
+    o: object = E.A
+    assert f'x{o}y' == 'x' + format(E.A) + 'y'
+    assert f'x{IE.X}y' == 'x' + format(IE.X) + 'y'
+    s: str = S('value')
+    assert f'x{s}y' == 'xS.__format__y'
+    e: str = E.A
+    assert f'x{e}y' == 'x' + format(E.A) + 'y'
+
+def format_base(b: Base) -> str:
+    return f'<{b}>'
+
+def test_f_string_native_class() -> None:
+    assert f'<{Plain()}>' == '<Plain.__str__>'
+    assert '<{}>'.format(Plain()) == '<Plain.__str__>'
+    assert format_base(Base()) == '<Base.__str__>'
+    assert format_base(Derived()) == '<Derived.__format__>'
+    assert f'<{Decorated()}>' == '<Decorated.__format__>'
+
+def test_printf_style() -> None:
+    n = Native()
+    assert '%s' % n == 'str'
+    assert 'x%sy' % n == 'xstry'
+    s: str = S('value')
+    assert 'x%sy' % s == 'xS.__str__y'
+    assert '%s-%s' % (s, 'x') == 'S.__str__-x'
+    e: str = E.A
+    assert 'x%sy' % e == 'x' + str(E.A) + 'y'
+
+[case testStringFormattingClassesDefinedAfterUse]
+from typing import Any
+
+# These functions are compiled before the methods of the classes
+
+def format_derived(x: "Derived") -> str:
+    return f'<{x}>' + '<{}>'.format(x)
+
+def format_base(x: "Base2") -> str:
+    return f'<{x}>' + '<{}>'.format(x)
+
+def format_decorated(x: "Decorated") -> str:
+    return f'<{x}>' + '<{}>'.format(x)
+
+def test_classes_defined_after_use() -> None:
+    assert format_derived(Derived()) == '<Base>' * 2
+    assert format_base(Derived2()) == '<Derived2>' * 2
+    assert format_decorated(Decorated()) == '<Decorated>' * 2
+
+class Base:
+    def __format__(self, spec: str) -> str:
+        return 'Base'
+
+class Derived(Base):
+    pass
+
+class Base2:
+    pass
+
+class Derived2(Base2):
+    def __format__(self, spec: str) -> str:
+        return 'Derived2'
+
+def identity(f: Any) -> Any:
+    return f
+
+class Decorated:
+    @identity
+    def __format__(self, spec: str) -> str:
+        return 'Decorated'
+
+[case testStringFormattingEvaluationOrder]
+from typing import Any
+
+class C:
+    def __init__(self, val: str) -> None:
+        self.val = val
+
+    def __format__(self, spec: str) -> str:
+        return self.val
+
+    def __str__(self) -> str:
+        return self.val
+
+def change(c: C) -> C:
+    c.val = 'changed'
+    return c
+
+def change_int(c: C) -> int:
+    c.val = 'changed'
+    return 5
+
+def test_format_method() -> None:
+    # All arguments are evaluated before any of them is formatted
+    c = C('original')
+    assert '{} {}'.format(c, change(c)) == 'changed changed'
+    c = C('original')
+    assert '{!s} {}'.format(c, change(c)) == 'changed changed'
+    c = C('original')
+    assert '{} {}'.format(c, change_int(c)) == 'changed 5'
+    a: Any = C('original')
+    assert '{} {}'.format(a, change(a)) == 'changed changed'
+
+def test_printf_style() -> None:
+    c = C('original')
+    assert '%s %s' % (c, change(c)) == 'changed changed'
+    c = C('original')
+    assert '%s %s' % (c, change_int(c)) == 'changed 5'
+
+def test_f_string() -> None:
+    # Each value is formatted before evaluating the next one
+    c = C('original')
+    assert f'{c} {change(c)}' == 'original changed'
+    c = C('original')
+    assert f'{c} {change_int(c)}' == 'original 5'
+
+def test_reassigned_argument() -> None:
+    n = 1
+    assert '{} {}'.format(n, (n := 2)) == '1 2'
+    f = 1.5
+    assert '{} {}'.format(f, (f := 2.5)) == '1.5 2.5'
+    c = C('a')
+    assert '{} {}'.format(c, (c := C('b'))) == 'a b'
+    assert '%s %s' % (c, (c := C('c'))) == 'b c'
+    s = 'x' + str()
+    assert '{} {}'.format(s, (s := 'y' + str())) == 'x y'
+    assert '%s %s' % (s, (s := 'z' + str())) == 'y z'
+    o: Any = 1
+    assert '{} {}'.format(o, (o := 2)) == '1 2'
+
 [case testChr]
 # Some test cases are from https://docs.python.org/3/howto/unicode.html
 from typing import Any
