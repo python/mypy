@@ -8,8 +8,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from typing import ClassVar, Final, TypeAlias as _TypeAlias, cast, overload
-from typing_extensions import assert_never
+from typing import ClassVar, Final, TypeAlias as _TypeAlias, assert_never, cast, overload
 
 import mypy.checker
 import mypy.errorcodes as codes
@@ -19,7 +18,7 @@ from mypy.checker_shared import ExpressionCheckerSharedApi
 from mypy.checkmember import analyze_member_access, has_operator
 from mypy.checkstrformat import StringFormatterChecker
 from mypy.constant_fold import constant_fold_expr
-from mypy.constraints import Constraint, infer_constraints_for_callable
+from mypy.constraints import SUBTYPE_OF, SUPERTYPE_OF, Constraint, infer_constraints_for_callable
 from mypy.erasetype import erase_type, remove_instance_last_known_values, replace_meta_vars
 from mypy.errors import ErrorInfo, ErrorWatcher, report_internal_error
 from mypy.expandtype import (
@@ -1705,6 +1704,8 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         callable_node: Expression | None,
         callable_name: str | None,
         object_type: Type | None,
+        *,
+        erase_return_last_known_values: bool = False,
     ) -> tuple[Type, Type]:
         """Type check a call that targets a callable value.
 
@@ -1868,6 +1869,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 initial_formal_to_actual,
                 need_refresh,
                 context,
+                erase_return_last_known_values=erase_return_last_known_values,
             )
             if need_refresh:
                 # Argument kinds etc. may have changed due to
@@ -2302,6 +2304,18 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 extra_constraints=constraints,
             )
 
+        # If the return context fixes a type variable exactly (T <: X and T :> X, as from
+        # an invariant position), the solution can still be a noisier union such as A | X,
+        # since union simplification keeps A if it's a subtype of X only through Any.
+        # Use X in that case.
+        inferred_args = list(inferred_args)
+        for i, tv in enumerate(type_vars):
+            arg = get_proper_type(inferred_args[i])
+            if isinstance(arg, UnionType):
+                exact = exact_constraint_target(tv, ret_constraints)
+                if exact is not None and is_subtype(arg, exact):
+                    inferred_args[i] = exact
+
         # Only use two-side inference if it is fully successful,
         # otherwise, fallback to return type context as a tiebreaker.
         if all(solid_inferred_type(a, type_vars_set) for a in inferred_args):
@@ -2324,6 +2338,8 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         initial_formal_to_actual: list[list[int]],
         need_refresh: bool,
         context: Context,
+        *,
+        erase_return_last_known_values: bool,
     ) -> CallableType:
         """Infer the type arguments for a generic callee type.
 
@@ -2378,7 +2394,19 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     context,
                 )
                 if inferred_callee is not None:
-                    return inferred_callee
+                    expected = self.type_context[-1]
+                    if not erase_return_last_known_values or expected is None:
+                        return inferred_callee
+                    # Container literals erase last-known values from their result. Fall back
+                    # if the narrower result only satisfies the expected type before erasure.
+                    result = inferred_callee.ret_type
+                    erased_result = remove_instance_last_known_values(result)
+                    if (
+                        erased_result == result
+                        or is_subtype(erased_result, expected, options=self.chk.options)
+                        or not is_subtype(result, expected, options=self.chk.options)
+                    ):
+                        return inferred_callee
 
             if not callee_type.is_generic():
                 # Fast path: return context inferred all type arguments.
@@ -3798,7 +3826,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         if e.analyzed:
             # It's actually a type expression X | Y.
             return self.accept(e.analyzed)
-        if e.op == "and" or e.op == "or":
+        if e.op == "and" or e.op == "or" or e.op == "??":
             return self.check_boolean_op(e)
         if e.op == "*" and isinstance(e.left, ListExpr):
             # Expressions of form [...] * e get special type inference.
@@ -4620,7 +4648,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         ctx = self.type_context[-1]
         left_type = self.accept(e.left, ctx)
 
-        assert e.op in ("and", "or")  # Checked by visit_op_expr
+        assert e.op in ("and", "or", "??")  # Checked by visit_op_expr
 
         left_map: mypy.checker.TypeMap
         right_map: mypy.checker.TypeMap
@@ -4632,6 +4660,27 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             right_map, left_map = self.chk.find_isinstance_check(e.left)
         elif e.op == "or":
             left_map, right_map = self.chk.find_isinstance_check(e.left)
+        elif e.op == "??":
+            typ = get_proper_type(left_type)
+            if isinstance(typ, NoneType):
+                right_type = self.analyze_cond_branch(
+                    {}, e.right, self._combined_context(left_type)
+                )
+                return right_type
+            if isinstance(typ, UnionType):
+                items = []
+                none_found = False
+                for t in typ.items:
+                    if isinstance(get_proper_type(t), NoneType):
+                        none_found = True
+                        continue
+                    items.append(t)
+                if none_found:
+                    right_type = self.analyze_cond_branch(
+                        {}, e.right, self._combined_context(left_type)
+                    )
+                    return make_simplified_union([*items, right_type])
+            return left_type
 
         # If left_map is unreachable then we know mypy considers the left expression
         # to be redundant.
@@ -5479,11 +5528,16 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             name=tag,
             variables=[tv],
         )
-        out = self.check_call(
+        out = self.check_callable_call(
             constructor,
             [(i.expr if isinstance(i, StarExpr) else i) for i in e.items],
             [(nodes.ARG_STAR if isinstance(i, StarExpr) else nodes.ARG_POS) for i in e.items],
             e,
+            arg_names=None,
+            callable_node=None,
+            callable_name=None,
+            object_type=None,
+            erase_return_last_known_values=True,
         )[0]
         return remove_instance_last_known_values(out)
 
@@ -6989,6 +7043,21 @@ class HasAmbiguousUninhabitedComponentsQuery(types.BoolTypeQuery):
 
     def visit_uninhabited_type(self, t: UninhabitedType) -> bool:
         return t.ambiguous
+
+
+def exact_constraint_target(
+    type_var: TypeVarLikeType, constraints: list[Constraint]
+) -> Type | None:
+    """Find X such that the constraints include both T <: X and T :> X for type variable T."""
+    uppers = [c.target for c in constraints if c.type_var == type_var.id and c.op == SUBTYPE_OF]
+    for c in constraints:
+        if (
+            c.type_var == type_var.id
+            and c.op == SUPERTYPE_OF
+            and any(is_same_type(c.target, upper) for upper in uppers)
+        ):
+            return c.target
+    return None
 
 
 def solid_inferred_type(typ: Type | None, type_vars: set[TypeVarLikeType]) -> bool:

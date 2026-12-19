@@ -311,6 +311,19 @@ PyObject *CPyType_FromTemplate(PyObject *template,
 
     assert(t->ht_type.tp_base != NULL);
 
+    // Instances must be large enough to hold the fields of the base class, or the
+    // base class would write past the end of the object. PyType_Ready doesn't check
+    // this, so we do it here to catch unsupported builtin base classes. Traits are
+    // skipped, since they are never instantiated and may use sizeof(PyObject) as a
+    // placeholder size.
+    if (t->ht_type.tp_basicsize < t->ht_type.tp_base->tp_basicsize
+            && t->ht_type.tp_basicsize != sizeof(PyObject)) {
+        PyErr_Format(PyExc_TypeError,
+                     "mypyc: instance layout of '%s' is too small for base class '%s'",
+                     template_->tp_name, t->ht_type.tp_base->tp_name);
+        goto error;
+    }
+
     // XXX: This is a terrible hack to work around a cpython check on
     // the mro. It was needed for mypy.stats. I need to investigate
     // what is actually going on here.
@@ -1038,6 +1051,42 @@ done:
 
 }
 
+#ifdef Py_GIL_DISABLED
+// The '__weakref__' descriptor of a class defined in Python, which wraps CPython's
+// own getter (subtype_getweakref in typeobject.c). Created on first use.
+static PyObject *CPy_SubtypeWeakrefDescr = NULL;
+
+static PyGetSetDef *CPy_GetSubtypeWeakrefGetSet(void) {
+    PyObject *descr = _Py_atomic_load_ptr_acquire(&CPy_SubtypeWeakrefDescr);
+    if (descr == NULL) {
+        // Don't hold a lock here, since creating the class can run arbitrary code
+        // (through the GC) that may reenter this function.
+        PyObject *cls = PyObject_CallFunction(
+            (PyObject *)&PyType_Type, "s(){}", "_CPyWeakrefGetter");
+        if (cls == NULL) {
+            return NULL;
+        }
+        descr = PyObject_GetAttrString(cls, "__weakref__");
+        Py_DECREF(cls);  // The descriptor keeps the class alive
+        if (descr == NULL) {
+            return NULL;
+        }
+        if (!Py_IS_TYPE(descr, &PyGetSetDescr_Type)) {
+            Py_DECREF(descr);
+            PyErr_SetString(PyExc_SystemError, "unexpected __weakref__ descriptor type");
+            return NULL;
+        }
+        PyObject *expected = NULL;
+        if (!_Py_atomic_compare_exchange_ptr(&CPy_SubtypeWeakrefDescr, &expected, descr)) {
+            // Another thread got there first
+            Py_DECREF(descr);
+            descr = expected;
+        }
+    }
+    return ((PyGetSetDescrObject *)descr)->d_getset;
+}
+#endif
+
 // Implementation of the '__weakref__' getter of native classes that support weak
 // references. Adapted from subtype_getweakref in CPython's typeobject.c.
 PyObject *CPy_GetWeakrefs(PyObject *obj, void *closure)
@@ -1047,11 +1096,23 @@ PyObject *CPy_GetWeakrefs(PyObject *obj, void *closure)
         PyErr_SetString(PyExc_AttributeError, "This object has no __weakref__");
         return NULL;
     }
+#ifdef Py_GIL_DISABLED
+    // Another thread may remove the head of the weak reference list and free it at
+    // any time, so the list may only be read while holding CPython's internal weak
+    // reference lock. Only CPython's own getter can take the lock, so use it. It
+    // works for any type, since it only uses tp_weaklistoffset.
+    PyGetSetDef *getset = CPy_GetSubtypeWeakrefGetSet();
+    if (getset == NULL) {
+        return NULL;
+    }
+    return getset->get(obj, getset->closure);
+#else
     PyObject **weaklistptr = (PyObject **)((char *)obj + offset);
     if (*weaklistptr == NULL) {
         return Py_NewRef(Py_None);
     }
     return Py_NewRef(*weaklistptr);
+#endif
 }
 
 // Adapted from ceval.c GET_AITER

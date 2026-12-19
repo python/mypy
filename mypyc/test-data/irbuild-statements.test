@@ -106,6 +106,56 @@ L3:
 L4:
     return 1
 
+[case testForInRangeStepMayOverflowShortInt_64bit]
+def f() -> None:
+    # 2**62 - 3 + 3 doesn't fit in a short int, so this uses a tagged int index
+    for i in range(4611686018427387901, 4611686018427387903, 3):
+        pass
+def g(n: list[int]) -> None:
+    # Still a short int index, since a length can't be close to the limit
+    for i in range(0, len(n), 3):
+        pass
+[out]
+def f():
+    r0 :: int
+    r1 :: bit
+    i, r2 :: int
+L0:
+    r0 = 9223372036854775802
+L1:
+    r1 = int_lt r0, 9223372036854775806
+    if r1 goto L2 else goto L4 :: bool
+L2:
+    i = r0
+L3:
+    r2 = CPyTagged_Add(r0, 6)
+    r0 = r2
+    goto L1
+L4:
+    return 1
+def g(n):
+    n :: list
+    r0 :: native_int
+    r1, r2 :: short_int
+    r3 :: bit
+    i :: int
+    r4 :: short_int
+L0:
+    r0 = var_object_size n
+    r1 = r0 << 1
+    r2 = 0
+L1:
+    r3 = int_lt r2, r1
+    if r3 goto L2 else goto L4 :: bool
+L2:
+    i = r2
+L3:
+    r4 = r2 + 6
+    r2 = r4
+    goto L1
+L4:
+    return 1
+
 [case testForInRangeNativeIndexArg]
 class C:
     def __index__(self) -> int:
@@ -337,18 +387,20 @@ L0:
 L1:
     r1 = var_object_size ls
     r2 = r0 < r1 :: signed
-    if r2 goto L2 else goto L4 :: bool
+    if r2 goto L2 else goto L5 :: bool
 L2:
-    r3 = CPyList_GetItemInt64(ls, r0)
+    r3 = CPyList_GetItemOrNull(ls, r0)
+    if is_error(r3) goto L5 else goto L3
+L3:
     r4 = unbox(int, r3)
     x = r4
     r5 = CPyTagged_Add(y, x)
     y = r5
-L3:
+L4:
     r6 = r0 + 1
     r0 = r6
     goto L1
-L4:
+L5:
     return y
 
 [case testForDictBasic]
@@ -547,34 +599,40 @@ L0:
     return 1
 def from_any(a):
     a, r0, r1 :: object
-    r2 :: bool
-    r3 :: object
-    r4 :: bool
-    r5 :: object
+    r2 :: bit
+    r3 :: bool
+    r4 :: object
+    r5 :: bit
     r6 :: bool
+    r7 :: object
+    r8 :: bool
+    r9 :: bit
     x, y :: object
 L0:
     r0 = PyObject_GetIter(a)
     r1 = PyIter_Next(r0)
     if is_error(r1) goto L1 else goto L2
 L1:
-    r2 = raise ValueError('not enough values to unpack')
+    r2 = CPy_NoErrOccurred()
+    r3 = raise ValueError('not enough values to unpack')
     unreachable
 L2:
-    r3 = PyIter_Next(r0)
-    if is_error(r3) goto L3 else goto L4
+    r4 = PyIter_Next(r0)
+    if is_error(r4) goto L3 else goto L4
 L3:
-    r4 = raise ValueError('not enough values to unpack')
+    r5 = CPy_NoErrOccurred()
+    r6 = raise ValueError('not enough values to unpack')
     unreachable
 L4:
-    r5 = PyIter_Next(r0)
-    if is_error(r5) goto L6 else goto L5
+    r7 = PyIter_Next(r0)
+    if is_error(r7) goto L6 else goto L5
 L5:
-    r6 = raise ValueError('too many values to unpack')
+    r8 = raise ValueError('too many values to unpack')
     unreachable
 L6:
+    r9 = CPy_NoErrOccurred()
     x = r1
-    y = r3
+    y = r4
     return 1
 
 [case testMultiAssignmentCoercions]
@@ -609,36 +667,42 @@ L0:
     return 1
 def from_any(a):
     a, r0, r1 :: object
-    r2 :: bool
-    r3 :: object
-    r4 :: bool
-    r5 :: object
+    r2 :: bit
+    r3 :: bool
+    r4 :: object
+    r5 :: bit
     r6 :: bool
-    r7, x :: int
+    r7 :: object
+    r8 :: bool
+    r9 :: bit
+    r10, x :: int
     y :: object
 L0:
     r0 = PyObject_GetIter(a)
     r1 = PyIter_Next(r0)
     if is_error(r1) goto L1 else goto L2
 L1:
-    r2 = raise ValueError('not enough values to unpack')
+    r2 = CPy_NoErrOccurred()
+    r3 = raise ValueError('not enough values to unpack')
     unreachable
 L2:
-    r3 = PyIter_Next(r0)
-    if is_error(r3) goto L3 else goto L4
+    r4 = PyIter_Next(r0)
+    if is_error(r4) goto L3 else goto L4
 L3:
-    r4 = raise ValueError('not enough values to unpack')
+    r5 = CPy_NoErrOccurred()
+    r6 = raise ValueError('not enough values to unpack')
     unreachable
 L4:
-    r5 = PyIter_Next(r0)
-    if is_error(r5) goto L6 else goto L5
+    r7 = PyIter_Next(r0)
+    if is_error(r7) goto L6 else goto L5
 L5:
-    r6 = raise ValueError('too many values to unpack')
+    r8 = raise ValueError('too many values to unpack')
     unreachable
 L6:
-    r7 = unbox(int, r1)
-    x = r7
-    y = r3
+    r9 = CPy_NoErrOccurred()
+    r10 = unbox(int, r1)
+    x = r10
+    y = r4
     return 1
 
 [case testMultiAssignmentNested]

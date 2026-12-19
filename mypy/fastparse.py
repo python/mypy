@@ -152,11 +152,6 @@ def ast3_parse(
 
 AstNode = ast3.expr | ast3.stmt | ast3.pattern | ast3.ExceptHandler
 
-if sys.version_info >= (3, 11):
-    TryStar = ast3.TryStar
-else:
-    TryStar = Any
-
 if sys.version_info >= (3, 12):
     ast_TypeAlias = ast3.TypeAlias
     ast_ParamSpec = ast3.ParamSpec
@@ -174,6 +169,11 @@ if sys.version_info >= (3, 14):
 else:
     ast_TemplateStr = Any
     ast_Interpolation = Any
+
+if sys.version_info >= (3, 16):
+    ast_Coalesce = ast3.Coalesce
+else:
+    ast_Coalesce = Any
 
 N = TypeVar("N", bound=Node)
 
@@ -1383,7 +1383,7 @@ class ASTConverter:
         )
         return self.set_line(node, n)
 
-    def visit_TryStar(self, n: TryStar) -> TryStmt:
+    def visit_TryStar(self, n: ast3.TryStar) -> TryStmt:
         vs = [
             self.set_line(NameExpr(h.name), h) if h.name is not None else None for h in n.handlers
         ]
@@ -1483,6 +1483,8 @@ class ASTConverter:
             op = "and"
         elif isinstance(op_node, ast3.Or):
             op = "or"
+        elif sys.version_info >= (3, 16) and isinstance(op_node, ast_Coalesce):
+            op = "??"
         else:
             raise RuntimeError("unknown BoolOp " + str(type(n)))
 

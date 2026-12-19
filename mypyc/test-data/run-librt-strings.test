@@ -7,7 +7,7 @@ import struct
 
 from librt.strings import BytesWriter, StringWriter, write_i16_le, write_i16_be, read_i16_le, read_i16_be, write_i32_le, write_i32_be, read_i32_le, read_i32_be, write_i64_le, write_i64_be, read_i64_le, read_i64_be, write_f64_le, read_f64_le, write_f64_be, read_f64_be, write_f32_le, write_f32_be, read_f32_le, read_f32_be
 
-from testutil import assertRaises
+from testutil import assertRaises, SSIZE_T_LONG, SSIZE_T_MAX
 
 # Test values for i16 write/read operations, organized by byte size
 I16_TEST_VALUES: list[int] = [
@@ -100,6 +100,14 @@ def test_bytes_writer_get_item() -> None:
         w[1 << 50]
     with assertRaises(IndexError):
         w[-(1 << 50)]
+    for n in (SSIZE_T_LONG, -SSIZE_T_LONG - 1):
+        with assertRaises(IndexError, "BytesWriter index out of range"):
+            w[n + int()]
+    for n in (1 << 63, -(1 << 63) - 1, 1 << 100):
+        with assertRaises(IndexError, "cannot fit 'int' into an index-sized integer"):
+            w[n + int()]
+    with assertRaises(IndexError, "cannot fit 'int' into an index-sized integer"):
+        w[1 << 63]
 
 def test_bytes_writer_set_item() -> None:
     w = BytesWriter()
@@ -118,6 +126,14 @@ def test_bytes_writer_set_item() -> None:
         w[1 << 50] = 0
     with assertRaises(IndexError):
         w[-(1 << 50)] = 0
+    for n in (SSIZE_T_LONG, -SSIZE_T_LONG - 1):
+        with assertRaises(IndexError, "BytesWriter index out of range"):
+            w[n + int()] = 0
+    for n in (1 << 63, -(1 << 63) - 1, 1 << 100):
+        with assertRaises(IndexError, "cannot fit 'int' into an index-sized integer"):
+            w[n + int()] = 0
+    with assertRaises(IndexError, "cannot fit 'int' into an index-sized integer"):
+        w[1 << 63] = 0
 
     with assertRaises(ValueError):
         w[0] = int() - 1
@@ -129,6 +145,33 @@ def test_bytes_writer_set_item() -> None:
     w[1024 + 5] = 66
     assert w[1024 + 5] == 66
     assert w[0] == 255
+
+def test_bytes_writer_set_item_evaluation_order() -> None:
+    log: list[str] = []
+
+    def writer(w: BytesWriter, name: str) -> BytesWriter:
+        log.append(name)
+        return w
+
+    def index(i: int, name: str) -> int:
+        log.append(name)
+        return i
+
+    def value(v: int) -> int:
+        log.append("value")
+        return v
+
+    w = BytesWriter()
+    w.write(b"abc")
+    # The rvalue is evaluated once, before the target
+    writer(w, "w")[index(1, "i")] = value(66)
+    assert log == ["value", "w", "i"]
+    assert w.getvalue() == b"aBc"
+
+    log.clear()
+    writer(w, "w1")[index(0, "i1")] = writer(w, "w2")[index(2, "i2")] = value(67)
+    assert log == ["value", "w1", "i1", "w2", "i2"]
+    assert w.getvalue() == b"CBC"
 
 def test_bytes_writer_append_grow() -> None:
     w = BytesWriter()
@@ -1146,6 +1189,12 @@ def test_string_writer_get_item() -> None:
         w[1 << 50]
     with assertRaises(IndexError):
         w[-(1 << 50)]
+    for n in (SSIZE_T_LONG, -SSIZE_T_LONG - 1):
+        with assertRaises(IndexError, "StringWriter index out of range"):
+            w[n + int()]
+    for n in (1 << 63, -(1 << 63) - 1, 1 << 100):
+        with assertRaises(IndexError, "cannot fit 'int' into an index-sized integer"):
+            w[n + int()]
 
     # Kind 2 (UCS-2)
     w2 = StringWriter()
@@ -1686,6 +1735,29 @@ def test_write_via_any() -> None:
         with assertRaises(TypeError):
             write_func(w)
 
+class Index:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __index__(self) -> int:
+        return self.n
+
+def test_write_via_any_index_and_non_int() -> None:
+    for write_func, fmt, bits in WRITE_FUNCS:
+        values = [0, 5, 239, (1 << bits) - 1]
+        w: Any = BytesWriter()
+        for v in values:
+            write_func(w, Index(v))
+        assert w.getvalue() == b"".join(struct.pack(fmt, v) for v in values)
+
+        msg = f"int too large or small to convert to u{bits}"
+        with assertRaises(ValueError, msg):
+            write_func(w, Index(1 << bits))
+        with assertRaises(ValueError, msg):
+            write_func(w, Index(-1))
+        with assertRaises(TypeError, "'float' object cannot be interpreted as an integer"):
+            write_func(w, 1.0)
+
 def test_read_via_any() -> None:
     for read_func, fmt, bits in READ_FUNCS:
         values = [0, 239, (1 << bits) - 1, 1 << (bits - 1)]
@@ -1903,3 +1975,63 @@ def test_via_any() -> None:
         g(b"ab", 0)
     with assertRaises(TypeError, "char_at() takes exactly 2 arguments (1 given)"):
         g("ab")
+
+[case testLibrtBytesWriterSetItemValueResetsWriter_librt]
+from typing import Any
+
+from librt.strings import BytesWriter
+
+from testutil import assertRaises
+from bytes_writer_helper import ByteArraySubclass, ResetWriter
+
+def set_item(w: BytesWriter, i: int, v: Any) -> None:
+    w[i] = v
+
+def test_compiled_set_item() -> None:
+    # Converting the value calls __index__, which resets the writer to its
+    # small initial buffer. The index must be checked after that.
+    for n in (300, 100000):
+        w = BytesWriter()
+        w.write(b"x" * n)
+        with assertRaises(IndexError):
+            set_item(w, n - 1, ResetWriter(w))
+        assert len(w) == 0
+
+def test_generic_set_item() -> None:
+    for n in (300, 100000):
+        w = BytesWriter()
+        w.write(b"x" * n)
+        a: Any = w
+        with assertRaises(IndexError):
+            a[n - 1] = ResetWriter(w)
+        assert len(w) == 0
+
+def test_value_checked_before_index() -> None:
+    w = BytesWriter()
+    w.write(b"x")
+    a: Any = w
+    # Like bytearray, an invalid value is reported before an invalid index
+    with assertRaises(TypeError):
+        a[5] = 256
+    with assertRaises(TypeError):
+        a[5] = "x"
+
+def test_write_bytearray_subclass() -> None:
+    w = BytesWriter()
+    w.write(ByteArraySubclass(b"abc"))
+    w.write(bytearray(b"d" * 100))
+    assert w.getvalue() == b"abc" + b"d" * 100
+
+[file bytes_writer_helper.py]
+from typing import Any
+
+class ResetWriter:
+    def __init__(self, w: Any) -> None:
+        self.w = w
+
+    def __index__(self) -> int:
+        self.w.__init__()
+        return 65
+
+class ByteArraySubclass(bytearray):
+    pass
