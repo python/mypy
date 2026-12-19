@@ -18,7 +18,7 @@ from mypy_extensions import i64
 
 orjson: Any
 try:
-    import orjson  # type: ignore[import-not-found, no-redef, unused-ignore]
+    import meteorjson as orjson  # type: ignore[import-not-found, no-redef, unused-ignore]
 except ImportError:
     orjson = None
 
@@ -492,10 +492,10 @@ def get_unique_redefinition_name(name: str, existing: Container[str]) -> str:
 def check_python_version(program: str) -> None:
     """Report issues with the Python used to run mypy, dmypy, or stubgen"""
     # Check for known bad Python versions.
-    if sys.version_info[:2] < (3, 10):  # noqa: UP036, RUF100
+    if sys.version_info[:2] < (3, 11):  # noqa: UP036, RUF100
         sys.exit(
-            "Running {name} with Python 3.9 or lower is not supported; "
-            "please upgrade to 3.10 or newer".format(name=program)
+            "Running {name} with Python 3.10 or lower is not supported; "
+            "please upgrade to 3.11 or newer".format(name=program)
         )
 
 

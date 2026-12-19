@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 import types
-from collections.abc import Callable, Iterator, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor, wait
 from heapq import heappop, heappush
 from textwrap import dedent
@@ -340,6 +340,7 @@ def build(
     stderr: TextIO | None = None,
     extra_plugins: Sequence[Plugin] | None = None,
     worker_env: Mapping[str, str] | None = None,
+    trusted_cache: TrustedCache | None = None,
 ) -> BuildResult:
     """Analyze a program.
 
@@ -365,6 +366,9 @@ def build(
       stderr: Error stream to use instead of `sys.stderr`
       extra_plugins: Plugins to use in addition to those loaded from config
       worker_env: An environment to start parallel build workers (used for tests)
+      trusted_cache: What was read of a trusted fine-grained cache before the build,
+        which the build takes instead of reading --changed-since-cache-file and the
+        cache files again
     """
     # If we were not given a flush_errors, we use one that will populate those
     # fields for callers that want the traditional API.
@@ -436,6 +440,7 @@ def build(
             workers,
             connect_threads,
             metastore,
+            trusted_cache,
         )
         result.errors = messages
         return result
@@ -478,6 +483,7 @@ def build_inner(
     workers: list[WorkerClient],
     connect_threads: list[Thread],
     metastore: MetadataStore,
+    trusted_cache: TrustedCache | None = None,
 ) -> BuildResult:
     if platform.python_implementation() == "CPython":
         # Run gc less frequently, as otherwise we can spend a large fraction of
@@ -532,6 +538,7 @@ def build_inner(
         stdout=stdout,
         stderr=stderr,
         metastore=metastore,
+        trusted_cache=trusted_cache,
     )
     manager.workers = workers
     if manager.verbosity() >= 2:
@@ -851,6 +858,7 @@ class BuildManager:
         error_formatter: ErrorFormatter | None = None,
         parallel_worker: bool = False,
         metastore: MetadataStore | None = None,
+        trusted_cache: TrustedCache | None = None,
     ) -> None:
         self.stats: dict[str, Any] = {}  # Values are ints or floats
         # Use in cases where we need to prevent race conditions in stats reporting.
@@ -941,6 +949,13 @@ class BuildManager:
         if metastore is None:
             metastore = create_metastore(options, parallel_worker=parallel_worker)
         self.metastore = metastore
+        if trusted_cache is not None:
+            self.changed_since_cache: ChangedSinceCache | None = trusted_cache.changed
+            # Each is read once, so is let go of when taken.
+            self.preloaded_cache_files = trusted_cache.files
+        else:
+            self.changed_since_cache = read_changed_since_cache_file(options, self.stdout)
+            self.preloaded_cache_files = {}
 
         # a mapping from source files to their corresponding shadow files
         # for efficient lookup
@@ -1142,6 +1157,25 @@ class BuildManager:
 
     def use_fine_grained_cache(self) -> bool:
         return self.cache_enabled and self.options.use_fine_grained_cache
+
+    def read_cache_file(self, name: str) -> bytes:
+        """Read a cache file from the metastore, unless it was read before the build."""
+        data = self.preloaded_cache_files.pop(name, None)
+        if data is not None:
+            return data
+        return self.metastore.read(name)
+
+    def trusts_cache_for(self, path: str) -> bool:
+        """Is the file at path known to match its fine-grained cache metadata?
+
+        True only if --changed-since-cache-file names the files that may differ, and
+        it does not name this one.
+        """
+        return (
+            self.changed_since_cache is not None
+            and self.use_fine_grained_cache()
+            and path not in self.changed_since_cache
+        )
 
     def maybe_swap_for_shadow_path(self, path: str) -> str:
         if not self.shadow_map:
@@ -1738,6 +1772,151 @@ def read_plugins_snapshot(manager: BuildManager) -> dict[str, str] | None:
     return snapshot
 
 
+class ChangedSinceCache:
+    """The files --changed-since-cache-file names, however mypy spells their paths.
+
+    mypy keeps a source's path in the form it was given, usually relative, and gives a
+    module found through an import its absolute path with symlinks resolved. So a path is
+    looked up joined with the working directory, and the file's paths are held in that
+    form and resolved; a resolved path below the working directory is also held below it
+    as getcwd() spells it, which may differ, as through a symlink or, on Windows, a short
+    name. A file that a source names through a symlink by an absolute path must be
+    listed the same way.
+    """
+
+    def __init__(self, paths: Iterable[str]) -> None:
+        # Read once: os.path.abspath() calls getcwd() each time.
+        self.cwd = os.getcwd()
+        real_cwd = os.path.normcase(os.path.realpath(self.cwd))
+        self.paths: set[str] = set()
+        for path in paths:
+            self.paths.add(self.key(path))
+            real = os.path.normcase(os.path.realpath(path))
+            self.paths.add(real)
+            if real.startswith(os.path.join(real_cwd, "")):
+                self.paths.add(self.key(real[len(real_cwd) :].lstrip(os.sep)))
+        self.packages = {
+            os.path.dirname(path)
+            for path in self.paths
+            if os.path.basename(path) in ("__init__.py", "__init__.pyi")
+        }
+
+    def key(self, path: str) -> str:
+        return os.path.normcase(os.path.normpath(os.path.join(self.cwd, path)))
+
+    def __contains__(self, path: str) -> bool:
+        return self.key(path) in self.paths
+
+    def under_changed_package(self, path: str) -> bool:
+        """Is the file in a directory, or below one, whose __init__ changed?"""
+        dir = os.path.dirname(self.key(path))
+        while True:
+            if dir in self.packages:
+                return True
+            parent = os.path.dirname(dir)
+            if parent == dir:
+                return False
+            dir = parent
+
+
+def read_changed_since_cache_file(options: Options, stdout: TextIO) -> ChangedSinceCache | None:
+    """The paths that may differ from those the cache was generated from, if known."""
+    if not options.changed_since_cache_file:
+        return None
+    try:
+        with open(options.changed_since_cache_file) as f:
+            return ChangedSinceCache(line.rstrip("\n") for line in f if line.strip())
+    except OSError as e:
+        # Without it, every file is looked at, as without the option.
+        print(f"Warning: Failed to load changed-since-cache file: {str(e)}\n", file=stdout)
+        return None
+
+
+class TrustedCache:
+    """What a first build trusting its fine-grained cache is told before it starts.
+
+    The daemon needs the cache's modules before the build to make its sources, so it
+    reads them once here and hands the build what it read: the changed-since-cache file,
+    and the cache files themselves, which the build takes instead of reading them again.
+    """
+
+    def __init__(
+        self, changed: ChangedSinceCache, modules: dict[str, str], files: dict[str, bytes]
+    ) -> None:
+        self.changed = changed
+        # The path of each module of the last cached build, and the module's id.
+        self.modules = modules
+        # The cache files read, by metastore name.
+        self.files = files
+
+    def known_modules(self) -> dict[str, str]:
+        """The module of each file whose module is as when the cache was made.
+
+        That is every file but those that changed since, or are below an __init__ that did.
+        """
+        return {
+            path: module
+            for path, module in self.modules.items()
+            if path not in self.changed and not self.changed.under_changed_package(path)
+        }
+
+
+def load_trusted_cache(options: Options, stdout: TextIO) -> TrustedCache | None:
+    """Read what a first build trusting its fine-grained cache needs, if it can trust it.
+
+    The modules are those the fine-grained deps snapshot lists, which are exactly the
+    last build's: the cache keeps the metadata of modules from earlier builds too, which
+    may claim the same files. A path two modules claim is left out.
+    """
+    if not options.use_fine_grained_cache:
+        return None
+    changed = read_changed_since_cache_file(options, stdout)
+    if changed is None:
+        return None
+    files: dict[str, bytes] = {}
+    metastore = create_metastore(options, parallel_worker=False)
+    try:
+        try:
+            files[DEPS_META_FILE] = metastore.read(DEPS_META_FILE)
+            snapshot = json_loads(files[DEPS_META_FILE])["snapshot"]
+        except (OSError, KeyError, ValueError):
+            return TrustedCache(changed, {}, files)
+        suffix = ".meta.ff" if options.fixed_format_cache else ".meta.json"
+        claims: dict[str, list[str]] = {}
+        for id, source_hash in snapshot.items():
+            prefix = os.path.join(*id.split("."))
+            # A module's metadata is named for it as a module or as a package; one of an
+            # earlier build may have the other name, but not the source hash snapshotted.
+            found = []
+            for name in (prefix + suffix, os_path_join(prefix, "__init__") + suffix):
+                try:
+                    data = metastore.read(name)
+                except OSError:
+                    continue
+                meta = decode_cached_meta(name, data)
+                if meta is not None and meta.id == id and meta.hash == source_hash:
+                    files[name] = data
+                    found.append(meta)
+            if len(found) == 1:
+                claims.setdefault(found[0].path, []).append(id)
+    finally:
+        metastore.close()
+    modules = {path: ids[0] for path, ids in claims.items() if len(ids) == 1}
+    return TrustedCache(changed, modules, files)
+
+
+def decode_cached_meta(name: str, data: bytes) -> CacheMeta | None:
+    """The cache metadata in data, read from the file name, if of this mypy's format."""
+    if name.endswith(".meta.ff"):
+        if len(data) < 2 or data[0] != cache_version() or data[1] != CACHE_VERSION:
+            return None
+        return CacheMeta.read(ReadBuffer(data[2:]), data_file="")
+    try:
+        return CacheMeta.deserialize(json_loads(data), data_file="")
+    except ValueError:
+        return None
+
+
 def read_quickstart_file(
     options: Options, stdout: TextIO
 ) -> dict[str, tuple[float, int, str]] | None:
@@ -1809,7 +1988,7 @@ def _load_ff_file(
     if manager.stats_enabled:
         t0 = time.time()
     try:
-        data = manager.metastore.read(file)
+        data = manager.read_cache_file(file)
     except OSError:
         if manager.logging_enabled:
             if id:
@@ -1829,7 +2008,7 @@ def _load_json_file(
     """A simple helper to read a JSON file with logging."""
     t0 = time.time()
     try:
-        data = manager.metastore.read(file)
+        data = manager.read_cache_file(file)
     except OSError:
         manager.log(log_error + file)
         return None
@@ -2193,6 +2372,10 @@ def validate_meta(
     if bazel:
         # Normalize path under bazel to make sure it isn't absolute
         path = normpath(path, manager.options)
+
+    if path == meta.path and manager.trusts_cache_for(path):
+        manager.log(f"Metadata trusted for {id}: {path} is unchanged since the cache")
+        return meta
 
     st = manager.get_stat(path)
     if st is None:
@@ -2777,8 +2960,19 @@ class State:
                 local_partial_types = meta.options["local_partial_types"]
                 if options.local_partial_types != local_partial_types:
                     options = options.apply_changes({"local_partial_types": local_partial_types})
-        if path and source is None and manager.fscache.isdir(path):
-            source = ""
+        if path and source is None:
+            if (
+                meta is not None
+                and meta.path == path
+                and path.endswith((".py", ".pyi"))
+                and manager.trusts_cache_for(path)
+            ):
+                # A file, as when the cache was made: no need to look.
+                is_dir = False
+            else:
+                is_dir = manager.fscache.isdir(path)
+            if is_dir:
+                source = ""
 
         if manager.stats_enabled:
             t0 = time.time()

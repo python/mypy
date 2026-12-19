@@ -221,3 +221,26 @@ def test_historical_positional_only() -> None:
 
     assert str(inspect.signature(A.func)) == "(self, __x, /)"
     assert str(inspect.signature(A().func)) == "(__x, /)"
+
+[case testSignaturesNativeOptionalArgs]
+from mypy_extensions import i64, i32
+
+def f1(a: int, b: float = 0.5, *, c: int = 1) -> None: pass
+def f2(a: i64 = 1, b: i32 = 2, *, c: float = 3.0) -> None: pass
+def f3(a: float = 0.5, /, b: int = 1) -> None: pass
+def f4(__a: float = 0.5, b: int = 1) -> None: pass
+
+class A:
+    def method(self, a: int, b: float = 0.5, *, c: int = 1) -> None: pass
+
+[file driver.py]
+import inspect
+from native import *
+
+assert str(inspect.signature(f1)) == "(a, b=0.5, *, c=1)"
+assert str(inspect.signature(f2)) == "(a=1, b=2, *, c=3.0)"
+assert str(inspect.signature(f3)) == "(a=0.5, /, b=1)"
+assert str(inspect.signature(f4)) == "(__a=0.5, /, b=1)"
+
+assert str(inspect.signature(A.method)) == "(self, /, a, b=0.5, *, c=1)"
+assert str(inspect.signature(A().method)) == "(a, b=0.5, *, c=1)"

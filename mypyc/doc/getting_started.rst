@@ -29,6 +29,12 @@ Ubuntu 18.04, for example:
 
     $ sudo apt install python3-dev
 
+On openSUSE, use:
+
+.. code-block::
+
+    $ sudo zypper install python3-devel
+
 Windows
 *******
 
@@ -38,7 +44,7 @@ Installation
 ------------
 
 Mypyc is shipped as part of the mypy distribution. Install mypy like
-this (you need Python 3.10 or later):
+this (you need Python 3.11 or later):
 
 .. code-block::
 

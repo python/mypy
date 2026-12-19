@@ -260,6 +260,21 @@ def transform_assignment_stmt(builder: IRBuilder, stmt: AssignmentStmt) -> None:
         builder.flush_keep_alives(stmt.line)
         return
 
+    # Special case indexed assignment like 'x[i] = e' if there's a specialized
+    # __setitem__ for the base type. The specializer evaluates the rvalue, so do this
+    # before evaluating it here.
+    if len(lvalues) == 1 and isinstance(first_lvalue, IndexExpr):
+        specialized = apply_dunder_specialization(
+            builder,
+            first_lvalue.base,
+            [first_lvalue.index, stmt.rvalue],
+            "__setitem__",
+            first_lvalue,
+        )
+        if specialized is not None:
+            builder.flush_keep_alives(first_lvalue.line)
+            return
+
     line = stmt.rvalue.line
     rvalue_reg = builder.accept(stmt.rvalue)
     check_native_int_final(builder, stmt)
@@ -286,15 +301,6 @@ def transform_assignment_stmt(builder: IRBuilder, stmt: AssignmentStmt) -> None:
         return
 
     for lvalue in lvalues:
-        # Check for __setitem__ dunder specialization before converting to assignment target
-        if isinstance(lvalue, IndexExpr):
-            specialized = apply_dunder_specialization(
-                builder, lvalue.base, [lvalue.index, stmt.rvalue], "__setitem__", lvalue
-            )
-            if specialized is not None:
-                builder.flush_keep_alives(lvalue.line)
-                continue
-
         target = builder.get_assignment_target(lvalue)
         builder.assign(target, rvalue_reg, line)
         builder.flush_keep_alives(line)

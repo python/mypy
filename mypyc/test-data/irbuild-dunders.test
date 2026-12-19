@@ -232,3 +232,51 @@ L0:
     r6 = c.__bool__()
     r7 = c.__complex__()
     return 1
+
+[case testDundersNotImplementedWithDeclaredReturnType]
+class C:
+    def __add__(self, x: object) -> C:
+        if x is self:
+            return self
+        return NotImplemented
+
+    def __sub__(self, x: object) -> C:
+        return self
+
+def f(a: C, b: C) -> C:
+    return a + b
+
+def g(a: C, b: C) -> C:
+    return a - b
+[out]
+def C.__add__(self, x):
+    self :: __main__.C
+    x :: object
+    r0 :: bit
+    r1 :: object
+L0:
+    r0 = x == self
+    if r0 goto L1 else goto L2 :: bool
+L1:
+    return self
+L2:
+    r1 = load_address _Py_NotImplementedStruct
+    return r1
+def C.__sub__(self, x):
+    self :: __main__.C
+    x :: object
+L0:
+    return self
+def f(a, b):
+    a, b :: __main__.C
+    r0 :: object
+    r1 :: __main__.C
+L0:
+    r0 = PyNumber_Add(a, b)
+    r1 = cast(__main__.C, r0)
+    return r1
+def g(a, b):
+    a, b, r0 :: __main__.C
+L0:
+    r0 = a.__sub__(b)
+    return r0

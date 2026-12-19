@@ -12,10 +12,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
+from mypy.build import ChangedSinceCache, build, load_trusted_cache
 from mypy.dmypy_server import filter_out_missing_top_level_packages
 from mypy.fscache import FileSystemCache
-from mypy.modulefinder import SearchPaths
+from mypy.modulefinder import BuildSource, SearchPaths
+from mypy.options import Options
 from mypy.test.config import PREFIX, test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
 from mypy.test.helpers import assert_string_arrays_equal, normalize_error_messages
@@ -124,6 +127,70 @@ class DaemonUtilitySuite(unittest.TestCase):
                 {"a", "b", "c", "d", "e", "f", "g", "long_name", "ff", "missing"}, search, fscache
             )
             assert res == {"a", "b", "c", "d", "f", "long_name"}
+
+    @unittest.skipIf(sys.platform == "win32", "needs symlinks")
+    def test_changed_since_cache_matches_resolved_path_below_cwd(self) -> None:
+        # getcwd() need not spell the working directory resolved, as on Windows with a
+        # short name: here it names it through a symlink.
+        with tempfile.TemporaryDirectory() as td:
+            self.make_file(td, "real/pkg/__init__.py")
+            link = os.path.join(td, "link")
+            os.symlink(os.path.join(td, "real"), link)
+            listed = os.path.realpath(os.path.join(td, "real", "pkg", "__init__.py"))
+            with unittest.mock.patch("os.getcwd", return_value=link):
+                changed = ChangedSinceCache([listed])
+            assert os.path.join("pkg", "__init__.py") in changed
+            assert changed.under_changed_package(os.path.join("pkg", "mod.py"))
+
+    def test_trusted_cache_is_read_once(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            old_cwd = os.getcwd()
+            os.chdir(td)
+            try:
+                self.make_file(td, "a.py")
+                self.make_file(td, "pkg/__init__.py")
+                self.make_file(td, "pkg/b.py")
+                with open("changed.txt", "w") as f:
+                    f.write("pkg/__init__.py\n")
+                sources = [
+                    BuildSource("a.py", "a", None, td),
+                    BuildSource(os.path.join("pkg", "__init__.py"), "pkg", None, td),
+                    BuildSource(os.path.join("pkg", "b.py"), "pkg.b", None, td),
+                ]
+
+                options = Options()
+                options.cache_dir = os.path.join(td, ".mypy_cache")
+                options.cache_fine_grained = True
+                options.sqlite_cache = False
+                options.follow_imports = "error"
+                build(sources, options)
+
+                options.use_fine_grained_cache = True
+                options.fine_grained_incremental = True
+                options.changed_since_cache_file = "changed.txt"
+                trusted_cache = load_trusted_cache(options, sys.stdout)
+                assert trusted_cache is not None
+                ours = {source.path for source in sources}
+
+                def our_modules(modules: dict[str, str]) -> dict[str, str]:
+                    return {path: id for path, id in modules.items() if path in ours}
+
+                assert our_modules(trusted_cache.modules) == {
+                    "a.py": "a",
+                    os.path.join("pkg", "__init__.py"): "pkg",
+                    os.path.join("pkg", "b.py"): "pkg.b",
+                }
+                # pkg/b.py is below a changed __init__, so its module may have changed.
+                assert our_modules(trusted_cache.known_modules()) == {"a.py": "a"}
+                assert trusted_cache.files
+
+                result = build(sources, options, trusted_cache=trusted_cache)
+                assert result.used_cache
+                assert result.manager.changed_since_cache is trusted_cache.changed
+                # The build took every cache file read before it rather than reading it.
+                assert trusted_cache.files == {}
+            finally:
+                os.chdir(old_cwd)
 
     def make_file(self, base: str, path: str) -> None:
         fullpath = os.path.join(base, path)
