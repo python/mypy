@@ -92,6 +92,7 @@ from mypyc.ir.rtypes import (
     is_uint16_rprimitive,
     is_uint32_rprimitive,
     is_uint64_rprimitive,
+    is_weakref_rprimitive,
     list_rprimitive,
     object_rprimitive,
     set_rprimitive,
@@ -197,6 +198,7 @@ from mypyc.primitives.tuple_ops import (
     tuple_hash_object_op,
     tuple_hash_start_op,
 )
+from mypyc.primitives.weakref_ops import weakref_deref_op
 
 # Specializers are attempted before compiling the arguments to the
 # function.  Specializers can return None to indicate that they failed
@@ -260,6 +262,8 @@ def apply_function_specialization(
     builder: IRBuilder, expr: CallExpr, callee: RefExpr
 ) -> Value | None:
     """Invoke the Specializer callback for a function if one has been registered"""
+    if is_weakref_rprimitive(builder.node_type(callee)) and len(expr.args) == 0:
+        return builder.call_c(weakref_deref_op, [builder.accept(expr.callee)], expr.line)
     return _apply_specialization(builder, expr, callee, get_call_target_fullname(callee))
 
 
