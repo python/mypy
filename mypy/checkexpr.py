@@ -5568,10 +5568,20 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             ]
             if len(tuples_in_context) == 1:
                 type_context = tuples_in_context[0]
-            else:
-                # There are either no relevant tuples in the Union, or there is
-                # more than one.  Either way, we can't decide on a context.
-                pass
+            elif tuples_in_context and all(
+                isinstance(t, TupleType)
+                and len(t.items) == len(e.items)
+                and find_unpack_in_list(t.items) is None
+                for t in tuples_in_context
+            ):
+                # Several fixed-length tuples of the right size, for example
+                # tuple[Literal[200], A] | tuple[Literal[400], B]. Use the union
+                # of the candidate items at each position as the item context.
+                candidates = cast(list[TupleType], tuples_in_context)
+                type_context_items = [
+                    make_simplified_union([t.items[i] for t in candidates])
+                    for i in range(len(e.items))
+                ]
 
         if isinstance(type_context, TupleType) and self.tuple_context_matches(e, type_context):
             type_context_items = type_context.items
