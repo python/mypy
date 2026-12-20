@@ -28,7 +28,7 @@ class TestGetTerminalSize(TestCase):
 
 class TestBestMatches(TestCase):
     def test_ranking_and_limit(self) -> None:
-        assert best_matches('tsets', ['tests'], n=1) == ['tests']
+        assert best_matches("tsets", ["tests"], n=1) == ["tests"]
         options = ["nam", "names", "named", "name", "named"]
         assert best_matches("name", options, n=3) == ["name", "named", "names"]
 
