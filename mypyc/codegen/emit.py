@@ -932,9 +932,10 @@ class Emitter:
             # fall back to a normal typecheck.
             # Otherwise check all the subclasses.
             if not concrete or len(concrete) > FAST_ISINSTANCE_MAX_SUBCLASSES + 1:
-                check = "(PyObject_TypeCheck({}, {}))".format(
-                    src, self.type_struct_name(typ.class_ir)
-                )
+                # The native MRO includes the class itself but omits object.
+                depth = len(typ.class_ir.mro) + 1
+                target = self.type_struct_name(typ.class_ir)
+                check = f"(CPy_TypeCheckByDepth({src}, {target}, {depth}))"
             else:
                 full_str = "(Py_TYPE({src}) == {targets[0]})"
                 for i in range(1, len(concrete)):

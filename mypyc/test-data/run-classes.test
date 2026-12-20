@@ -656,16 +656,52 @@ assert not hasattr(c, 'b')
 
 [case testCastUserClass]
 from typing import List
+from mypy_extensions import trait
 
 class C:
     x: int
 
 def f(a: List[C]) -> C:
     return a[0]
+
+class Base: pass
+class Child(Base): pass
+class Grandchild(Child): pass
+
+@trait
+class Extra:
+    def extra(self) -> bool:
+        return True
+
+class Mixed(Base, Extra): pass
+class DeepMixed(Mixed): pass
+
+def first(xs: list[Base]) -> Base:
+    return xs[0]
+
+def identity(x: Base) -> Base:
+    return x
+
 [file driver.py]
-from native import f, C
+from native import f, C, Base, Child, Grandchild, Mixed, DeepMixed, first, identity
+
 c = C()
 assert f([c]) is c
+
+# DeepMixed has Base neither in its usual slot from the end of the MRO
+# nor immediately after the instance's own class.
+for cls in (Base, Child, Grandchild, Mixed, DeepMixed):
+    x = cls()
+    assert first([x]) is x
+    assert identity(x) is x
+
+for x in (object(), 1, None, "x"):
+    try:
+        first([x])
+    except TypeError:
+        pass
+    else:
+        assert False
 
 [case testClass1]
 class A:
