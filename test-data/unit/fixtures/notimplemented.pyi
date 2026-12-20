@@ -1,5 +1,7 @@
 # builtins stub used in NotImplemented related cases.
 
+import types
+
 class object:
     def __init__(self) -> None: pass
 

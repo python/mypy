@@ -954,6 +954,7 @@ if int():
     b = s in t
 
 [file builtins.py]
+import types
 from typing import TypeVar, Generic
 _T = TypeVar('_T')
 class object:

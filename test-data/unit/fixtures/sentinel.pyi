@@ -8,8 +8,6 @@ class object:
     def __new__(cls) -> Self: ...
 
 class type: pass
-class function:
-    __name__: str
 
 class int: pass
 class bool(int): pass

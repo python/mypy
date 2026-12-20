@@ -1,3 +1,5 @@
+import types
+
 class object:
     def __init__(self): pass
 

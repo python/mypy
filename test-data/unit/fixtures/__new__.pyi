@@ -1,5 +1,7 @@
 # builtins stub with object.__new__
 
+import types
+
 from typing import Any
 
 class object:

@@ -107,7 +107,6 @@ from mypy.errors import (
 )
 from mypy.expandtype import expand_type
 from mypy.literals import Key, extract_var_from_literal_hash, literal, literal_hash
-from mypy.lookup import lookup_core_types_class
 from mypy.maptype import map_instance_to_supertype
 from mypy.meet import is_overlapping_types, meet_types
 from mypy.message_registry import ErrorMessage
@@ -8085,8 +8084,6 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         if "." not in name:
             return self.lookup(name)
         else:
-            if (sym := lookup_core_types_class(name, self.modules)) is not None:
-                return sym
             parts = name.split(".")
             n = self.modules[parts[0]]
             for i in range(1, len(parts) - 1):

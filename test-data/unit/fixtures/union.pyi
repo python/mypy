@@ -1,5 +1,7 @@
 # Builtins stub used in tuple-related test cases.
 
+import types
+
 from isinstance import isinstance
 from typing import Iterable, TypeVar, Generic
 T = TypeVar('T')

@@ -3,6 +3,8 @@
 # This is a simpler version of tuple.py which is useful
 # and makes some test cases easier to write/debug.
 
+import types
+
 from typing import Iterable, TypeVar, Generic
 
 T = TypeVar('T', covariant=True)

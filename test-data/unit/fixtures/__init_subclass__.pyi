@@ -1,5 +1,7 @@
 # builtins stub with object.__init_subclass__
 
+import types
+
 from typing import Mapping, Iterable  # needed for ArgumentInferContext
 
 class object:

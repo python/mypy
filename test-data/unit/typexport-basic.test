@@ -128,6 +128,7 @@ a = 1 + 2
 2.2 - 3
 1 / 2
 [file builtins.py]
+import types
 class object:
     def __init__(self) -> None: pass
 class int:
@@ -158,6 +159,7 @@ import typing
 8 > 3
 4 < 6 > 2
 [file builtins.py]
+import types
 class object:
     def __init__(self) -> None: pass
 class int:
