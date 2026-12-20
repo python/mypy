@@ -1,4 +1,4 @@
-From aedaebba6e477469af6bc21ffb60ff6fc5def01e Mon Sep 17 00:00:00 2001
+From c8ad485238c3cba03d6c49cd8c5fba82e03ae48a Mon Sep 17 00:00:00 2001
 From: Marc Mueller <30130371+cdce8p@users.noreply.github.com>
 Date: Sat, 21 Dec 2024 22:36:38 +0100
 Subject: [PATCH] Revert Remove redundant inheritances from Iterator in
@@ -10,12 +10,12 @@ Subject: [PATCH] Revert Remove redundant inheritances from Iterator in
  mypy/typeshed/stdlib/csv.pyi                  |  4 +-
  mypy/typeshed/stdlib/fileinput.pyi            |  6 +--
  mypy/typeshed/stdlib/itertools.pyi            | 38 +++++++++----------
- mypy/typeshed/stdlib/multiprocessing/pool.pyi |  4 +-
+ mypy/typeshed/stdlib/multiprocessing/pool.pyi |  2 +-
  mypy/typeshed/stdlib/sqlite3/__init__.pyi     |  2 +-
- 7 files changed, 34 insertions(+), 34 deletions(-)
+ 7 files changed, 33 insertions(+), 33 deletions(-)
 
 diff --git a/mypy/typeshed/stdlib/_asyncio.pyi b/mypy/typeshed/stdlib/_asyncio.pyi
-index 242093e1e..92bb4e5f4 100644
+index 641c152d9..386a96f38 100644
 --- a/mypy/typeshed/stdlib/_asyncio.pyi
 +++ b/mypy/typeshed/stdlib/_asyncio.pyi
 @@ -1,6 +1,6 @@
@@ -36,10 +36,10 @@ index 242093e1e..92bb4e5f4 100644
      @property
      def _exception(self) -> BaseException | None: ...
 diff --git a/mypy/typeshed/stdlib/builtins.pyi b/mypy/typeshed/stdlib/builtins.pyi
-index ec72c308e..d0963d5b7 100644
+index ebf38219c..32270bb73 100644
 --- a/mypy/typeshed/stdlib/builtins.pyi
 +++ b/mypy/typeshed/stdlib/builtins.pyi
-@@ -1376,7 +1376,7 @@ class frozenset(AbstractSet[_T_co]):
+@@ -1455,7 +1455,7 @@ class frozenset(AbstractSet[_T_co]):
      def __class_getitem__(cls, item: Any, /) -> GenericAlias: ...
  
  @disjoint_base
@@ -48,7 +48,7 @@ index ec72c308e..d0963d5b7 100644
      def __new__(cls, iterable: Iterable[_T], start: int = 0) -> Self: ...
      def __iter__(self) -> Self: ...
      def __next__(self) -> tuple[int, _T]: ...
-@@ -1642,7 +1642,7 @@ else:
+@@ -1722,7 +1722,7 @@ else:
  exit: _sitebuiltins.Quitter
  
  @disjoint_base
@@ -57,7 +57,7 @@ index ec72c308e..d0963d5b7 100644
      @overload
      def __new__(cls, function: None, iterable: Iterable[_T | None], /) -> Self: ...
      @overload
-@@ -1713,7 +1713,7 @@ license: _sitebuiltins._Printer
+@@ -1793,7 +1793,7 @@ license: _sitebuiltins._Printer
  def locals() -> dict[str, Any]: ...
  
  @disjoint_base
@@ -66,7 +66,7 @@ index ec72c308e..d0963d5b7 100644
      # 3.14 adds `strict` argument.
      if sys.version_info >= (3, 14):
          @overload
-@@ -2033,7 +2033,7 @@ class _SupportsReversed(Protocol[_T_co]):
+@@ -2113,7 +2113,7 @@ class _SupportsReversed(Protocol[_T_co]):
      def __reversed__(self) -> _T_co: ...
  
  @disjoint_base
@@ -75,7 +75,7 @@ index ec72c308e..d0963d5b7 100644
      @overload
      def __new__(cls, sequence: _SupportsReversed[_T], /) -> _T: ...  # type: ignore[misc]
      @overload
-@@ -2113,7 +2113,7 @@ def vars(object: type, /) -> types.MappingProxyType[str, Any]: ...
+@@ -2193,7 +2193,7 @@ def vars(object: type, /) -> types.MappingProxyType[str, Any]: ...
  def vars(object: Any = ..., /) -> dict[str, Any]: ...
  
  @disjoint_base
@@ -85,7 +85,7 @@ index ec72c308e..d0963d5b7 100644
      def __new__(cls, *, strict: bool = False) -> zip[Any]: ...
      @overload
 diff --git a/mypy/typeshed/stdlib/csv.pyi b/mypy/typeshed/stdlib/csv.pyi
-index f8ab5f000..f3b4286a6 100644
+index 751e85566..18b36b201 100644
 --- a/mypy/typeshed/stdlib/csv.pyi
 +++ b/mypy/typeshed/stdlib/csv.pyi
 @@ -21,7 +21,7 @@ if sys.version_info >= (3, 12):
@@ -97,7 +97,7 @@ index f8ab5f000..f3b4286a6 100644
  from types import GenericAlias
  from typing import Any, Generic, Literal, TypeVar, overload
  from typing_extensions import Self
-@@ -69,7 +69,7 @@ class excel(Dialect): ...
+@@ -73,7 +73,7 @@ class excel(Dialect): ...
  class excel_tab(excel): ...
  class unix_dialect(Dialect): ...
  
@@ -131,7 +131,7 @@ index 37783254c..db9c228f5 100644
      @overload
      def __init__(
 diff --git a/mypy/typeshed/stdlib/itertools.pyi b/mypy/typeshed/stdlib/itertools.pyi
-index 60e79bc2e..fd7daf11e 100644
+index d87bb0576..b90793bce 100644
 --- a/mypy/typeshed/stdlib/itertools.pyi
 +++ b/mypy/typeshed/stdlib/itertools.pyi
 @@ -28,7 +28,7 @@ _Predicate = Callable[[_T], object]
@@ -295,16 +295,10 @@ index 60e79bc2e..fd7daf11e 100644
              @overload
              def __new__(cls, iterable: Iterable[_T], n: Literal[1], *, strict: Literal[True]) -> batched[tuple[_T]]: ...
 diff --git a/mypy/typeshed/stdlib/multiprocessing/pool.pyi b/mypy/typeshed/stdlib/multiprocessing/pool.pyi
-index 5642e50d0..203c5887c 100644
+index 1ae644b15..619cce5c0 100644
 --- a/mypy/typeshed/stdlib/multiprocessing/pool.pyi
 +++ b/mypy/typeshed/stdlib/multiprocessing/pool.pyi
-@@ -1,4 +1,4 @@
--from collections.abc import Callable, Iterable, Mapping
-+from collections.abc import Callable, Iterable, Iterator, Mapping
- from multiprocessing.context import DefaultContext, Process as _Process
- from types import GenericAlias, TracebackType
- from typing import Any, Final, Generic, TypeVar
-@@ -32,7 +32,7 @@ class MapResult(ApplyResult[list[_T]]):
+@@ -33,7 +33,7 @@ class MapResult(ApplyResult[list[_T]]):
          error_callback: Callable[[BaseException], object] | None,
      ) -> None: ...
  
@@ -312,9 +306,9 @@ index 5642e50d0..203c5887c 100644
 +class IMapIterator(Iterator[_T]):
      def __init__(self, pool: Pool) -> None: ...
      def __iter__(self) -> Self: ...
-     def next(self, timeout: float | None = None) -> _T: ...
+     def next(self, timeout: FloatInt | None = None) -> _T: ...
 diff --git a/mypy/typeshed/stdlib/sqlite3/__init__.pyi b/mypy/typeshed/stdlib/sqlite3/__init__.pyi
-index 80a02079d..d1065a509 100644
+index d71d61584..cc0452698 100644
 --- a/mypy/typeshed/stdlib/sqlite3/__init__.pyi
 +++ b/mypy/typeshed/stdlib/sqlite3/__init__.pyi
 @@ -437,7 +437,7 @@ class Connection:
@@ -327,5 +321,5 @@ index 80a02079d..d1065a509 100644
      @property
      def connection(self) -> Connection: ...
 -- 
-2.55.0
+2.56.1
 
