@@ -31,9 +31,9 @@ BIND_SELF_CACHE_MAX_SIZE: Final = 10000
 # Represents that the 'left' instance is a subtype of the 'right' instance
 SubtypeRelationship: _TypeAlias = tuple[Instance, Instance]
 
-# A tuple encoding the specific conditions under which we performed the subtype check.
+# A bit mask encoding the specific conditions under which we performed the subtype check.
 # (e.g. did we want a proper subtype? A regular subtype while ignoring variance?)
-SubtypeKind: _TypeAlias = tuple[bool, ...]
+SubtypeKind: _TypeAlias = int
 
 # A cache that keeps track of whether the given TypeInfo is a part of a particular
 # subtype relationship
@@ -54,7 +54,7 @@ class TypeState:
     # '_subtype_caches' keeps track of (subtype, supertype) pairs where supertypes are
     # instances of the given TypeInfo. The cache also keeps track of whether the check
     # was done in strict optional mode and of the specific *kind* of subtyping relationship,
-    # which we represent as an arbitrary hashable tuple.
+    # which we encode as a bit mask.
     # We need the caches, since subtype checks for structural types are very slow.
     _subtype_caches: Final[SubtypeCache]
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from mypy.nodes import CONTRAVARIANT, COVARIANT, INVARIANT
-from mypy.subtypes import is_subtype
+from mypy.subtypes import is_proper_subtype, is_subtype
 from mypy.test.helpers import Suite
 from mypy.test.typefixture import InterfaceTypeFixture, TypeFixture
 from mypy.types import Instance, TupleType, Type, UninhabitedType, UnpackType
@@ -32,6 +32,16 @@ class SubtypingSuite(Suite):
         self.assert_not_subtype(self.fx.ga, self.fx.g2a)
         self.assert_not_subtype(self.fx.ga, self.fx.gb)
         self.assert_not_subtype(self.fx.gb, self.fx.ga)
+
+    def test_cached_subtypes_with_different_flags(self) -> None:
+        # Positive and negative results for the same pair must stay independent.
+        assert not is_subtype(self.fx.gb, self.fx.ga)
+        assert is_subtype(self.fx.gb, self.fx.ga, always_covariant=True)
+        assert not is_subtype(self.fx.ga, self.fx.gb, always_covariant=True)
+        assert is_subtype(self.fx.ga, self.fx.gb, ignore_type_params=True)
+
+        assert is_subtype(self.fx.gdyn, self.fx.ga)
+        assert not is_proper_subtype(self.fx.gdyn, self.fx.ga)
 
     def test_simple_generic_instance_subtyping_covariant(self) -> None:
         self.assert_subtype(self.fx_co.ga, self.fx_co.ga)
