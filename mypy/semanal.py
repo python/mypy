@@ -51,7 +51,7 @@ Some important properties:
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any, Final, TypeAlias as _TypeAlias, TypeGuard, TypeVar, assert_never, cast
 
@@ -579,7 +579,7 @@ class SemanticAnalyzer(
         return self._final_iteration
 
     @contextmanager
-    def allow_unbound_tvars_set(self) -> Iterator[None]:
+    def allow_unbound_tvars_set(self) -> Generator[None]:
         old = self.allow_unbound_tvars
         self.allow_unbound_tvars = True
         try:
@@ -590,7 +590,7 @@ class SemanticAnalyzer(
     @contextmanager
     def inside_except_star_block_set(
         self, value: bool, entering_loop: bool = False
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         old = self.inside_except_star_block
         self.inside_except_star_block = value
 
@@ -917,7 +917,7 @@ class SemanticAnalyzer(
     @contextmanager
     def file_context(
         self, file_node: MypyFile, options: Options, active_type: TypeInfo | None = None
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Configure analyzer for analyzing targets within a file/class.
 
         Args:
@@ -1301,7 +1301,7 @@ class SemanticAnalyzer(
             self.analyze_overloaded_func_def(defn)
 
     @contextmanager
-    def overload_item_set(self, item: int | None) -> Iterator[None]:
+    def overload_item_set(self, item: int | None) -> Generator[None]:
         self.current_overload_item = item
         try:
             yield
@@ -7433,7 +7433,7 @@ class SemanticAnalyzer(
     #
 
     @contextmanager
-    def tvar_scope_frame(self, frame: TypeVarLikeScope) -> Iterator[None]:
+    def tvar_scope_frame(self, frame: TypeVarLikeScope) -> Generator[None]:
         old_scope = self.tvar_scope
         self.tvar_scope = frame
         yield
@@ -7557,7 +7557,7 @@ class SemanticAnalyzer(
     @contextmanager
     def enter(
         self, function: FuncItem | GeneratorExpr | DictionaryComprehension
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Enter a function, generator or comprehension scope."""
         names = self.saved_locals.setdefault(function, SymbolTable())
         self.locals.append(names)
@@ -8383,7 +8383,7 @@ class SemanticAnalyzer(
         )
 
     @contextmanager
-    def isolated_error_analysis(self) -> Iterator[None]:
+    def isolated_error_analysis(self) -> Generator[None]:
         """
         Context manager for performing error analysis that should not
         affect the main SemanticAnalyzer state.

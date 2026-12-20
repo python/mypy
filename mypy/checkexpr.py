@@ -6,7 +6,7 @@ import enum
 import itertools
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager, nullcontext
 from typing import ClassVar, Final, TypeAlias as _TypeAlias, assert_never, cast, overload
 
@@ -3538,7 +3538,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
     @contextmanager
     def type_overrides_set(
         self, exprs: Sequence[Expression], overrides: Sequence[Type]
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Set _temporary_ type overrides for given expressions."""
         assert len(exprs) == len(overrides)
         for expr, typ in zip(exprs, overrides):

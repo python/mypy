@@ -6,7 +6,7 @@ import contextlib
 import os
 import tempfile
 import unittest
-from collections.abc import Iterator
+from collections.abc import Generator
 
 import pytest
 from librt.internal import ReadBuffer
@@ -305,7 +305,7 @@ class TestNativeParserCustomEncoding(unittest.TestCase):
 
 
 @contextlib.contextmanager
-def temp_source(text: str, encoding: str = "utf-8") -> Iterator[str]:
+def temp_source(text: str, encoding: str = "utf-8") -> Generator[str]:
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_path = os.path.join(temp_dir, "t.py")
         with open(temp_path, "wb") as f:
