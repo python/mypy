@@ -46,7 +46,7 @@ float_vals = [
 ]
 
 @contextmanager
-def assertRaises(typ: type, msg: str = '') -> Generator[None]:
+def assertRaises(typ: type, msg: str = '') -> Generator[None, None, None]:
     try:
         yield
     except BaseException as e:
