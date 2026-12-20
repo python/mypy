@@ -42,6 +42,19 @@ def make_dict1(x: Any) -> Dict[Any, Any]:
 def make_dict2(x: Dict[Any, Any]) -> Dict[Any, Any]:
     return dict(x)
 
+def note(events: list[int], value: int) -> int:
+    events.append(value)
+    return value
+
+def make_keywords(events: list[int]) -> dict[str, object]:
+    return dict(right=note(events, 1), left=note(events, 2), self=events)
+
+def extend(d: dict[str, int]) -> dict[str, int]:
+    return dict(d, extra=3)
+
+def unpack(d: dict[str, int]) -> dict[str, int]:
+    return dict(key=1, **d)
+
 def u(x: int) -> int:
     d = {} # type: Dict[str, int]
     d.update(x=x)
@@ -61,7 +74,8 @@ def make_dict() -> Dict[str, int]:
 [file driver.py]
 from collections import OrderedDict
 from native import (
-    f, g, h, u, make_dict1, make_dict2, update_dict, get_content, get_content_set
+    f, g, h, u, make_dict1, make_dict2, update_dict, get_content, get_content_set,
+    make_keywords, extend, unpack,
 )
 assert f(1) == 2
 assert f(2) == 1
@@ -77,6 +91,17 @@ d = {'a': 1, 'b': 2}
 assert make_dict1(d) == d
 assert make_dict1(d.items()) == d
 assert make_dict2(d) == d
+
+events = []
+first = make_keywords(events)
+assert events == [1, 2]
+assert list(first) == ["right", "left", "self"]
+assert first["self"] is events
+assert first == {"right": 1, "left": 2, "self": events}
+assert make_keywords(events) is not first
+assert extend({"a": 4, "extra": 0}) == {"a": 4, "extra": 3}
+assert unpack({"x": 2}) == {"key": 1, "x": 2}
+
 # object.__dict__ is a "mappingproxy" and not a dict
 assert make_dict1(object.__dict__) == dict(object.__dict__)
 d = {}
