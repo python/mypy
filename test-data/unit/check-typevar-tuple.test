@@ -2807,6 +2807,16 @@ x: MyTuple[int, str]
 reveal_type(x[0])  # N: Revealed type is "Any"
 [builtins fixtures/tuple.pyi]
 
+[case testInvalidUnpackOfPEP604UnionInBaseHasLine]
+from typing import TypeVarTuple, Generic, Unpack
+
+Ts = TypeVarTuple("Ts")
+
+class A(tuple[Unpack[int | str]], Generic[Unpack[Ts]]):  # E: "int | str" cannot be unpacked (must be tuple or TypeVarTuple)
+    ...
+class B(tuple[Unpack[int | str]]): ...  # type: ignore[valid-type]
+[builtins fixtures/tuple.pyi]
+
 [case testHigherOrderFunctionUnpackTypeVarTupleViaParamSpec_no_verbose_reveal]
 from typing import Callable, ParamSpec, TypeVar, TypeVarTuple, Unpack
 
