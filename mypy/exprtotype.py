@@ -155,6 +155,8 @@ def expr_to_unanalyzed_type(
                     expr.right, options, allow_new_syntax, lookup_qualified=lookup_qualified
                 ),
             ],
+            line=expr.line,
+            column=expr.column,
             uses_pep604_syntax=True,
         )
     elif isinstance(expr, CallExpr) and isinstance(_parent, ListExpr):
