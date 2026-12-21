@@ -25,7 +25,15 @@ import subprocess
 import sys
 import time
 import types
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
+from collections.abc import (
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+    Set as AbstractSet,
+)
 from concurrent.futures import ThreadPoolExecutor, wait
 from heapq import heappop, heappush
 from textwrap import dedent
@@ -3297,7 +3305,7 @@ class State:
             self.manager.errors.raise_error()
 
     @contextlib.contextmanager
-    def wrap_context(self, check_blockers: bool = True) -> Iterator[None]:
+    def wrap_context(self, check_blockers: bool = True) -> Generator[None]:
         """Temporarily change the error import context to match this state.
 
         Also report an internal error if an unexpected exception was raised
@@ -3428,7 +3436,7 @@ class State:
         return source
 
     @contextlib.contextmanager
-    def handle_file_read_errors(self) -> Iterator[None]:
+    def handle_file_read_errors(self) -> Generator[None]:
         try:
             yield
         except OSError as ioerr:

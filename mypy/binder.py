@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Final, Literal, TypeAlias as _TypeAlias
 
@@ -449,7 +449,7 @@ class ConditionalTypeBinder:
         return result
 
     @contextmanager
-    def accumulate_type_assignments(self) -> Iterator[Assigns]:
+    def accumulate_type_assignments(self) -> Generator[Assigns]:
         """Push a new map to collect assigned types in multiassign from union.
 
         If this map is not None, actual binding is deferred until all items in
@@ -624,7 +624,7 @@ class ConditionalTypeBinder:
         )
 
     @contextmanager
-    def top_frame_context(self) -> Iterator[Frame]:
+    def top_frame_context(self) -> Generator[Frame]:
         """A variant of frame_context for use at the top level of
         a namespace (module, function, or class).
         """

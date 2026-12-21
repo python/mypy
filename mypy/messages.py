@@ -14,7 +14,7 @@ from __future__ import annotations
 import difflib
 import itertools
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from textwrap import dedent
 from typing import Any, Final, cast
@@ -212,7 +212,7 @@ class MessageBuilder:
             self.errors.add_error_info(info)
 
     @contextmanager
-    def disable_type_names(self) -> Iterator[None]:
+    def disable_type_names(self) -> Generator[None]:
         self._disable_type_names.append(True)
         try:
             yield

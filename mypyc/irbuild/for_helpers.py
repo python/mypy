@@ -7,7 +7,7 @@ such special case.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Set as AbstractSet
+from collections.abc import Callable, Generator, Set as AbstractSet
 from contextlib import contextmanager
 from typing import ClassVar, cast
 
@@ -525,7 +525,7 @@ def generator_loop_helper(
 @contextmanager
 def comprehension_scope(
     builder: IRBuilder, node: GeneratorExpr | DictionaryComprehension
-) -> Iterator[None]:
+) -> Generator[None]:
     """Enter a lightweight scope for a comprehension, if it needs one.
 
     A comprehension gets a scope when it contains a lambda, so that the closure/env-class

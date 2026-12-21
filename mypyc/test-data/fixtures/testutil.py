@@ -1,11 +1,10 @@
 # Simple support library for our run tests.
 
 from contextlib import contextmanager
-from collections.abc import Iterator
 import math
 import sys
 from typing import (
-    Any, Iterator, TypeVar, Generator, Optional, List, Tuple, Sequence,
+    Any, TypeVar, Generator, Optional, List, Tuple, Sequence,
     Union, Callable, Awaitable, Generic
 )
 from typing import Final
@@ -47,7 +46,7 @@ float_vals = [
 ]
 
 @contextmanager
-def assertRaises(typ: type, msg: str = '') -> Iterator[None]:
+def assertRaises(typ: type, msg: str = '') -> Generator[None, None, None]:
     try:
         yield
     except BaseException as e:

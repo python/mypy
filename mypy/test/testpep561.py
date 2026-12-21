@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 import filelock
@@ -28,7 +28,7 @@ class PEP561Suite(DataSuite):
 
 
 @contextmanager
-def virtualenv(python_executable: str = sys.executable) -> Iterator[tuple[str, str]]:
+def virtualenv(python_executable: str = sys.executable) -> Generator[tuple[str, str]]:
     """Context manager that creates a virtualenv in a temporary directory
 
     Returns the path to the created Python executable

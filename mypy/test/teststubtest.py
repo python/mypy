@@ -9,7 +9,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,7 @@ from mypy.test.data import root_dir
 
 
 @contextlib.contextmanager
-def use_tmp_dir(mod_name: str) -> Iterator[str]:
+def use_tmp_dir(mod_name: str) -> Generator[str]:
     current = os.getcwd()
     current_syspath = sys.path.copy()
     with tempfile.TemporaryDirectory() as tmp:

@@ -6,7 +6,7 @@ See the docstring of class LowLevelIRBuilder for more information.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Final, TypeGuard, cast
 
@@ -448,7 +448,7 @@ class LowLevelIRBuilder:
         self.keep_alives = [entry for entry in self.keep_alives if entry.seq < checkpoint]
 
     @contextmanager
-    def borrow_region(self, line: int) -> Iterator[None]:
+    def borrow_region(self, line: int) -> Generator[None]:
         """Confine borrows created in this region: flush them when leaving it.
 
         Keep-alives added inside the region (regardless of their duration scope)

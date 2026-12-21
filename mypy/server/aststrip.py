@@ -33,7 +33,7 @@ Notes:
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 
 from mypy.nodes import (
@@ -235,7 +235,7 @@ class NodeStripVisitor(TraverserVisitor, SplittingVisitor):
             self.process_lvalue_in_method(lvalue.expr)
 
     @contextmanager
-    def enter_class(self, info: TypeInfo) -> Iterator[None]:
+    def enter_class(self, info: TypeInfo) -> Generator[None]:
         old_type = self.type
         old_is_class_body = self.is_class_body
         self.type = info
@@ -245,7 +245,7 @@ class NodeStripVisitor(TraverserVisitor, SplittingVisitor):
         self.is_class_body = old_is_class_body
 
     @contextmanager
-    def enter_method(self, info: TypeInfo) -> Iterator[None]:
+    def enter_method(self, info: TypeInfo) -> Generator[None]:
         old_type = self.type
         old_is_class_body = self.is_class_body
         self.type = info
