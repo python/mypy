@@ -193,6 +193,25 @@ reveal_type(func_c1(callback1))  # N: Revealed type is "tuple[builtins.str]"
 reveal_type(func_c1(2))  # N: Revealed type is "tuple[builtins.int, builtins.str]"
 [builtins fixtures/tuple.pyi]
 
+[case testTypeVarDefaultsFunctionCallWithContext]
+from typing import Any, Generic, TypeVar, Union
+from typing_extensions import TypeVar as TypeVarExt
+
+V = TypeVar("V")
+T = TypeVarExt("T", default=None)
+
+class Vec(Generic[V]):
+    def get(self, fallback: Union[T, None] = None, /) -> Union[V, T]: ...
+
+def test_vec_int(d: Vec[int]) -> None:
+    reveal_type(d.get())  # N: Revealed type is "builtins.int | None"
+    x: str = d.get()  # E: Incompatible types in assignment (expression has type "int | None", variable has type "str")
+    y: int = d.get()  # E: Incompatible types in assignment (expression has type "int | None", variable has type "int")
+
+def test_vec_any(d: Vec[Any]) -> str:
+    return d.get()  # E: Incompatible return value type (got "Any | None", expected "str")
+[builtins fixtures/tuple.pyi]
+
 [case testTypeVarDefaultsClass1]
 # flags: --disallow-any-generics
 from typing import Generic, TypeVar, Union, overload
