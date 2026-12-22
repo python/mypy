@@ -11,7 +11,6 @@ checker but we are moving away from this convention.
 
 from __future__ import annotations
 
-import difflib
 import itertools
 import re
 from collections.abc import Callable, Collection, Generator, Iterable, Sequence
@@ -3392,25 +3391,37 @@ def find_defining_module(modules: dict[str, MypyFile], typ: CallableType) -> Myp
 COMMON_MISTAKES: Final[dict[str, Sequence[str]]] = {"add": ("append", "extend")}
 
 
-def _real_quick_ratio(a: str, b: str) -> float:
-    # this is an upper bound on difflib.SequenceMatcher.ratio
-    # similar to difflib.SequenceMatcher.real_quick_ratio, but faster since we don't instantiate
-    al = len(a)
-    bl = len(b)
-    return 2.0 * min(al, bl) / (al + bl)
-
-
 def best_matches(current: str, options: Collection[str], n: int) -> list[str]:
-    if not current:
+    size = len(current)
+    CUTOFF = 0.75
+    # Lengths where LCS could score strictly above 0.75
+    lo = 3 * size // 5 + 1
+    hi = (5 * size - 1) // 3
+    candidates = [s for s in options if lo <= len(s) <= hi]
+    if len(candidates) >= 100:
+        candidates = [s for s in candidates if abs(len(s) - size) <= 1]
+    if not candidates:
         return []
-    # narrow down options cheaply
-    options = [o for o in options if _real_quick_ratio(current, o) > 0.75]
-    if len(options) >= 50:
-        options = [o for o in options if abs(len(o) - len(current)) <= 1]
 
-    ratios = {option: difflib.SequenceMatcher(a=current, b=option).ratio() for option in options}
-    options = [option for option, ratio in ratios.items() if ratio > 0.75]
-    return sorted(options, key=lambda v: (-ratios[v], v))[:n]
+    # https://allisons.org/ll/Publications/1986IPL
+    # Record all positions where each character occurs in current.
+    masks: dict[str, int] = {}
+    for i, c in enumerate(current):
+        masks[c] = masks.get(c, 0) | (1 << i)
+
+    matches: set[tuple[float, str]] = set()
+    for s in candidates:
+        # Bit i is set if including current[i] increases the LCS length
+        # for the prefix of s processed so far
+        row = 0
+        for c in s:
+            x = row | masks.get(c, 0)
+            row = x & ~(x - ((row << 1) | 1))
+        score = 2.0 * row.bit_count() / (size + len(s))
+        if score > CUTOFF:
+            matches.add((-score, s))
+
+    return [s for _, s in sorted(matches)[:n]]
 
 
 def pretty_seq(args: Sequence[str], conjunction: str) -> str:
