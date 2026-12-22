@@ -2183,6 +2183,20 @@ alias(s)
 [builtins fixtures/dict.pyi]
 [typing fixtures/typing-typeddict.pyi]
 
+[case testTypedDictDelUnionOfStringLiterals]
+from typing import TypedDict
+
+class Foo(TypedDict, total=False):
+    key1: str
+    key2: int
+
+foo = Foo()
+for key in "key1", "key2":
+    reveal_type(key)  # N: Revealed type is "Literal['key1']? | Literal['key2']?"
+    del foo[key]
+[builtins fixtures/for.pyi]
+[typing fixtures/typing-full.pyi]
+
 [case testPluginUnionsOfTypedDicts]
 from typing import TypedDict, Union
 
