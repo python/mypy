@@ -12006,3 +12006,60 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testInvalidRecursiveAliasUnrelatedChange]
+import a
+import b
+[file a.py]
+from typing import Optional
+T1 = Optional[T1]
+[file b.py]
+y = 1
+[file b.py.2]
+y = ''
+[file b.py.3]
+y = 2
+[builtins fixtures/tuple.pyi]
+[out]
+a.py:2: error: Invalid recursive alias: a union item of itself
+==
+a.py:2: error: Invalid recursive alias: a union item of itself
+==
+a.py:2: error: Invalid recursive alias: a union item of itself
+
+[case testInvalidRecursiveAliasReprocessed]
+import a
+[file a.py]
+from typing import Optional
+import b
+T1 = Optional[T1]
+x: T1
+z = b.y
+[file b.py]
+y = 1
+[file b.py.2]
+y = ''
+[builtins fixtures/tuple.pyi]
+[out]
+a.py:3: error: Invalid recursive alias: a union item of itself
+==
+a.py:3: error: Invalid recursive alias: a union item of itself
+
+[case testInvalidRecursiveTypeAliasStatementReprocessed]
+# flags: --python-version 3.12
+import a
+[file a.py]
+import b
+type T1 = T1 | None
+x: T1
+z = b.y
+[file b.py]
+y = 1
+[file b.py.2]
+y = ''
+[builtins fixtures/tuple.pyi]
+[typing fixtures/typing-full.pyi]
+[out]
+a.py:2: error: Invalid recursive alias: a union item of itself
+==
+a.py:2: error: Invalid recursive alias: a union item of itself
