@@ -5011,4 +5011,3 @@ class Base:
 
 class Sub(Base):
     flag: ClassVar[bool]
-
