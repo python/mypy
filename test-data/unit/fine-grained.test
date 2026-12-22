@@ -12006,3 +12006,29 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testRenameModuleToStubSameContents]
+from a import x
+[file a.py]
+from b import x
+[file b.py]
+x = 1
+[file a.pyi.2]
+from b import x
+[delete a.py.2]
+[out]
+==
+main:1: error: Module "a" does not explicitly export attribute "x"
+
+[case testRenameStubToModuleSameContents]
+from a import x
+[file a.pyi]
+from b import x
+[file b.py]
+x = 1
+[file a.py.2]
+from b import x
+[delete a.pyi.2]
+[out]
+main:1: error: Module "a" does not explicitly export attribute "x"
+==
