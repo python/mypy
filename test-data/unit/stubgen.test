@@ -4815,3 +4815,200 @@ def polar(*args, **kwargs) -> Incomplete:
 from _typeshed import Incomplete
 
 def polar(*args, **kwargs) -> Incomplete: ...
+
+[case testClassVarOverride]
+from typing import ClassVar
+
+class Base:
+    flag: ClassVar[bool] = True
+    table: ClassVar[tuple[int, ...]] = (1, 2)
+    count: int = 0
+
+class Sub(Base):
+    flag = False
+    table = (3, 4)
+    count = 1
+
+[out]
+from _typeshed import Incomplete
+from typing import ClassVar
+
+class Base:
+    flag: ClassVar[bool]
+    table: ClassVar[tuple[int, ...]]
+    count: int
+
+class Sub(Base):
+    flag: ClassVar[bool]
+    table: ClassVar[Incomplete]
+    count: int
+
+[case testClassVarOverride_semanal]
+from typing import ClassVar
+
+class Base:
+    flag: ClassVar[bool] = True
+    table: ClassVar[tuple[int, ...]] = (1, 2)
+    count: int = 0
+
+class Sub(Base):
+    flag = False
+    table = (3, 4)
+    count = 1
+
+[out]
+from _typeshed import Incomplete
+from typing import ClassVar
+
+class Base:
+    flag: ClassVar[bool]
+    table: ClassVar[tuple[int, ...]]
+    count: int
+
+class Sub(Base):
+    flag: ClassVar[bool]
+    table: ClassVar[Incomplete]
+    count: int
+
+[case testClassVarOverrideStdlib]
+from string import Template
+
+class PercentTemplate(Template):
+    delimiter = "%"
+
+[out]
+from string import Template
+from typing import ClassVar
+
+class PercentTemplate(Template):
+    delimiter: ClassVar[str]
+
+[case testClassVarOverrideStdlib_semanal]
+from string import Template
+
+class PercentTemplate(Template):
+    delimiter = "%"
+
+[out]
+from string import Template
+from typing import ClassVar
+
+class PercentTemplate(Template):
+    delimiter: ClassVar[str]
+
+[case testClassVarOverrideMultilevel]
+from typing import ClassVar
+
+class GrandBase:
+    flag: ClassVar[bool] = True
+    table: ClassVar[tuple[int, ...]] = (1, 2)
+
+class Base(GrandBase):
+    flag = False
+
+class Sub(Base):
+    table = (3, 4)
+
+[out]
+from _typeshed import Incomplete
+from typing import ClassVar
+
+class GrandBase:
+    flag: ClassVar[bool]
+    table: ClassVar[tuple[int, ...]]
+
+class Base(GrandBase):
+    flag: ClassVar[bool]
+
+class Sub(Base):
+    table: ClassVar[Incomplete]
+
+[case testClassVarOverrideMultilevel_semanal]
+from typing import ClassVar
+
+class GrandBase:
+    flag: ClassVar[bool] = True
+    table: ClassVar[tuple[int, ...]] = (1, 2)
+
+class Base(GrandBase):
+    flag = False
+
+class Sub(Base):
+    table = (3, 4)
+
+[out]
+from _typeshed import Incomplete
+from typing import ClassVar
+
+class GrandBase:
+    flag: ClassVar[bool]
+    table: ClassVar[tuple[int, ...]]
+
+class Base(GrandBase):
+    flag: ClassVar[bool]
+
+class Sub(Base):
+    table: ClassVar[Incomplete]
+
+[case testInstanceAttributeOverride]
+class Base:
+    count: int = 0
+    name = "base"
+
+class Sub(Base):
+    count = 1
+    name = "sub"
+
+[out]
+class Base:
+    count: int
+    name: str
+
+class Sub(Base):
+    count: int
+    name: str
+
+[case testClassVarOverrideImportedBase]
+from typing import ClassVar
+from base import Base
+
+class Sub(Base):
+    flag = False
+    table = (3, 4)
+    count = 1
+
+[file base.py]
+from typing import ClassVar
+
+class Base:
+    flag: ClassVar[bool] = True
+    table: ClassVar[tuple[int, ...]] = (1, 2)
+    count: int = 0
+[out]
+from _typeshed import Incomplete
+from base import Base
+from typing import ClassVar
+
+class Sub(Base):
+    flag: ClassVar[bool]
+    table: ClassVar[Incomplete]
+    count: int
+
+[case testClassVarOverrideAlias]
+from typing import ClassVar as CV
+
+class Base:
+    flag: CV[bool] = True
+
+class Sub(Base):
+    flag = False
+
+[out]
+from typing import ClassVar, ClassVar as CV
+
+class Base:
+    flag: CV[bool]
+
+class Sub(Base):
+    flag: ClassVar[bool]
+

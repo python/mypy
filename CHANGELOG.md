@@ -11,6 +11,10 @@ Support for this will be dropped in the first half of 2027!
 
 Contributed by Marc Mueller (PR [22658](https://github.com/python/mypy/pull/22658)).
 
+### Stubgen and Stubtest Improvements
+
+- Preserve `ClassVar` when stubgen writes a subclass assignment that overrides a base class variable (Ayush Raj Singh Parihar)
+
 ## Mypy 2.5
 
 We've just uploaded mypy 2.5.0 to the Python Package Index ([PyPI](https://pypi.org/project/mypy/)).
