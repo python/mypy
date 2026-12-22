@@ -569,6 +569,33 @@ def soft_wrap(msg: str, max_len: int, first_offset: int, num_indent: int = 0) ->
     return padding.join(lines)
 
 
+# Whole-second mtimes cannot distinguish two writes that land in the same second.
+# Git treats timestamps in this window as racy and rechecks file contents.
+RACY_MTIME_WINDOW: Final = 2.0
+
+
+def is_racy_mtime(mtime: float, now: float | None = None) -> bool:
+    """Return True if *mtime* is recent enough that a same-second rewrite is possible."""
+    if now is None:
+        now = time.time()
+    # Clock skew can put mtime slightly in the future; treat that as racy too.
+    return now - mtime < RACY_MTIME_WINDOW
+
+
+def is_racy_cache_entry(source_mtime: float, cache_mtime: float, now: float | None = None) -> bool:
+    """Return True if cache validation should hash the source instead of trusting mtime.
+
+    Cache metadata stores whole-second source mtimes, and cache file mtimes are
+    truncated the same way. A just-written cache can therefore look a second older
+    than it is, so the cache timestamp uses a slightly wider window.
+    """
+    if now is None:
+        now = time.time()
+    if is_racy_mtime(source_mtime, now):
+        return True
+    return now - cache_mtime < RACY_MTIME_WINDOW + 1.0
+
+
 def hash_digest(data: bytes) -> str:
     """Compute a hash digest of some data.
 

@@ -139,6 +139,7 @@ from mypy.util import (
     get_mypy_comments,
     hash_digest,
     hash_digest_bytes,
+    is_racy_cache_entry,
     is_stub_package_file,
     is_sub_path_normabs,
     is_typeshed_file,
@@ -2418,8 +2419,21 @@ def validate_meta(
 
     # Bazel ensures the cache is valid.
     mtime = 0 if bazel else int(st.st_mtime)
-    if not bazel and (mtime != meta.mtime or path != meta.path):
-        if manager.quickstart_state and path in manager.quickstart_state:
+    mtime_or_path_mismatch = not bazel and (mtime != meta.mtime or path != meta.path)
+    # CacheMeta.mtime is whole seconds, so an equal-size rewrite in the same
+    # second can leave size and mtime unchanged. If the source or cache
+    # timestamp is still racy, hash the file instead of trusting mtime.
+    racy_match = (
+        not bazel
+        and not mtime_or_path_mismatch
+        and is_racy_cache_entry(st.st_mtime, meta.data_mtime)
+    )
+    if mtime_or_path_mismatch or racy_match:
+        if (
+            mtime_or_path_mismatch
+            and manager.quickstart_state
+            and path in manager.quickstart_state
+        ):
             # If the mtime and the size of the file recorded in the quickstart dump matches
             # what we see on disk, we know (assume) that the hash matches the quickstart
             # data as well. If that hash matches the hash in the metadata, then we know
@@ -2448,7 +2462,7 @@ def validate_meta(
             else:
                 manager.log(f"Metadata abandoned for {id}: file {path} has different hash")
                 return None
-        else:
+        elif mtime_or_path_mismatch:
             if manager.stats_enabled:
                 t0 = time.time()
             # Optimization: update mtime and path (otherwise, this mismatch will reappear).
@@ -2468,6 +2482,11 @@ def validate_meta(
                 manager.add_stats(
                     validate_update_time=time.time() - t1, validate_munging_time=t1 - t0
                 )
+            return meta
+        else:
+            # Hash matched and mtime/path are unchanged; the racy check is done.
+            if manager.logging_enabled:
+                manager.log(f"Metadata fresh for {id}: file {path}")
             return meta
 
     # It's a match on (id, path, size, hash, mtime).
