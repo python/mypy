@@ -29,7 +29,7 @@ from mypyc.errors import Errors
 from mypyc.options import CompilerOptions
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
-from mypyc.test.runtime_object_cache import RUNTIME_CACHE_DIR, get_runtime_objects
+from mypyc.test.runtime_object_cache import RUNTIME_CACHE_DIR, compile_jobs, get_runtime_objects
 from mypyc.test.test_serialization import check_serialization_roundtrip
 from mypyc.test.testutil import (
     ICODE_GEN_BUILTINS,
@@ -350,6 +350,7 @@ class TestRun(MypycDataSuite):
                 testcase.config.stash[RUNTIME_CACHE_DIR],
                 opt_level=str(opt_level),
                 experimental_features=experimental_features,
+                jobs=compile_jobs(testcase.config),
             )
             if cache_runtime
             else {}

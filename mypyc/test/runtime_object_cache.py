@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import filelock
@@ -42,14 +43,31 @@ def extra_runtime_sources() -> list[str]:
     return sources
 
 
+def compile_jobs(config: pytest.Config) -> int:
+    """Return how many C compiler processes to use when filling the cache.
+
+    While one xdist worker compiles the runtime files, the other workers just
+    wait, so we can run as many processes as there are workers. If not running
+    in parallel (e.g. -n0), use the number of workers that -n auto would pick
+    (this respects PYTEST_XDIST_AUTO_NUM_WORKERS).
+    """
+    count: object = os.environ.get("PYTEST_XDIST_WORKER_COUNT")
+    if count is None and hasattr(config.hook, "pytest_xdist_auto_num_workers"):
+        count = config.hook.pytest_xdist_auto_num_workers(config=config)
+    try:
+        return max(1, int(count))  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return os.cpu_count() or 1
+
+
 def get_runtime_objects(
-    cache_root: str, *, opt_level: str, experimental_features: bool
+    cache_root: str, *, opt_level: str, experimental_features: bool, jobs: int
 ) -> dict[str, str]:
     """Return a dict that maps runtime C file names to cached object files.
 
     The file names are relative to lib-rt. If the object files for this build
-    configuration don't exist yet, compile them. A file lock ensures that only
-    one worker compiles them.
+    configuration don't exist yet, compile them using up to 'jobs' compiler
+    processes. A file lock ensures that only one worker compiles them.
     """
     from mypyc.build import get_cflags, import_distutils, include_dir
     from mypyc.common import RUNTIME_C_FILES
@@ -90,10 +108,23 @@ def get_runtime_objects(
     with filelock.FileLock(os.path.join(cache_root, key + ".lock"), timeout=300):
         if not (os.path.isfile(marker) and all(os.path.isfile(path) for path in objects)):
             shutil.rmtree(build_dir, ignore_errors=True)
-            os.makedirs(build_dir)
-            compiler.compile(
-                sources, output_dir=build_dir, include_dirs=include_dirs, extra_postargs=cflags
-            )
+            # Create the output directories before starting threads, since mkpath() isn't
+            # thread safe.
+            for obj in objects:
+                os.makedirs(os.path.dirname(obj), exist_ok=True)
+
+            def compile_one(source: str) -> None:
+                compiler.compile(
+                    [source],
+                    output_dir=build_dir,
+                    include_dirs=include_dirs,
+                    extra_postargs=cflags,
+                )
+
+            # Each compile() call runs the C compiler in a subprocess, so threads are enough.
+            with ThreadPoolExecutor(max_workers=jobs) as executor:
+                # Iterate over the results so that any exceptions are raised.
+                list(executor.map(compile_one, sources))
             with open(marker, "w") as f:
                 f.write("ok\n")
     return dict(zip(names, objects))
