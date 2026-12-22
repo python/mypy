@@ -1733,6 +1733,14 @@ def g() -> Generator[int, None, None]:
 -- Note that the stub used in unit tests does not have all overload
 -- variants, but it should not matter.
 
+[case testDictWithStarStarNonStringKeys]
+dict(**{10: 20})  # E: Argument after ** must have string keys
+d = dict(**{"a": 1})
+reveal_type(d)  # N: Revealed type is "builtins.dict[builtins.str, builtins.int]"
+x = {**{10: 20}}
+reveal_type(x)  # N: Revealed type is "builtins.dict[builtins.int, builtins.int]"
+[builtins fixtures/dict.pyi]
+
 [case testDictWithKeywordArgsOnly]
 from typing import Dict, Any
 d1 = dict(a=1, b=2) # type: Dict[str, int]

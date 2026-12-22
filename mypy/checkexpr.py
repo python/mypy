@@ -814,6 +814,21 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 return self.check_typeddict_call_with_dict(
                     callee, unique_arg.analyzed.items, context, orig_callee
                 )
+            if (
+                isinstance(unique_arg, CallExpr)
+                and isinstance(unique_arg.callee, RefExpr)
+                and unique_arg.callee.fullname == "builtins.dict"
+                and unique_arg.args
+                and all(ak in (ARG_NAMED, ARG_STAR2) for ak in unique_arg.arg_kinds)
+            ):
+                # ex: Point(dict(x=42, **extras))
+                dict_kwargs: list[tuple[Expression | None, Expression]] = [
+                    (StrExpr(n) if n is not None else None, a)
+                    for n, a in zip(unique_arg.arg_names, unique_arg.args)
+                ]
+                return self.check_typeddict_call_with_dict(
+                    callee, dict_kwargs, context, orig_callee
+                )
 
         if not args:
             # ex: EmptyDict()

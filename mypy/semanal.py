@@ -72,7 +72,6 @@ from mypy.mro import MroError, calculate_mro
 from mypy.nodes import (
     ARG_NAMED,
     ARG_POS,
-    ARG_STAR2,
     CONTRAVARIANT,
     COVARIANT,
     GDEF,
@@ -6236,7 +6235,7 @@ class SemanticAnalyzer(
 
         For other variants of dict(...), return None.
         """
-        if not all(kind in (ARG_NAMED, ARG_STAR2) for kind in call.arg_kinds):
+        if not all(kind == ARG_NAMED for kind in call.arg_kinds):
             # Must still accept those args.
             for a in call.args:
                 a.accept(self)
