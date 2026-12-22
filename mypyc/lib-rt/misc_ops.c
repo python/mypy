@@ -64,13 +64,11 @@ PyObject *CPyIter_Send(PyObject *iter, PyObject *val, PyObject **stop_iter_value
 // Signals an error (2) if the an exception should be propagated.
 int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
 {
-    PyObject *exc_type = (PyObject *)Py_TYPE(CPy_ExcState()->exc_value);
-    PyObject *type, *value, *traceback;
     PyObject *_m;
     PyObject *res;
     *outp = NULL;
 
-    if (PyErr_GivenExceptionMatches(exc_type, PyExc_GeneratorExit)) {
+    if (CPy_ExceptionMatches(PyExc_GeneratorExit)) {
         _m = PyObject_GetAttr(iter, mypyc_interned_str.close_);
         if (_m) {
             res = PyObject_CallNoArgs(_m);
@@ -86,11 +84,11 @@ int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
     } else {
         _m = PyObject_GetAttr(iter, mypyc_interned_str.throw_);
         if (_m) {
-            _CPy_GetExcInfo(&type, &value, &traceback);
-            res = PyObject_CallFunctionObjArgs(_m, type, value, traceback, NULL);
-            Py_DECREF(type);
+            // The exception already carries its traceback. The three-argument
+            // form of throw() is deprecated since Python 3.12.
+            PyObject *value = CPy_GetExcValue();
+            res = PyObject_CallOneArg(_m, value);
             Py_DECREF(value);
-            Py_DECREF(traceback);
             Py_DECREF(_m);
             if (res) {
                 *outp = res;
