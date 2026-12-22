@@ -16,7 +16,12 @@ from mypy.subtypes import (
     is_same_type,
     is_subtype,
 )
-from mypy.typeops import is_recursive_pair, make_simplified_union, tuple_fallback
+from mypy.typeops import (
+    is_recursive_pair,
+    make_simplified_union,
+    try_expanding_sum_type_to_union,
+    tuple_fallback,
+)
 from mypy.types import (
     MYPYC_NATIVE_INT_NAMES,
     TUPLE_LIKE_INSTANCE_NAMES,
@@ -403,6 +408,13 @@ def is_overlapping_types(
     if isinstance(left, AnyType) or isinstance(right, AnyType):
         return not overlap_for_overloads or is_object(left) or is_object(right)
 
+    # bool is equivalent to Literal[True] | Literal[False], expand it so that it does not
+    # spuriously overlap with int literals that are distinct from bool literals.
+    if isinstance(left, Instance) and left.type.fullname == "builtins.bool":
+        left = get_proper_type(try_expanding_sum_type_to_union(left, "builtins.bool"))
+    if isinstance(right, Instance) and right.type.fullname == "builtins.bool":
+        right = get_proper_type(try_expanding_sum_type_to_union(right, "builtins.bool"))
+
     # We check for complete overlaps next as a general-purpose failsafe.
     # If this check fails, we start checking to see if there exists a
     # *partial* overlap between types.
@@ -590,7 +602,10 @@ def is_overlapping_types(
         right = right.fallback
 
     if isinstance(left, LiteralType) and isinstance(right, LiteralType):
-        if left.value == right.value:
+        if (
+            left.value == right.value
+            and left.fallback.type.fullname == right.fallback.type.fullname
+        ):
             # If values are the same, we still need to check if fallbacks are overlapping,
             # this is done below.
             left = left.fallback
