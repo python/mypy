@@ -1,10 +1,10 @@
 import ssl
 import sys
+from _typeshed import FloatInt
 from collections import deque
 from collections.abc import Callable
 from enum import Enum
-from typing import Any, ClassVar, Final, Literal
-from typing_extensions import TypeAlias
+from typing import Any, ClassVar, Final, Literal, TypeAlias
 
 from . import constants, events, futures, protocols, transports
 
@@ -126,7 +126,7 @@ class SSLProtocol(_SSLProtocolBase):
             server_hostname: str | None = None,
             call_connection_made: bool = True,
             ssl_handshake_timeout: int | None = None,
-            ssl_shutdown_timeout: float | None = None,
+            ssl_shutdown_timeout: FloatInt | None = None,
         ) -> None: ...
     else:
         def __init__(

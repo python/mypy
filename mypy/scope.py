@@ -5,14 +5,13 @@ TODO: Use everywhere where we track targets, including in mypy.errors.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
-from typing import Optional
-from typing_extensions import TypeAlias as _TypeAlias
+from typing import TypeAlias as _TypeAlias
 
 from mypy.nodes import FuncBase, TypeInfo
 
-SavedScope: _TypeAlias = tuple[str, Optional[TypeInfo], Optional[FuncBase]]
+SavedScope: _TypeAlias = tuple[str, TypeInfo | None, FuncBase | None]
 
 
 class Scope:
@@ -56,7 +55,7 @@ class Scope:
         return self.function.name if self.function else None
 
     @contextmanager
-    def module_scope(self, prefix: str) -> Iterator[None]:
+    def module_scope(self, prefix: str) -> Generator[None]:
         self.module = prefix
         self.classes = []
         self.function = None
@@ -66,7 +65,7 @@ class Scope:
         self.module = None
 
     @contextmanager
-    def function_scope(self, fdef: FuncBase) -> Iterator[None]:
+    def function_scope(self, fdef: FuncBase) -> Generator[None]:
         self.functions.append(fdef)
         if not self.function:
             self.function = fdef
@@ -104,7 +103,7 @@ class Scope:
             self.classes.pop()
 
     @contextmanager
-    def class_scope(self, info: TypeInfo) -> Iterator[None]:
+    def class_scope(self, info: TypeInfo) -> Generator[None]:
         self.enter_class(info)
         yield
         self.leave_class()
@@ -118,7 +117,7 @@ class Scope:
         return self.module, cls, self.function
 
     @contextmanager
-    def saved_scope(self, saved: SavedScope) -> Iterator[None]:
+    def saved_scope(self, saved: SavedScope) -> Generator[None]:
         module, info, function = saved
         with self.module_scope(module):
             with self.class_scope(info) if info else nullcontext():

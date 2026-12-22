@@ -1,6 +1,6 @@
 import sys
 import threading
-from _typeshed import ConvertibleToInt, Incomplete, Unused
+from _typeshed import ConvertibleToInt, FloatInt, Incomplete, Unused
 from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from logging import Logger, _Level as _LoggingLevel
 from typing import Any, Final, Generic, TypeVar, overload
@@ -52,7 +52,7 @@ def get_logger() -> Logger: ...
 def log_to_stderr(level: _LoggingLevel | None = None) -> Logger: ...
 def is_abstract_socket_namespace(address: str | bytes | None) -> bool: ...
 
-abstract_sockets_supported: bool
+abstract_sockets_supported: Final[bool]
 
 def get_temp_dir() -> str: ...
 def register_after_fork(obj: _T, func: Callable[[_T], object]) -> None: ...
@@ -82,6 +82,7 @@ class Finalize(Generic[_R_co]):
         kwargs: Mapping[str, Any] | None = None,
         exitpriority: int | None = None,
     ) -> None: ...
+
     def __call__(
         self,
         wr: Unused = None,
@@ -95,7 +96,7 @@ class Finalize(Generic[_R_co]):
 def is_exiting() -> bool: ...
 
 class ForkAwareThreadLock:
-    acquire: Callable[[bool, float], bool]
+    acquire: Callable[[bool, FloatInt], bool]
     release: Callable[[], None]
     def __enter__(self) -> bool: ...
     def __exit__(self, *args: Unused) -> None: ...

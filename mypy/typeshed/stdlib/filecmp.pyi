@@ -6,7 +6,7 @@ from typing import Any, AnyStr, Final, Generic, Literal
 
 __all__ = ["clear_cache", "cmp", "dircmp", "cmpfiles", "DEFAULT_IGNORES"]
 
-DEFAULT_IGNORES: list[str]
+DEFAULT_IGNORES: Final[list[str]]
 BUFSIZE: Final = 8192
 
 def cmp(f1: StrOrBytesPath, f2: StrOrBytesPath, shallow: bool | Literal[0, 1] = True) -> bool: ...
@@ -33,8 +33,8 @@ class dircmp(Generic[AnyStr]):
             ignore: Sequence[AnyStr] | None = None,
             hide: Sequence[AnyStr] | None = None,
         ) -> None: ...
-    left: AnyStr
-    right: AnyStr
+    left: GenericPath[AnyStr]
+    right: GenericPath[AnyStr]
     hide: Sequence[AnyStr]
     ignore: Sequence[AnyStr]
     # These properties are created at runtime by __getattr__

@@ -7,31 +7,50 @@ such special case.
 
 from __future__ import annotations
 
-from typing import Callable, ClassVar
+from collections.abc import Callable, Generator, Set as AbstractSet
+from contextlib import contextmanager
+from typing import ClassVar, cast
 
 from mypy.nodes import (
     ARG_POS,
+    AssignmentExpr,
+    AssignmentStmt,
     CallExpr,
+    DelStmt,
     DictionaryComprehension,
     Expression,
+    ForStmt,
     GeneratorExpr,
+    ListExpr,
     Lvalue,
     MemberExpr,
     NameExpr,
+    OperatorAssignmentStmt,
     RefExpr,
     SetExpr,
+    StarExpr,
+    SymbolNode,
+    TryStmt,
     TupleExpr,
     TypeAlias,
+    Var,
+    WithStmt,
 )
+from mypy.patterns import AsPattern, MappingPattern, StarredPattern
+from mypy.traverser import TraverserVisitor
+from mypy.types import LiteralType, TupleType, get_proper_type, get_proper_types
+from mypyc.common import GENERATOR_HELPER_NAME, MAX_SHORT_INT, MIN_SHORT_INT
 from mypyc.ir.ops import (
     ERR_NEVER,
     BasicBlock,
     Branch,
+    ComparisonOp,
     Integer,
     IntOp,
     LoadAddress,
     LoadErrorValue,
-    LoadMem,
+    LoadGlobal,
+    LoadLiteral,
     MethodCall,
     RaiseStandardError,
     Register,
@@ -41,11 +60,15 @@ from mypyc.ir.ops import (
 )
 from mypyc.ir.rtypes import (
     RInstance,
+    RPrimitive,
     RTuple,
     RType,
+    RVec,
     bool_rprimitive,
     c_pyssize_t_rprimitive,
     int_rprimitive,
+    is_bool_or_bit_rprimitive,
+    is_bytearray_rprimitive,
     is_dict_rprimitive,
     is_fixed_width_rtype,
     is_immutable_rprimitive,
@@ -53,15 +76,25 @@ from mypyc.ir.rtypes import (
     is_sequence_rprimitive,
     is_short_int_rprimitive,
     is_str_rprimitive,
+    is_tagged,
     is_tuple_rprimitive,
+    native_int_bounds,
     object_pointer_rprimitive,
     object_rprimitive,
-    pointer_rprimitive,
     short_int_rprimitive,
 )
 from mypyc.irbuild.builder import IRBuilder
-from mypyc.irbuild.prepare import GENERATOR_HELPER_NAME
-from mypyc.irbuild.targets import AssignmentTarget, AssignmentTargetTuple
+from mypyc.irbuild.constant_fold import constant_fold_expr
+from mypyc.irbuild.context import FuncInfo
+from mypyc.irbuild.env_class import add_vars_to_env, finalize_env_class, setup_env_class
+from mypyc.irbuild.targets import AssignmentTargetRegister, AssignmentTargetTuple
+from mypyc.irbuild.vec import (
+    vec_append,
+    vec_create,
+    vec_get_item_unsafe,
+    vec_init_item_unsafe,
+    vec_set_len_unsafe,
+)
 from mypyc.primitives.dict_ops import (
     dict_check_size_op,
     dict_item_iter_op,
@@ -72,8 +105,15 @@ from mypyc.primitives.dict_ops import (
     dict_value_iter_op,
 )
 from mypyc.primitives.exc_ops import no_err_occurred_op, propagate_if_error_op
-from mypyc.primitives.generic_ops import aiter_op, anext_op, iter_op, next_op
-from mypyc.primitives.list_ops import list_append_op, list_get_item_unsafe_op, new_list_set_item_op
+from mypyc.primitives.generic_ops import aiter_op, anext_op, index_op, iter_op, next_op
+from mypyc.primitives.list_ops import (
+    list_append_op,
+    list_get_item_int64_op,
+    list_get_item_or_null_op,
+    list_get_item_unsafe_op,
+    new_list_set_item_op,
+    new_list_set_size_op,
+)
 from mypyc.primitives.misc_ops import stop_async_iteration_op
 from mypyc.primitives.registry import CFunctionDescription
 from mypyc.primitives.set_ops import set_add_op
@@ -91,6 +131,8 @@ def for_loop_helper(
     else_insts: GenFunc | None,
     is_async: bool,
     line: int,
+    after_init: GenFunc | None = None,
+    reassigned: AbstractSet[SymbolNode] = frozenset(),
 ) -> None:
     """Generate IR for a loop.
 
@@ -99,6 +141,10 @@ def for_loop_helper(
         expr: the expression to iterate over
         body_insts: a function that generates the body of the loop
         else_insts: a function that generates the else block instructions
+        after_init: a function that generates instructions to run after the iterable has
+            been evaluated (and iter() called on it) but before the first iteration
+        reassigned: local variables that the loop index or body may assign to
+            (see find_loop_assignments)
     """
     # Body of the loop
     body_block = BasicBlock()
@@ -113,8 +159,17 @@ def for_loop_helper(
     normal_loop_exit = else_block if else_insts is not None else exit_block
 
     for_gen = make_for_loop_generator(
-        builder, index, expr, body_block, normal_loop_exit, line, is_async=is_async
+        builder,
+        index,
+        expr,
+        body_block,
+        normal_loop_exit,
+        line,
+        is_async=is_async,
+        reassigned=reassigned,
     )
+    if after_init is not None:
+        after_init()
 
     builder.push_loop_stack(step_block, exit_block)
     condition_block = BasicBlock()
@@ -152,11 +207,13 @@ def for_loop_helper_with_index(
     expr_reg: Value,
     body_insts: Callable[[Value], None],
     line: int,
-) -> None:
+    length: Value,
+) -> Register:
     """Generate IR for a sequence iteration.
 
     This function only works for sequence type. Compared to for_loop_helper,
-    it would feed iteration index to body_insts.
+    it would feed iteration index to body_insts. Return the index register,
+    which holds the number of iterations after the loop.
 
     Args:
         index: the loop index Lvalue
@@ -164,7 +221,10 @@ def for_loop_helper_with_index(
         body_insts: a function that generates the body of the loop.
                     It needs a index as parameter.
     """
-    assert is_sequence_rprimitive(expr_reg.type)
+    assert is_sequence_rprimitive(expr_reg.type) or isinstance(expr_reg.type, RVec), (
+        expr_reg,
+        expr_reg.type,
+    )
     target_type = builder.get_sequence_type(expr)
 
     body_block = BasicBlock()
@@ -173,16 +233,23 @@ def for_loop_helper_with_index(
     condition_block = BasicBlock()
 
     for_gen = ForSequence(builder, index, body_block, exit_block, line, False)
-    for_gen.init(expr_reg, target_type, reverse=False)
+    for_gen.init(expr_reg, target_type, reverse=False, length=length)
 
     builder.push_loop_stack(step_block, exit_block)
 
-    builder.goto_and_activate(condition_block)
+    # If the sequence is known to be non-empty, skip the first condition check, unless the
+    # item is read as part of the condition
+    if isinstance(length, Integer) and length.value > 0 and not for_gen.reads_item_in_condition():
+        builder.goto(body_block)
+        builder.activate_block(condition_block)
+    else:
+        builder.goto_and_activate(condition_block)
+
     for_gen.gen_condition()
 
     builder.activate_block(body_block)
     for_gen.begin_body()
-    body_insts(builder.read(for_gen.index_target))
+    body_insts(builder.read(for_gen.index_target, line))
 
     builder.goto_and_activate(step_block)
     for_gen.gen_step()
@@ -192,13 +259,59 @@ def for_loop_helper_with_index(
     builder.pop_loop_stack()
 
     builder.activate_block(exit_block)
+    return for_gen.index_target
+
+
+def can_preallocate_from_generator(
+    builder: IRBuilder, gen: GeneratorExpr, *, resizable: bool = False
+) -> bool:
+    """Can a sequence be built from a generator expression with a preallocated length?
+
+    This requires a single loop without conditions over a sequence of known length.
+    If the length of the sequence can change during iteration (e.g. a list), the
+    built sequence must be resizable, since the preallocated length can be wrong.
+    """
+    if not (len(gen.sequences) == 1 and len(gen.indices) == 1 and len(gen.condlists[0]) == 0):
+        return False
+    rtype = builder.node_type(gen.sequences[0])
+    if isinstance(rtype, RTuple):
+        # for_loop_helper_with_index crashes for empty tuples
+        return bool(rtype.types)
+    if not resizable and sequence_length_can_change(builder, gen.sequences[0]):
+        return False
+    return is_indexed_sequence_rprimitive(rtype) or isinstance(rtype, RVec)
+
+
+def is_indexed_sequence_rprimitive(rtype: RType) -> bool:
+    """Do we iterate over a primitive sequence by index, instead of using an iterator?
+
+    We use an iterator for bytearray, since there is no fast unsafe item access for it,
+    and since overrides of __len__ and __getitem__ in a subclass must not be used.
+    """
+    return is_sequence_rprimitive(rtype) and not is_bytearray_rprimitive(rtype)
+
+
+def sequence_length_can_change(builder: IRBuilder, expr: Expression) -> bool:
+    """Can the length of a sequence change while we iterate over it?
+
+    A list can be modified in the loop body, or by another thread. This isn't
+    possible if the length is known at compile time, since the list is then
+    created by the expression (e.g. a list display), and nothing else refers to it.
+    """
+    rtype = builder.node_type(expr)
+    if not is_list_rprimitive(rtype):
+        return False
+    return get_expr_length(builder, expr) is None
 
 
 def sequence_from_generator_preallocate_helper(
     builder: IRBuilder,
     gen: GeneratorExpr,
     empty_op_llbuilder: Callable[[Value, int], Value],
-    set_item_op: CFunctionDescription,
+    set_item_op: Callable[[Value, Value, Value, int], None],
+    after_first_init: GenFunc | None = None,
+    append_op: Callable[[Value, Value, Value, int], Value] | None = None,
+    set_size_op: Callable[[Value, Value, int], Value] | None = None,
 ) -> Value | None:
     """Generate a new tuple or list from a simple generator expression.
 
@@ -206,10 +319,9 @@ def sequence_from_generator_preallocate_helper(
     there is no condition list in the generator and only one original sequence with
     one index is allowed.
 
-    e.g.  (1) tuple(f(x) for x in a_list/a_tuple/a_str/a_bytes)
-          (2) list(f(x) for x in a_list/a_tuple/a_str/a_bytes)
-          (3) [f(x) for x in a_list/a_tuple/a_str/a_bytes]
-    RTuple as an original sequence is not supported yet.
+    e.g.  (1) tuple(f(x) for x in a_list/a_tuple/a_str/a_bytes/an_rtuple)
+          (2) list(f(x) for x in a_list/a_tuple/a_str/a_bytes/an_rtuple)
+          (3) [f(x) for x in a_list/a_tuple/a_str/a_bytes/an_rtuple]
 
     Args:
         empty_op_llbuilder: A function that can generate an empty sequence op when
@@ -222,50 +334,223 @@ def sequence_from_generator_preallocate_helper(
                 - New Value
             See `new_list_set_item_op` and `new_tuple_set_item_op` for detailed
             implementation.
+        after_first_init: Optional function that generates instructions to run after the
+            sequence has been evaluated (see comprehension_helper).
+        append_op: Optional function that appends an item to a sequence, when the
+            target position is at or after the preallocated length. It's called with
+            Self, Target position and New Value, and returns the resulting sequence
+            (which can be a new value, e.g. for vecs and tuples).
+        set_size_op: Optional function that reduces the length of a sequence, dropping
+            uninitialized items at the end. It's called with Self and New Length, and
+            returns the resulting sequence.
+
+    If the length of the original sequence can change during iteration (e.g. it's a
+    list), append_op and set_size_op are required, since the preallocated length can
+    be wrong. If they aren't given, return None for such sequences.
     """
-    if len(gen.sequences) == 1 and len(gen.indices) == 1 and len(gen.condlists[0]) == 0:
-        rtype = builder.node_type(gen.sequences[0])
-        if is_sequence_rprimitive(rtype):
-            sequence = builder.accept(gen.sequences[0])
-            length = builder.builder.builtin_len(sequence, gen.line, use_pyssize_t=True)
-            target_op = empty_op_llbuilder(length, gen.line)
+    resizable = append_op is not None and set_size_op is not None
+    if can_preallocate_from_generator(builder, gen, resizable=resizable):
+        line = gen.line
+        sequence_expr = gen.sequences[0]
+        rtype = builder.node_type(sequence_expr)
+
+        if isinstance(rtype, RTuple):
+            # If input is RTuple, box it to tuple_rprimitive for generic iteration
+            # TODO: this can be optimized a bit better with an unrolled ForRTuple helper
+            proper_type = get_proper_type(builder.types[sequence_expr])
+            assert isinstance(proper_type, TupleType), proper_type
+            proper_types = get_proper_types(proper_type.items)
+
+            get_item_ops: list[LoadLiteral | TupleGet]
+            if all(isinstance(typ, LiteralType) for typ in proper_types):
+                get_item_ops = [
+                    LoadLiteral(cast(LiteralType, typ).value, object_rprimitive)
+                    for typ in proper_types
+                ]
+
+            else:
+                sequence = builder.accept(sequence_expr)
+                get_item_ops = [
+                    (
+                        LoadLiteral(typ.value, object_rprimitive)
+                        if isinstance(typ, LiteralType)
+                        else TupleGet(sequence, i, line)
+                    )
+                    for i, typ in enumerate(proper_types)
+                ]
+
+            items = list(map(builder.add, get_item_ops))
+            sequence = builder.new_tuple(items, line)
+
+        else:
+            sequence = builder.accept(sequence_expr)
+
+        if after_first_init is not None:
+            after_first_init()
+
+        length = get_expr_length_value(builder, sequence_expr, sequence, line, use_pyssize_t=True)
+
+        target_op = empty_op_llbuilder(length, line)
+
+        if not sequence_length_can_change(builder, sequence_expr):
 
             def set_item(item_index: Value) -> None:
-                e = builder.accept(gen.left_expr)
-                builder.call_c(set_item_op, [target_op, item_index, e], gen.line)
+                with builder.enter_borrow_scope(line):
+                    e = builder.accept(gen.left_expr)
+                set_item_op(target_op, item_index, e, line)
 
             for_loop_helper_with_index(
-                builder, gen.indices[0], gen.sequences[0], sequence, set_item, gen.line
+                builder, gen.indices[0], sequence_expr, sequence, set_item, line, length
             )
-
             return target_op
+
+        # The original sequence can grow or shrink while we iterate over it (e.g. if
+        # it's modified in the loop body). Like CPython, we include all items that
+        # we see, so the preallocated length can be wrong.
+        assert append_op is not None and set_size_op is not None
+        target = builder.ensure_register(target_op)
+
+        def update_target(value: Value) -> None:
+            if value is not target:
+                builder.assign(target, value, line)
+
+        def set_or_append_item(item_index: Value) -> None:
+            with builder.enter_borrow_scope(line):
+                e = builder.accept(gen.left_expr)
+            set_block, append_block, next_block = BasicBlock(), BasicBlock(), BasicBlock()
+            fits = builder.binary_op(item_index, length, "<", line)
+            builder.add_bool_branch(fits, set_block, append_block)
+            builder.activate_block(set_block)
+            set_item_op(target, item_index, e, line)
+            builder.goto(next_block)
+            builder.activate_block(append_block)
+            update_target(append_op(target, item_index, e, line))
+            builder.goto_and_activate(next_block)
+
+        index = for_loop_helper_with_index(
+            builder, gen.indices[0], sequence_expr, sequence, set_or_append_item, line, length
+        )
+        # If the sequence shrank, drop the items at the end that we didn't set. After the
+        # loop, the index is the number of items we set or appended.
+        update_target(set_size_op(target, index, line))
+        return target
     return None
 
 
-def translate_list_comprehension(builder: IRBuilder, gen: GeneratorExpr) -> Value:
+def translate_list_comprehension(
+    builder: IRBuilder, gen: GeneratorExpr, *, after_first_init: GenFunc | None = None
+) -> Value:
+    """Generate a list from a comprehension or generator expression.
+
+    See comprehension_helper for the meaning of after_first_init.
+    """
     if raise_error_if_contains_unreachable_names(builder, gen):
+        if after_first_init is not None:
+            after_first_init()
         return builder.none()
+
+    def set_item(x: Value, y: Value, z: Value, line: int) -> None:
+        builder.call_c(new_list_set_item_op, [x, y, z], line)
+
+    def append(x: Value, y: Value, z: Value, line: int) -> Value:
+        builder.primitive_op(list_append_op, [x, z], line)
+        return x
+
+    def set_size(x: Value, y: Value, line: int) -> Value:
+        builder.call_c(new_list_set_size_op, [x, y], line)
+        return x
 
     # Try simplest list comprehension, otherwise fall back to general one
     val = sequence_from_generator_preallocate_helper(
         builder,
         gen,
         empty_op_llbuilder=builder.builder.new_list_op_with_length,
-        set_item_op=new_list_set_item_op,
+        set_item_op=set_item,
+        after_first_init=after_first_init,
+        append_op=append,
+        set_size_op=set_size,
     )
     if val is not None:
         return val
 
-    list_ops = builder.maybe_spill(builder.new_list_op([], gen.line))
+    list_ops = builder.new_list_op([], gen.line)
 
     loop_params = list(zip(gen.indices, gen.sequences, gen.condlists, gen.is_async))
 
     def gen_inner_stmts() -> None:
         e = builder.accept(gen.left_expr)
-        builder.primitive_op(list_append_op, [builder.read(list_ops), e], gen.line)
+        builder.primitive_op(list_append_op, [builder.read(list_ops, gen.line), e], gen.line)
 
-    comprehension_helper(builder, loop_params, gen_inner_stmts, gen.line)
-    return builder.read(list_ops)
+    comprehension_helper(
+        builder, loop_params, gen_inner_stmts, gen.line, after_first_init=after_first_init
+    )
+    return builder.read(list_ops, gen.line)
+
+
+def translate_generator_to_list(
+    builder: IRBuilder, gen: GeneratorExpr, *, before_loop: GenFunc | None = None
+) -> Value:
+    """Generate a list from a generator expression whose items are all consumed at once.
+
+    This is equivalent to creating and fully consuming a generator object, when the
+    consumer doesn't run other code while iterating.
+
+    If given, before_loop generates code for the other arguments of the consuming call.
+    CPython evaluates them after the first iterable (when the generator object is created)
+    but before the generator runs, so we do the same.
+    """
+    with comprehension_scope(builder, gen):
+        return translate_list_comprehension(builder, gen, after_first_init=before_loop)
+
+
+def generator_loop_helper(
+    builder: IRBuilder,
+    gen: GeneratorExpr,
+    gen_inner_stmts: GenFunc,
+    *,
+    before_loop: GenFunc | None = None,
+) -> None:
+    """Generate loops that iterate a generator expression inline (no generator object).
+
+    gen_inner_stmts generates code for each item (gen.left_expr). See
+    translate_generator_to_list for the meaning of before_loop.
+    """
+    loop_params = list(zip(gen.indices, gen.sequences, gen.condlists, gen.is_async))
+    with comprehension_scope(builder, gen):
+        comprehension_helper(
+            builder, loop_params, gen_inner_stmts, gen.line, after_first_init=before_loop
+        )
+
+
+@contextmanager
+def comprehension_scope(
+    builder: IRBuilder, node: GeneratorExpr | DictionaryComprehension
+) -> Generator[None]:
+    """Enter a lightweight scope for a comprehension, if it needs one.
+
+    A comprehension gets a scope when it contains a lambda, so that the closure/env-class
+    machinery sees the comprehension as a separate scope and the lambda can capture loop
+    variables. The comprehension is still generated inline (same basic blocks and
+    registers).
+    """
+    if node not in builder.comprehension_to_fitem:
+        yield
+        return
+
+    comprehension_fdef = builder.comprehension_to_fitem[node]
+    fn_info = FuncInfo(
+        fitem=comprehension_fdef,
+        name=comprehension_fdef.name,
+        is_nested=True,
+        contains_nested=True,
+        is_comprehension_scope=True,
+    )
+
+    with builder.enter_scope(fn_info):
+        setup_env_class(builder)
+        finalize_env_class(builder)
+        add_vars_to_env(builder)
+        yield
 
 
 def raise_error_if_contains_unreachable_names(
@@ -292,15 +577,55 @@ def translate_set_comprehension(builder: IRBuilder, gen: GeneratorExpr) -> Value
     if raise_error_if_contains_unreachable_names(builder, gen):
         return builder.none()
 
-    set_ops = builder.maybe_spill(builder.new_set_op([], gen.line))
+    set_ops = builder.new_set_op([], gen.line)
     loop_params = list(zip(gen.indices, gen.sequences, gen.condlists, gen.is_async))
 
     def gen_inner_stmts() -> None:
         e = builder.accept(gen.left_expr)
-        builder.primitive_op(set_add_op, [builder.read(set_ops), e], gen.line)
+        builder.primitive_op(set_add_op, [builder.read(set_ops, gen.line), e], gen.line)
 
     comprehension_helper(builder, loop_params, gen_inner_stmts, gen.line)
-    return builder.read(set_ops)
+    return builder.read(set_ops, gen.line)
+
+
+def translate_vec_comprehension(
+    builder: IRBuilder, vec_type: RVec, gen: GeneratorExpr, *, capacity: Value | None = None
+) -> Value:
+    def set_item(x: Value, y: Value, z: Value, line: int) -> None:
+        vec_init_item_unsafe(builder.builder, x, y, z, line)
+
+    def append(x: Value, y: Value, z: Value, line: int) -> Value:
+        return vec_append(builder.builder, x, z, line)
+
+    def set_size(x: Value, y: Value, line: int) -> Value:
+        return vec_set_len_unsafe(builder.builder, x, y, line)
+
+    # Try simplest comprehension, otherwise fall back to general one
+    val = sequence_from_generator_preallocate_helper(
+        builder,
+        gen,
+        empty_op_llbuilder=lambda length, line: vec_create(
+            builder.builder, vec_type, length, line, capacity=capacity
+        ),
+        set_item_op=set_item,
+        append_op=append,
+        set_size_op=set_size,
+    )
+    if val is not None:
+        return val
+
+    vec = Register(vec_type)
+    builder.assign(
+        vec, vec_create(builder.builder, vec_type, 0, gen.line, capacity=capacity), gen.line
+    )
+    loop_params = list(zip(gen.indices, gen.sequences, gen.condlists, gen.is_async))
+
+    def gen_inner_stmts() -> None:
+        e = builder.accept(gen.left_expr)
+        builder.assign(vec, vec_append(builder.builder, vec, e, gen.line), gen.line)
+
+    comprehension_helper(builder, loop_params, gen_inner_stmts, gen.line)
+    return vec
 
 
 def comprehension_helper(
@@ -308,6 +633,7 @@ def comprehension_helper(
     loop_params: list[tuple[Lvalue, Expression, list[Expression], bool]],
     gen_inner_stmts: Callable[[], None],
     line: int,
+    after_first_init: GenFunc | None = None,
 ) -> None:
     """Helper function for list comprehensions.
 
@@ -318,9 +644,14 @@ def comprehension_helper(
             - "conditions" is a list of conditions, evaluated in order with short-circuiting,
                 that must all be true for the loop body to be executed
         gen_inner_stmts: function to generate the IR for the body of the innermost loop
+        after_first_init: function to generate IR to run after the first (outermost)
+            iterable has been evaluated, but before the first iteration
     """
 
-    def handle_loop(loop_params: list[tuple[Lvalue, Expression, list[Expression], bool]]) -> None:
+    def handle_loop(
+        loop_params: list[tuple[Lvalue, Expression, list[Expression], bool]],
+        after_init: GenFunc | None = None,
+    ) -> None:
         """Generate IR for a loop.
 
         Given a list of (index, expression, [conditions]) tuples, generate IR
@@ -335,6 +666,7 @@ def comprehension_helper(
             None,
             is_async=is_async,
             line=line,
+            after_init=after_init,
         )
 
     def loop_contents(
@@ -349,9 +681,10 @@ def comprehension_helper(
             remaining_loop_params: the parameters for any further nested loops; if it's empty
                 we'll instead evaluate the "gen_inner_stmts" function
         """
-        # Check conditions, in order, short circuiting them.
+        # Check conditions, in order, short-circuiting them.
         for cond in conds:
-            cond_val = builder.accept(cond)
+            with builder.enter_borrow_scope(line):
+                cond_val = builder.accept(cond)
             cont_block, rest_block = BasicBlock(), BasicBlock()
             # If the condition is true we'll skip the continue.
             builder.add_bool_branch(cond_val, rest_block, cont_block)
@@ -365,9 +698,10 @@ def comprehension_helper(
         else:
             # We finally reached the actual body of the generator.
             # Generate the IR for the inner loop body.
-            gen_inner_stmts()
+            with builder.enter_borrow_scope(line):
+                gen_inner_stmts()
 
-    handle_loop(loop_params)
+    handle_loop(loop_params, after_first_init)
 
 
 def is_range_ref(expr: RefExpr) -> bool:
@@ -376,6 +710,96 @@ def is_range_ref(expr: RefExpr) -> bool:
         or isinstance(expr.node, TypeAlias)
         and expr.fullname == "six.moves.xrange"
     )
+
+
+def find_loop_assignments(s: ForStmt) -> set[SymbolNode]:
+    """Return the variables that the index or the body of a for loop may assign to."""
+    collector = AssignmentCollector()
+    collector.add_lvalue(s.index)
+    s.body.accept(collector)
+    return collector.symbols
+
+
+class AssignmentCollector(TraverserVisitor):
+    """Collect the symbols of the variables assigned to (or deleted) in a subtree."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.symbols: set[SymbolNode] = set()
+
+    def add_lvalue(self, lvalue: Expression | None) -> None:
+        if isinstance(lvalue, NameExpr):
+            if lvalue.node is not None:
+                self.symbols.add(lvalue.node)
+        elif isinstance(lvalue, (TupleExpr, ListExpr)):
+            for item in lvalue.items:
+                self.add_lvalue(item)
+        elif isinstance(lvalue, StarExpr):
+            self.add_lvalue(lvalue.expr)
+
+    def visit_assignment_stmt(self, o: AssignmentStmt) -> None:
+        for lvalue in o.lvalues:
+            self.add_lvalue(lvalue)
+        super().visit_assignment_stmt(o)
+
+    def visit_operator_assignment_stmt(self, o: OperatorAssignmentStmt) -> None:
+        self.add_lvalue(o.lvalue)
+        super().visit_operator_assignment_stmt(o)
+
+    def visit_assignment_expr(self, o: AssignmentExpr) -> None:
+        self.add_lvalue(o.target)
+        super().visit_assignment_expr(o)
+
+    def visit_for_stmt(self, o: ForStmt) -> None:
+        self.add_lvalue(o.index)
+        super().visit_for_stmt(o)
+
+    def visit_with_stmt(self, o: WithStmt) -> None:
+        for target in o.target:
+            self.add_lvalue(target)
+        super().visit_with_stmt(o)
+
+    def visit_try_stmt(self, o: TryStmt) -> None:
+        for var in o.vars:
+            self.add_lvalue(var)
+        super().visit_try_stmt(o)
+
+    def visit_del_stmt(self, o: DelStmt) -> None:
+        self.add_lvalue(o.expr)
+        super().visit_del_stmt(o)
+
+    def visit_as_pattern(self, o: AsPattern) -> None:
+        self.add_lvalue(o.name)
+        super().visit_as_pattern(o)
+
+    def visit_starred_pattern(self, o: StarredPattern) -> None:
+        self.add_lvalue(o.capture)
+        super().visit_starred_pattern(o)
+
+    def visit_mapping_pattern(self, o: MappingPattern) -> None:
+        self.add_lvalue(o.rest)
+        super().visit_mapping_pattern(o)
+
+
+def accept_unaliased(
+    builder: IRBuilder, expr: Expression, reassigned: AbstractSet[SymbolNode]
+) -> Value:
+    """Evaluate an expression whose value is read again later.
+
+    If the value is the register of a local variable in "reassigned", copy it to a new
+    register, so that assigning to the variable doesn't change the value read later.
+    Examples are the iterable of a specialized loop ("for x in a: a = []") and the
+    subject of a match statement ("match x: case [x, y]: ...").
+    """
+    value = builder.accept(expr)
+    if isinstance(value, Register):
+        for symbol in reassigned:
+            target = builder.symtables[-1].get(symbol)
+            if isinstance(target, AssignmentTargetRegister) and target.register is value:
+                copy = Register(value.type)
+                builder.assign(copy, value, expr.line)
+                return copy
+    return value
 
 
 def make_for_loop_generator(
@@ -387,10 +811,14 @@ def make_for_loop_generator(
     line: int,
     is_async: bool = False,
     nested: bool = False,
+    reassigned: AbstractSet[SymbolNode] = frozenset(),
 ) -> ForGenerator:
     """Return helper object for generating a for loop over an iterable.
 
     If "nested" is True, this is a nested iterator such as "e" in "enumerate(e)".
+
+    "reassigned" contains the local variables that the loop may assign to
+    (see accept_unaliased).
     """
 
     # Do an async loop if needed. async is always generic
@@ -403,9 +831,9 @@ def make_for_loop_generator(
         return async_obj
 
     rtyp = builder.node_type(expr)
-    if is_sequence_rprimitive(rtyp):
-        # Special case "for x in <list>".
-        expr_reg = builder.accept(expr)
+    if is_indexed_sequence_rprimitive(rtyp) or isinstance(rtyp, RVec):
+        # Special case "for x in <seq>" for concrete sequence types.
+        expr_reg = accept_unaliased(builder, expr, reassigned)
         target_type = builder.get_sequence_type(expr)
 
         for_list = ForSequence(builder, index, body_block, loop_exit, line, nested)
@@ -414,7 +842,7 @@ def make_for_loop_generator(
 
     if is_dict_rprimitive(rtyp):
         # Special case "for k in <dict>".
-        expr_reg = builder.accept(expr)
+        expr_reg = accept_unaliased(builder, expr, reassigned)
         target_type = builder.get_dict_key_type(expr)
 
         for_dict = ForDictionaryKeys(builder, index, body_block, loop_exit, line, nested)
@@ -436,10 +864,10 @@ def make_for_loop_generator(
             # direction of comparison to do.
             if len(expr.args) == 1:
                 start_reg: Value = Integer(0)
-                end_reg = builder.accept(expr.args[0])
+                end_reg = accept_unaliased(builder, expr.args[0], reassigned)
             else:
                 start_reg = builder.accept(expr.args[0])
-                end_reg = builder.accept(expr.args[1])
+                end_reg = accept_unaliased(builder, expr.args[1], reassigned)
             if len(expr.args) == 3:
                 step = builder.extract_int(expr.args[2])
                 assert step is not None
@@ -463,7 +891,7 @@ def make_for_loop_generator(
             lvalue1 = index.items[0]
             lvalue2 = index.items[1]
             for_enumerate = ForEnumerate(builder, index, body_block, loop_exit, line, nested)
-            for_enumerate.init(lvalue1, lvalue2, expr.args[0])
+            for_enumerate.init(lvalue1, lvalue2, expr.args[0], reassigned)
             return for_enumerate
 
         elif (
@@ -475,17 +903,17 @@ def make_for_loop_generator(
         ):
             # Special case "for x, y in zip(a, b)".
             for_zip = ForZip(builder, index, body_block, loop_exit, line, nested)
-            for_zip.init(index.items, expr.args)
+            for_zip.init(index.items, expr.args, reassigned)
             return for_zip
 
         if (
             expr.callee.fullname == "builtins.reversed"
             and len(expr.args) == 1
             and expr.arg_kinds == [ARG_POS]
-            and is_sequence_rprimitive(builder.node_type(expr.args[0]))
+            and is_indexed_sequence_rprimitive(builder.node_type(expr.args[0]))
         ):
             # Special case "for x in reversed(<list>)".
-            expr_reg = builder.accept(expr.args[0])
+            expr_reg = accept_unaliased(builder, expr.args[0], reassigned)
             target_type = builder.get_sequence_type(expr)
 
             for_list = ForSequence(builder, index, body_block, loop_exit, line, nested)
@@ -495,7 +923,7 @@ def make_for_loop_generator(
         # Special cases for dictionary iterator methods, like dict.items().
         rtype = builder.node_type(expr.callee.expr)
         if is_dict_rprimitive(rtype) and expr.callee.name in ("keys", "values", "items"):
-            expr_reg = builder.accept(expr.callee.expr)
+            expr_reg = accept_unaliased(builder, expr.callee.expr, reassigned)
             for_dict_type: type[ForGenerator] | None = None
             if expr.callee.name == "keys":
                 target_type = builder.get_dict_key_type(expr.callee.expr)
@@ -553,6 +981,7 @@ class ForGenerator:
         self.index = index
         self.body_block = body_block
         self.line = line
+        self.nested = nested
         # Some for loops need a cleanup block that we execute at exit. We
         # create a cleanup block if needed. However, if we are generating a for
         # loop for a nested iterator, such as "e" in "enumerate(e)", the
@@ -588,7 +1017,7 @@ class ForGenerator:
     def gen_cleanup(self) -> None:
         """Generate post-loop cleanup (if needed)."""
 
-    def load_len(self, expr: Value | AssignmentTarget) -> Value:
+    def load_len(self, expr: Value) -> Value:
         """A helper to get collection length, used by several subclasses."""
         return self.builder.builder.builtin_len(
             self.builder.read(expr, self.line), self.line, use_pyssize_t=True
@@ -603,13 +1032,11 @@ class ForIterable(ForGenerator):
         return True
 
     def init(self, expr_reg: Value, target_type: RType) -> None:
-        # Define targets to contain the expression, along with the iterator that will be used
-        # for the for-loop. If we are inside of a generator function, spill these into the
-        # environment class.
+        # Define a target containing the iterator used by the for-loop. The generator spill
+        # transform will promote it to the private generator frame if needed.
         builder = self.builder
         iter_reg = builder.primitive_op(iter_op, [expr_reg], self.line)
-        builder.maybe_spill(expr_reg)
-        self.iter_target = builder.maybe_spill(iter_reg)
+        self.iter_target = iter_reg
         self.target_type = target_type
 
     def gen_condition(self) -> None:
@@ -647,15 +1074,10 @@ class ForIterable(ForGenerator):
 class ForNativeGenerator(ForGenerator):
     """Generate IR for a for loop over a native generator."""
 
-    def need_cleanup(self) -> bool:
-        # Create a new cleanup block for when the loop is finished.
-        return True
-
     def init(self, expr_reg: Value, target_type: RType) -> None:
-        # Define target to contains the generator expression. It's also the iterator.
-        # If we are inside a generator function, spill these into the environment class.
-        builder = self.builder
-        self.iter_target = builder.maybe_spill(expr_reg)
+        # The generator expression is also the iterator. The generator spill transform will
+        # promote it to the private generator frame if needed.
+        self.iter_target = expr_reg
         self.target_type = target_type
 
     def gen_condition(self) -> None:
@@ -673,13 +1095,25 @@ class ForNativeGenerator(ForGenerator):
         ptr = builder.add(LoadAddress(object_pointer_rprimitive, self.return_value))
         nn = builder.none_object()
         helper_call = MethodCall(
-            builder.read(self.iter_target), GENERATOR_HELPER_NAME, [nn, nn, nn, nn, ptr], line
+            builder.read(self.iter_target, line),
+            GENERATOR_HELPER_NAME,
+            [nn, nn, nn, nn, ptr],
+            line,
         )
         # We provide custom handling for error values.
         helper_call.error_kind = ERR_NEVER
 
         self.next_reg = builder.add(helper_call)
-        builder.add(Branch(self.next_reg, self.loop_exit, self.body_block, Branch.IS_ERROR))
+        stop_block = BasicBlock()
+        builder.add(Branch(self.next_reg, stop_block, self.body_block, Branch.IS_ERROR))
+
+        # The generator has stopped. If it didn't set the return value, it raised an
+        # exception that we need to propagate. Check this here rather than when the loop
+        # exits, since in zip() another iterator can end the loop while the generator
+        # is suspended, and the return value is NULL then too.
+        builder.activate_block(stop_block)
+        builder.primitive_op(propagate_if_error_op, [self.return_value], line)
+        builder.goto(self.loop_exit)
 
     def begin_body(self) -> None:
         # Assign the value obtained from the generator helper method to the
@@ -695,24 +1129,16 @@ class ForNativeGenerator(ForGenerator):
         # Nothing to do here, since we get the next item as part of gen_condition().
         pass
 
-    def gen_cleanup(self) -> None:
-        # If return value is NULL (it wasn't assigned to by the generator helper method),
-        # an exception was raised that we need to propagate.
-        self.builder.primitive_op(propagate_if_error_op, [self.return_value], self.line)
-
 
 class ForAsyncIterable(ForGenerator):
     """Generate IR for an async for loop."""
 
     def init(self, expr_reg: Value, target_type: RType) -> None:
-        # Define targets to contain the expression, along with the
-        # iterator that will be used for the for-loop. We are inside
-        # of a generator function, so we will spill these into
-        # environment class.
+        # Define a target containing the iterator used by the for-loop. The generator spill
+        # transform will promote it to the private generator frame if needed.
         builder = self.builder
         iter_reg = builder.call_c(aiter_op, [expr_reg], self.line)
-        builder.maybe_spill(expr_reg)
-        self.iter_target = builder.maybe_spill(iter_reg)
+        self.iter_target = iter_reg
         self.target_type = target_type
         self.stop_reg = Register(bool_rprimitive)
 
@@ -733,13 +1159,14 @@ class ForAsyncIterable(ForGenerator):
         line = self.line
 
         def except_match() -> Value:
-            addr = builder.add(LoadAddress(pointer_rprimitive, stop_async_iteration_op.src, line))
-            return builder.add(LoadMem(stop_async_iteration_op.type, addr, borrow=True))
+            return builder.add(
+                LoadGlobal(stop_async_iteration_op.type, stop_async_iteration_op.src, line)
+            )
 
         def try_body() -> None:
-            awaitable = builder.call_c(anext_op, [builder.read(self.iter_target)], line)
+            awaitable = builder.call_c(anext_op, [builder.read(self.iter_target, line)], line)
             self.next_reg = emit_await(builder, awaitable, line)
-            builder.assign(self.stop_reg, builder.false(), -1)
+            builder.assign(self.stop_reg, builder.false(), line)
 
         def except_body() -> None:
             builder.assign(self.stop_reg, builder.true(), line)
@@ -771,11 +1198,16 @@ def unsafe_index(builder: IRBuilder, target: Value, index: Value, line: int) -> 
     # since we want to use __getitem__ if we don't have an unsafe version,
     # so we just check manually.
     if is_list_rprimitive(target.type):
-        return builder.primitive_op(list_get_item_unsafe_op, [target, index], line)
+        if not builder.options.target_python.free_threaded:
+            return builder.primitive_op(list_get_item_unsafe_op, [target, index], line)
+        else:
+            return builder.primitive_op(list_get_item_int64_op, [target, index], line)
     elif is_tuple_rprimitive(target.type):
         return builder.call_c(tuple_get_item_unsafe_op, [target, index], line)
     elif is_str_rprimitive(target.type):
         return builder.call_c(str_get_item_unsafe_op, [target, index], line)
+    elif isinstance(target.type, RVec):
+        return vec_get_item_unsafe(builder.builder, target, index, line)
     else:
         return builder.gen_method_call(target, "__getitem__", [index], None, line)
 
@@ -786,19 +1218,25 @@ class ForSequence(ForGenerator):
     Supports iterating in both forward and reverse.
     """
 
-    length_reg: Value | AssignmentTarget | None
+    length_reg: Value | None
 
-    def init(self, expr_reg: Value, target_type: RType, reverse: bool) -> None:
-        assert is_sequence_rprimitive(expr_reg.type), expr_reg
+    def init(
+        self, expr_reg: Value, target_type: RType, reverse: bool, length: Value | None = None
+    ) -> None:
+        assert is_sequence_rprimitive(expr_reg.type) or isinstance(expr_reg.type, RVec), (
+            expr_reg,
+            expr_reg.type,
+        )
         builder = self.builder
+        # Record a Value indicating the length of the sequence, if known at compile time.
+        self.length = length
         self.reverse = reverse
-        # Define target to contain the expression, along with the index that will be used
-        # for the for-loop. If we are inside of a generator function, spill these into the
-        # environment class.
-        self.expr_target = builder.maybe_spill(expr_reg)
+        # The generator spill transform will promote loop state to the private generator frame
+        # if needed.
+        self.expr_target = expr_reg
         if is_immutable_rprimitive(expr_reg.type):
             # If the expression is an immutable type, we can load the length just once.
-            self.length_reg = builder.maybe_spill(self.load_len(self.expr_target))
+            self.length_reg = self.length or self.load_len(self.expr_target)
         else:
             # Otherwise, even if the length is known, we must recalculate the length
             # at every iteration for compatibility with python semantics.
@@ -807,17 +1245,22 @@ class ForSequence(ForGenerator):
             index_reg: Value = Integer(0, c_pyssize_t_rprimitive)
         else:
             if self.length_reg is not None:
-                len_val = builder.read(self.length_reg)
+                len_val = builder.read(self.length_reg, self.line)
             else:
                 len_val = self.load_len(self.expr_target)
             index_reg = builder.builder.int_sub(len_val, 1)
-        self.index_target = builder.maybe_spill_assignable(index_reg)
+        self.index_target = builder.ensure_register(index_reg)
         self.target_type = target_type
+        # On free-threaded builds another thread could shrink a list after the length
+        # check, so the item read can find that the index is out of range. Stop the loop
+        # in that case, like the list iterator.
+        self.item_may_be_missing = (
+            is_list_rprimitive(expr_reg.type) and builder.options.target_python.free_threaded
+        )
 
     def gen_condition(self) -> None:
         builder = self.builder
         line = self.line
-        # TODO: Don't reload the length each time when iterating an immutable sequence?
         if self.reverse:
             # If we are iterating in reverse order, we obviously need
             # to check that the index is still positive. Somewhat less
@@ -837,19 +1280,48 @@ class ForSequence(ForGenerator):
             # (unless input is immutable type).
             len_reg = builder.read(self.length_reg, line)
         comparison = builder.binary_op(builder.read(self.index_target, line), len_reg, "<", line)
-        builder.add_bool_branch(comparison, self.body_block, self.loop_exit)
+        if self.reads_item_in_condition():
+            # In zip() or enumerate(), read the item right after the length check, as
+            # the sequence's iterator would. Other iterators may be advanced and other
+            # loop targets assigned before our begin_body(), and either could shrink
+            # the sequence. If the item may be missing, also stop the loop here.
+            read_block = BasicBlock()
+            builder.add_bool_branch(comparison, read_block, self.loop_exit)
+            builder.activate_block(read_block)
+            self.next_reg = self.read_item()
+            if self.item_may_be_missing:
+                builder.add(
+                    Branch(self.next_reg, self.loop_exit, self.body_block, Branch.IS_ERROR)
+                )
+            else:
+                builder.goto(self.body_block)
+        else:
+            builder.add_bool_branch(comparison, self.body_block, self.loop_exit)
 
-    def begin_body(self) -> None:
+    def reads_item_in_condition(self) -> bool:
+        return self.nested or self.item_may_be_missing
+
+    def read_item(self) -> Value:
         builder = self.builder
         line = self.line
-        # Read the next list item.
-        value_box = unsafe_index(
+        if self.item_may_be_missing:
+            return builder.call_c(
+                list_get_item_or_null_op,
+                [builder.read(self.expr_target, line), builder.read(self.index_target, line)],
+                line,
+            )
+        return unsafe_index(
             builder,
             builder.read(self.expr_target, line),
             builder.read(self.index_target, line),
             line,
         )
-        assert value_box
+
+    def begin_body(self) -> None:
+        builder = self.builder
+        line = self.line
+        # Read the next list item, unless gen_condition() already did.
+        value_box = self.next_reg if self.reads_item_in_condition() else self.read_item()
         # We coerce to the type of list elements here so that
         # iterating with tuple unpacking generates a tuple based
         # unpack instead of an iterator based one.
@@ -896,15 +1368,15 @@ class ForDictionaryCommon(ForGenerator):
         builder = self.builder
         self.target_type = target_type
 
-        # We add some variables to environment class, so they can be read across yield.
-        self.expr_target = builder.maybe_spill(expr_reg)
+        # The generator spill transform will promote loop state that crosses a yield.
+        self.expr_target = expr_reg
         offset = Integer(0)
-        self.offset_target = builder.maybe_spill_assignable(offset)
-        self.size = builder.maybe_spill(self.load_len(self.expr_target))
+        self.offset_target = builder.ensure_register(offset)
+        self.size = self.load_len(self.expr_target)
 
         # For dict class (not a subclass) this is the dictionary itself.
         iter_reg = builder.call_c(self.dict_iter_op, [expr_reg], self.line)
-        self.iter_target = builder.maybe_spill(iter_reg)
+        self.iter_target = iter_reg
 
     def gen_condition(self) -> None:
         """Get next key/value pair, set new offset, and check if we should continue."""
@@ -1015,22 +1487,44 @@ class ForRange(ForGenerator):
 
     def init(self, start_reg: Value, end_reg: Value, step: int) -> None:
         builder = self.builder
+        start_reg = self.convert_arg(start_reg)
+        end_reg = self.convert_arg(end_reg)
         self.start_reg = start_reg
         self.end_reg = end_reg
         self.step = step
-        self.end_target = builder.maybe_spill(end_reg)
-        if is_short_int_rprimitive(start_reg.type) and is_short_int_rprimitive(end_reg.type):
+        self.end_target = end_reg
+        if (
+            is_short_int_rprimitive(start_reg.type)
+            and is_short_int_rprimitive(end_reg.type)
+            and not short_int_range_step_may_overflow(end_reg, step)
+        ):
             index_type: RType = short_int_rprimitive
         elif is_fixed_width_rtype(end_reg.type):
             index_type = end_reg.type
         else:
             index_type = int_rprimitive
-        index_reg = Register(index_type)
-        builder.assign(index_reg, start_reg, -1)
-        self.index_reg = builder.maybe_spill_assignable(index_reg)
-        # Initialize loop index to 0. Assert that the index target is assignable.
-        self.index_target: Register | AssignmentTarget = builder.get_assignment_target(self.index)
-        builder.assign(self.index_target, builder.read(self.index_reg, self.line), self.line)
+        index_reg = Register(index_type, line=self.line)
+        builder.assign(index_reg, start_reg, self.line)
+        self.index_reg = index_reg
+
+    def convert_arg(self, value: Value) -> Value:
+        """Convert a range() argument to an int using __index__, like range() does."""
+        if (
+            is_tagged(value.type)
+            or is_fixed_width_rtype(value.type)
+            or is_bool_or_bit_rprimitive(value.type)
+        ):
+            return value
+        if (
+            isinstance(value.type, RInstance)
+            and value.type.class_ir.is_ext_class
+            and value.type.class_ir.has_method("__index__")
+        ):
+            # Directly call the __index__ method on native classes that have it.
+            index = self.builder.gen_method_call(value, "__index__", [], int_rprimitive, self.line)
+        else:
+            index = self.builder.call_c(index_op, [value], self.line)
+        return self.builder.coerce(index, int_rprimitive, self.line)
 
     def gen_condition(self) -> None:
         builder = self.builder
@@ -1042,29 +1536,98 @@ class ForRange(ForGenerator):
         )
         builder.add_bool_branch(comparison, self.body_block, self.loop_exit)
 
+    def begin_body(self) -> None:
+        # Update the user-visible loop variable at the start of the body,
+        # after the condition check passes. This ensures the variable isn't
+        # assigned if the range is empty, and isn't "overshot" when the loop
+        # exits (matching CPython semantics).
+        builder = self.builder
+        line = self.line
+        builder.assign(
+            builder.get_assignment_target(self.index), builder.read(self.index_reg, line), line
+        )
+
     def gen_step(self) -> None:
         builder = self.builder
         line = self.line
+        index_type = self.index_reg.type
+        index = builder.read(self.index_reg, line)
 
         # Increment index register. If the range is known to fit in short ints, use
-        # short ints.
-        if is_short_int_rprimitive(self.start_reg.type) and is_short_int_rprimitive(
-            self.end_reg.type
-        ):
+        # short ints (init() has checked that the step can't overflow).
+        if is_short_int_rprimitive(index_type):
             new_val = builder.int_op(
-                short_int_rprimitive,
-                builder.read(self.index_reg, line),
-                Integer(self.step),
-                IntOp.ADD,
-                line,
+                short_int_rprimitive, index, Integer(self.step), IntOp.ADD, line
             )
-
+        elif is_fixed_width_rtype(index_type):
+            self.gen_fixed_width_overflow_check(index, index_type)
+            if self.step < 0 and not index_type.is_signed:
+                # A negative step isn't a valid unsigned value, so subtract its magnitude.
+                # Signed types add the step, since its magnitude may not fit (-128 for i8).
+                new_val = builder.binary_op(index, Integer(-self.step), "-", line)
+            else:
+                new_val = builder.binary_op(index, Integer(self.step), "+", line)
         else:
-            new_val = builder.binary_op(
-                builder.read(self.index_reg, line), Integer(self.step), "+", line
-            )
+            # Tagged int arithmetic can't overflow. The step may not fit in a short int.
+            new_val = builder.binary_op(index, builder.load_int(self.step, line), "+", line)
         builder.assign(self.index_reg, new_val, line)
-        builder.assign(self.index_target, new_val, line)
+
+    def gen_fixed_width_overflow_check(self, index: Value, index_type: RPrimitive) -> None:
+        """Exit the loop if stepping a native int index would overflow.
+
+        If index + step doesn't fit in the index type, it's past the end of the range,
+        so the loop is done. A step of 1 or -1 can't overflow, since index < end (or
+        index > end) holds here.
+        """
+        step = self.step
+        if step in (1, -1):
+            return
+        lo, hi = native_int_bounds(index_type)
+        end = self.end_target
+        # Overflow if index > hi - step (or index < lo - step, if the step is negative)
+        limit = (hi if step > 0 else lo) - step
+        if not lo <= limit <= hi:
+            # The step doesn't fit in the index type. This is reported as an error elsewhere.
+            return
+        if isinstance(end, Integer) and not range_step_may_overflow(
+            end.numeric_value(), step, lo, hi
+        ):
+            return
+        if step > 0:
+            op = ComparisonOp.SGT if index_type.is_signed else ComparisonOp.UGT
+        else:
+            op = ComparisonOp.SLT if index_type.is_signed else ComparisonOp.ULT
+        builder = self.builder
+        line = self.line
+        overflow = builder.add(ComparisonOp(index, Integer(limit, index_type, line), op, line))
+        ok = BasicBlock()
+        builder.add(Branch(overflow, self.loop_exit, ok, Branch.BOOL, rare=True))
+        builder.activate_block(ok)
+
+
+def short_int_range_step_may_overflow(end: Value, step: int) -> bool:
+    """Could index + step overflow a short int in a short_int range loop?
+
+    Apart from literals, short_int values are lengths, counts and similar values, which
+    are far from the short int limits. Assume that the magnitude of a non-literal end
+    value is at most MAX_SHORT_INT // 2. The check is exact for a literal end.
+    """
+    if not MIN_SHORT_INT <= step <= MAX_SHORT_INT:
+        return True
+    if isinstance(end, Integer):
+        end_value = end.numeric_value()
+    else:
+        end_value = MAX_SHORT_INT // 2 if step > 0 else -(MAX_SHORT_INT // 2)
+    return range_step_may_overflow(end_value, step, MIN_SHORT_INT, MAX_SHORT_INT)
+
+
+def range_step_may_overflow(end: int, step: int, lo: int, hi: int) -> bool:
+    """Could index + step fall outside [lo, hi] for an index in range(..., end, step)?
+
+    The step is only taken when index < end (or index > end, if the step is negative).
+    """
+    last = end - 1 if step > 0 else end + 1
+    return not lo <= last + step <= hi
 
 
 class ForInfiniteCounter(ForGenerator):
@@ -1073,10 +1636,9 @@ class ForInfiniteCounter(ForGenerator):
     def init(self) -> None:
         builder = self.builder
         # Create a register to store the state of the loop index and
-        # initialize this register along with the loop index to 0.
+        # initialize this register to 0.
         zero = Integer(0)
-        self.index_reg = builder.maybe_spill_assignable(zero)
-        self.index_target: Register | AssignmentTarget = builder.get_assignment_target(self.index)
+        self.index_reg = builder.ensure_register(zero)
 
     def gen_step(self) -> None:
         builder = self.builder
@@ -1090,7 +1652,11 @@ class ForInfiniteCounter(ForGenerator):
         builder.assign(self.index_reg, new_val, line)
 
     def begin_body(self) -> None:
-        self.builder.assign(self.index_target, self.builder.read(self.index_reg), self.line)
+        builder = self.builder
+        line = self.line
+        builder.assign(
+            builder.get_assignment_target(self.index), builder.read(self.index_reg, line), line
+        )
 
 
 class ForEnumerate(ForGenerator):
@@ -1101,7 +1667,13 @@ class ForEnumerate(ForGenerator):
         # redundant cleanup block, but that's okay.
         return True
 
-    def init(self, index1: Lvalue, index2: Lvalue, expr: Expression) -> None:
+    def init(
+        self,
+        index1: Lvalue,
+        index2: Lvalue,
+        expr: Expression,
+        reassigned: AbstractSet[SymbolNode] = frozenset(),
+    ) -> None:
         # Count from 0 to infinity (for the index lvalue).
         self.index_gen = ForInfiniteCounter(
             self.builder, index1, self.body_block, self.loop_exit, self.line, nested=True
@@ -1109,7 +1681,14 @@ class ForEnumerate(ForGenerator):
         self.index_gen.init()
         # Iterate over the actual iterable.
         self.main_gen = make_for_loop_generator(
-            self.builder, index2, expr, self.body_block, self.loop_exit, self.line, nested=True
+            self.builder,
+            index2,
+            expr,
+            self.body_block,
+            self.loop_exit,
+            self.line,
+            nested=True,
+            reassigned=reassigned,
         )
 
     def gen_condition(self) -> None:
@@ -1137,7 +1716,12 @@ class ForZip(ForGenerator):
         # redundant cleanup block, but that's okay.
         return True
 
-    def init(self, indexes: list[Lvalue], exprs: list[Expression]) -> None:
+    def init(
+        self,
+        indexes: list[Lvalue],
+        exprs: list[Expression],
+        reassigned: AbstractSet[SymbolNode] = frozenset(),
+    ) -> None:
         assert len(indexes) == len(exprs)
         # Condition check will require multiple basic blocks, since there will be
         # multiple conditions to check.
@@ -1145,7 +1729,14 @@ class ForZip(ForGenerator):
         self.gens: list[ForGenerator] = []
         for index, expr, next_block in zip(indexes, exprs, self.cond_blocks):
             gen = make_for_loop_generator(
-                self.builder, index, expr, next_block, self.loop_exit, self.line, nested=True
+                self.builder,
+                index,
+                expr,
+                next_block,
+                self.loop_exit,
+                self.line,
+                nested=True,
+                reassigned=reassigned,
             )
             self.gens.append(gen)
 
@@ -1166,3 +1757,81 @@ class ForZip(ForGenerator):
     def gen_cleanup(self) -> None:
         for gen in self.gens:
             gen.gen_cleanup()
+
+
+def get_expr_length(builder: IRBuilder, expr: Expression) -> int | None:
+    folded = constant_fold_expr(builder, expr)
+    if isinstance(folded, (str, bytes)):
+        return len(folded)
+    elif isinstance(expr, (ListExpr, TupleExpr)):
+        # if there are no star expressions, or we know the length of them,
+        # we know the length of the expression
+        stars = [get_expr_length(builder, i) for i in expr.items if isinstance(i, StarExpr)]
+        if None not in stars:
+            other = sum(not isinstance(i, StarExpr) for i in expr.items)
+            return other + sum(stars)  # type: ignore [arg-type]
+    elif isinstance(expr, StarExpr):
+        return get_expr_length(builder, expr.expr)
+    elif (
+        isinstance(expr, RefExpr)
+        and isinstance(expr.node, Var)
+        and expr.node.is_final
+        and isinstance(expr.node.final_value, str)
+        and expr.node.has_explicit_value
+    ):
+        return len(expr.node.final_value)
+    elif (
+        isinstance(expr, CallExpr)
+        and isinstance(callee := expr.callee, NameExpr)
+        and all(kind == ARG_POS for kind in expr.arg_kinds)
+    ):
+        fullname = callee.fullname
+        if (
+            fullname
+            in (
+                "builtins.list",
+                "builtins.tuple",
+                "builtins.enumerate",
+                "builtins.sorted",
+                "builtins.reversed",
+            )
+            and len(expr.args) == 1
+        ):
+            return get_expr_length(builder, expr.args[0])
+        elif fullname == "builtins.map" and len(expr.args) == 2:
+            return get_expr_length(builder, expr.args[1])
+        elif fullname == "builtins.zip" and expr.args:
+            arg_lengths = [get_expr_length(builder, arg) for arg in expr.args]
+            if all(arg is not None for arg in arg_lengths):
+                return min(arg_lengths)  # type: ignore [type-var]
+        elif fullname == "builtins.range" and len(expr.args) <= 3:
+            folded_args = [constant_fold_expr(builder, arg) for arg in expr.args]
+            if all(isinstance(arg, int) for arg in folded_args):
+                try:
+                    return len(range(*cast(list[int], folded_args)))
+                except ValueError:  # prevent crash if invalid args
+                    pass
+
+    # TODO: extend this, passing length of listcomp and genexp should have worthwhile
+    # performance boost and can be (sometimes) figured out pretty easily. set and dict
+    # comps *can* be done as well but will need special logic to consider the possibility
+    # of key conflicts.
+
+    # we might still be able to get the length directly from the type
+    rtype = builder.node_type(expr)
+    if isinstance(rtype, RTuple):
+        return len(rtype.types)
+    return None
+
+
+def get_expr_length_value(
+    builder: IRBuilder, expr: Expression, expr_reg: Value, line: int, use_pyssize_t: bool
+) -> Value:
+    rtype = builder.node_type(expr)
+    assert is_sequence_rprimitive(rtype) or isinstance(rtype, (RTuple, RVec)), rtype
+    length = get_expr_length(builder, expr)
+    if length is None:
+        # We cannot compute the length at compile time, so we will fetch it.
+        return builder.builder.builtin_len(expr_reg, line, use_pyssize_t=use_pyssize_t)
+    # The expression result is known at compile time, so we can use a constant.
+    return Integer(length, c_pyssize_t_rprimitive if use_pyssize_t else short_int_rprimitive)

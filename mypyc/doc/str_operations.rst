@@ -15,12 +15,18 @@ Construction
 * ``repr(x: int)``
 * ``repr(x: object)``
 
+.. note::
+
+    :ref:`librt.strings.StringWriter <librt-string-writer>` can be used to efficiently
+    construct strings in compiled code.
+
 Operators
 ---------
 
 * Concatenation (``s1 + s2``)
-* Indexing (``s[n]``)
+* Indexing (``s[n]``; also ``ord(s[n])``, which avoids the temporary length-1 string)
 * Slicing (``s[n:m]``, ``s[n:]``, ``s[:m]``)
+* Repetition (``s * n``, ``n * s``)
 * Comparisons (``==``, ``!=``)
 * Augmented assignment (``s1 += s2``)
 * Containment (``s1 in s2``)
@@ -38,6 +44,22 @@ Methods
 * ``s1.find(s2: str)``
 * ``s1.find(s2: str, start: int)``
 * ``s1.find(s2: str, start: int, end: int)``
+* ``s1.index(s2: str)``
+* ``s1.index(s2: str, start: int)``
+* ``s1.index(s2: str, start: int, end: int)``
+* ``s.isalnum()``
+* ``s.isalpha()``
+* ``s.isascii()``
+* ``s.isdecimal()``
+* ``s.isdigit()``
+* ``s.isidentifier()``
+* ``s.islower()``
+* ``s.isnumeric()``
+* ``s.isprintable()``
+* ``s.isspace()``
+* ``s.istitle()``
+* ``s.isupper()``
+* ``s.lower()``
 * ``s.join(x: Iterable)``
 * ``s.lstrip()``
 * ``s.lstrip(chars: str)``
@@ -49,6 +71,9 @@ Methods
 * ``s1.rfind(s2: str)``
 * ``s1.rfind(s2: str, start: int)``
 * ``s1.rfind(s2: str, start: int, end: int)``
+* ``s1.rindex(s2: str)``
+* ``s1.rindex(s2: str, start: int)``
+* ``s1.rindex(s2: str, start: int, end: int)``
 * ``s.rpartition(sep: str)``
 * ``s.rsplit()``
 * ``s.rsplit(sep: str)``
@@ -62,6 +87,7 @@ Methods
 * ``s.splitlines(keepends: bool)``
 * ``s1.startswith(s2: str)``
 * ``s1.startswith(t: tuple[str, ...])``
+* ``s.upper()``
 * ``s.strip()``
 * ``s.strip(chars: str)``
 
@@ -81,5 +107,9 @@ A subset of these common string formatting expressions are optimized:
 Functions
 ---------
 
+* ``chr(i: int)``
 * ``len(s: str)``
 * ``ord(s: str)``
+
+  * Calls with a literal argument are treated as compile-time integer constants (e.g.
+    ``ord("A")`` is equivalent to 65).

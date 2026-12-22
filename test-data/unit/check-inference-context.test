@@ -389,7 +389,7 @@ a: A
 b: B
 def f(): aa, ab, ao # Prevent redefinition
 
-aa = [b] # E: List item 0 has incompatible type "B"; expected "Optional[A]"
+aa = [b] # E: List item 0 has incompatible type "B"; expected "A | None"
 ab = [a] # E: List item 0 has incompatible type "A"; expected "B"
 
 aa = [a]
@@ -639,7 +639,7 @@ reveal_type((lambda s, i, **k: i)(i=0, s='x')) # N: Revealed type is "Any"
 from typing import TypeVar, List, Any, Callable
 t = TypeVar('t')
 class A:
-  x = None # type: A
+  x: 'A'
 def f(a: List[t], fn: Callable[[t], Any]) -> None: pass
 list_a = [] # type: List[A]
 f(list_a, lambda a: a.x)
@@ -700,7 +700,7 @@ class A: pass
 class B(A): pass
 class C(A): pass
 def f(func: Callable[[T], S], *z: T, r: Optional[S] = None) -> S: pass
-reveal_type(f(lambda x: 0 if isinstance(x, B) else 1))  # N: Revealed type is "Union[Literal[0]?, Literal[1]?]"
+reveal_type(f(lambda x: 0 if isinstance(x, B) else 1))  # N: Revealed type is "Literal[0]? | Literal[1]?"
 f(lambda x: 0 if isinstance(x, B) else 1, A())() # E: "int" not callable
 f(lambda x: x if isinstance(x, B) else B(), A(), r=B())() # E: "B" not callable
 f(
@@ -708,6 +708,20 @@ f(
         B() if isinstance(x, B) else x, # E: Incompatible return value type (got "A", expected "B")
     A(), r=B())
 [builtins fixtures/isinstance.pyi]
+
+[case testLambdaWithFastContainerType]
+from collections.abc import Callable
+from typing import Never, TypeVar
+
+T = TypeVar("T")
+
+def f(a: Callable[[], T]) -> None: ...
+
+def foo(x: str) -> Never: ...
+
+f(lambda: [foo(0)])  # E: Argument 1 to "foo" has incompatible type "int"; expected "str"
+f(lambda: {"x": foo(0)})  # E: Argument 1 to "foo" has incompatible type "int"; expected "str"
+[builtins fixtures/tuple.pyi]
 
 
 -- Overloads + generic functions
@@ -755,9 +769,9 @@ if int():
 if int():
     b = b or [C()]
 if int():
-    a = a or b # E: Incompatible types in assignment (expression has type "Union[list[A], list[B]]", variable has type "list[A]")
+    a = a or b # E: Incompatible types in assignment (expression has type "list[A] | list[B]", variable has type "list[A]")
 if int():
-    b = b or c # E: Incompatible types in assignment (expression has type "Union[list[B], list[C]]", variable has type "list[B]")
+    b = b or c # E: Incompatible types in assignment (expression has type "list[B] | list[C]", variable has type "list[B]")
 [builtins fixtures/list.pyi]
 
 
@@ -833,6 +847,12 @@ a: List[int]
 if int():
     a = [None] * 3  # E: List item 0 has incompatible type "None"; expected "int"
     a = [''] * 3  # E: List item 0 has incompatible type "str"; expected "int"
+
+def walrus(n: int | None) -> None:
+    a: List[int] = [n] * (n := 1)  # E: List item 0 has incompatible type "int | None"; expected "int"
+    n = None
+    b: List[object] = [(n := 1)] * n
+    reveal_type(n)  # N: Revealed type is "builtins.int"
 [builtins fixtures/list.pyi]
 
 [case testUnionTypeContext]
@@ -841,7 +861,7 @@ T = TypeVar('T')
 def f(x: Union[List[T], str]) -> None: pass
 f([1])
 f('')
-f(1) # E: Argument 1 to "f" has incompatible type "int"; expected "Union[list[Never], str]"
+f(1) # E: Argument 1 to "f" has incompatible type "int"; expected "list[Never] | str"
 [builtins fixtures/isinstancelist.pyi]
 
 [case testIgnoringInferenceContext]
@@ -919,9 +939,9 @@ from typing import TypeVar, Union, List
 T = TypeVar('T')
 
 def f(x: Union[T, List[int]]) -> Union[T, List[int]]: pass
-reveal_type(f(1)) # N: Revealed type is "Union[builtins.int, builtins.list[builtins.int]]"
+reveal_type(f(1)) # N: Revealed type is "builtins.int | builtins.list[builtins.int]"
 reveal_type(f([])) # N: Revealed type is "builtins.list[builtins.int]"
-reveal_type(f(None)) # N: Revealed type is "Union[None, builtins.list[builtins.int]]"
+reveal_type(f(None)) # N: Revealed type is "None | builtins.list[builtins.int]"
 [builtins fixtures/list.pyi]
 
 [case testUnionWithGenericTypeItemContextAndStrictOptional]
@@ -930,9 +950,9 @@ from typing import TypeVar, Union, List
 T = TypeVar('T')
 
 def f(x: Union[T, List[int]]) -> Union[T, List[int]]: pass
-reveal_type(f(1)) # N: Revealed type is "Union[builtins.int, builtins.list[builtins.int]]"
+reveal_type(f(1)) # N: Revealed type is "builtins.int | builtins.list[builtins.int]"
 reveal_type(f([])) # N: Revealed type is "builtins.list[builtins.int]"
-reveal_type(f(None)) # N: Revealed type is "Union[None, builtins.list[builtins.int]]"
+reveal_type(f(None)) # N: Revealed type is "None | builtins.list[builtins.int]"
 [builtins fixtures/list.pyi]
 
 [case testUnionWithGenericTypeItemContextInMethod]
@@ -945,11 +965,29 @@ class C(Generic[T]):
     def f(self, x: Union[T, S]) -> Union[T, S]: pass
 
 c = C[List[int]]()
-reveal_type(c.f('')) # N: Revealed type is "Union[builtins.list[builtins.int], builtins.str]"
+reveal_type(c.f('')) # N: Revealed type is "builtins.list[builtins.int] | builtins.str"
 reveal_type(c.f([1])) # N: Revealed type is "builtins.list[builtins.int]"
 reveal_type(c.f([])) # N: Revealed type is "builtins.list[builtins.int]"
-reveal_type(c.f(None)) # N: Revealed type is "Union[builtins.list[builtins.int], None]"
+reveal_type(c.f(None)) # N: Revealed type is "builtins.list[builtins.int] | None"
 [builtins fixtures/list.pyi]
+
+[case testUnionWithTupleNeverBranch]
+# https://github.com/python/mypy/issues/20608
+from __future__ import annotations
+from typing import Callable, Never, Generic, TypeVar
+
+T = TypeVar('T')
+class ValueType(Generic[T]): pass
+class Bundle(Generic[T]): pass
+
+F = TypeVar('F')
+
+def fail_value_type_inference(self_bundle: ValueType[F]) -> tuple[Never, Bundle[ValueType[F]]] | tuple[int, Bundle[ValueType[int]]]:
+    raise
+
+x = fail_value_type_inference
+x = fail_value_type_inference
+[builtins fixtures/tuple.pyi]
 
 [case testGenericMethodCalledInGenericContext]
 from typing import TypeVar, Generic
@@ -1390,7 +1428,7 @@ from typing import Union, List, Any
 
 def f(x: Union[List[str], Any]) -> None:
     a = x if x else []
-    reveal_type(a)  # N: Revealed type is "Union[builtins.list[builtins.str], Any, builtins.list[Union[builtins.str, Any]]]"
+    reveal_type(a)  # N: Revealed type is "builtins.list[builtins.str] | Any | builtins.list[builtins.str | Any]"
 [builtins fixtures/list.pyi]
 
 [case testConditionalExpressionWithEmptyIteableAndUnionWithAny]
@@ -1398,7 +1436,7 @@ from typing import Union, Iterable, Any
 
 def f(x: Union[Iterable[str], Any]) -> None:
     a = x if x else []
-    reveal_type(a)  # N: Revealed type is "Union[typing.Iterable[builtins.str], Any, builtins.list[Union[builtins.str, Any]]]"
+    reveal_type(a)  # N: Revealed type is "typing.Iterable[builtins.str] | Any | builtins.list[builtins.str | Any]"
 [builtins fixtures/list.pyi]
 
 [case testInferMultipleAnyUnionCovariant]
@@ -1479,7 +1517,7 @@ from typing import Any, Tuple, Union
 i: Union[Tuple[Any, ...], int]
 b: Any
 i = i if isinstance(i, int) else b
-reveal_type(i)  # N: Revealed type is "Union[Any, builtins.int]"
+reveal_type(i)  # N: Revealed type is "Any | builtins.int"
 [builtins fixtures/isinstance.pyi]
 
 [case testLambdaInferenceUsesNarrowedTypes]
@@ -1530,3 +1568,236 @@ def check3(use: bool, val: str) -> "str | Literal[False]":
 def check4(use: bool, val: str) -> "str | bool":
     return use and identity(val)
 [builtins fixtures/tuple.pyi]
+
+[case testDictAnyOrLiteralInContext]
+from typing import Union, Optional, Any
+
+def f(x: dict[str, Union[str, None, int]]) -> None:
+    pass
+
+def g(x: Optional[dict[str, Any]], s: Optional[str]) -> None:
+    f(x or {'x': s})
+[builtins fixtures/dict.pyi]
+
+[case testReturnFallbackInferenceTuple]
+from typing import TypeVar, Union
+
+T = TypeVar("T")
+def foo(x: list[T]) -> tuple[T, ...]: ...
+
+def bar(x: list[int]) -> tuple[Union[str, int], ...]:
+    return foo(x)
+
+def bar2(x: list[int]) -> tuple[Union[str, int], ...]:
+    y = foo(x)
+    return y
+[builtins fixtures/tuple.pyi]
+
+[case testReturnFallbackInferenceUnion]
+from typing import Generic, TypeVar, Union
+
+T = TypeVar("T")
+
+class Cls(Generic[T]):
+    pass
+
+def inner(c: Cls[T]) -> Union[T, int]:
+    return 1
+
+def outer(c: Cls[T]) -> Union[T, int]:
+    return inner(c)
+
+[case testReturnFallbackInferenceAsync]
+from typing import Generic, TypeVar, Optional
+
+T = TypeVar("T")
+
+class Cls(Generic[T]):
+    pass
+
+async def inner(c: Cls[T]) -> Optional[T]:
+    return None
+
+async def outer(c: Cls[T]) -> Optional[T]:
+    return await inner(c)
+[builtins fixtures/async_await.pyi]
+[typing fixtures/typing-async.pyi]
+
+[case testContextFallbackNarrowingTernaryRValue]
+from typing import Iterable, Union
+
+def foo(args: Union[Iterable[Union[str, int]], str, int]) -> Iterable[str]:
+    if isinstance(args, (str, int)):
+        args = (args,)
+    args = (
+        arg if isinstance(arg, str) else str()
+        for arg in args
+    )
+    return args
+[builtins fixtures/isinstancelist.pyi]
+
+[case testInferenceContextBothSidesInvariant]
+from typing import TypeVar, Generic
+
+T = TypeVar("T")
+
+class B(Generic[T]): ...
+class C(B[int]): ...
+
+def first(xs: list[T]) -> T: ...
+
+b: B[int]
+cs: list[C]
+b = first(cs)  # OK
+reveal_type(b)  # N: Revealed type is "__main__.C"
+
+[case testInferenceContextNestedDictWithGradualCallableUnion]
+from typing import Any, Callable, TypeVar
+
+T = TypeVar("T")
+CallableOne = Callable[[T], None]
+CallableTwo = Callable[[T, bool], None]
+CallableUnion = CallableOne[T] | CallableTwo[T]
+CallableUnionDict = dict[str, CallableUnion[T]] | None
+
+def f(data: int, flag: bool) -> None: ...
+def bad(data: int, flag: str) -> None: ...
+
+test_dict: dict[type, CallableUnionDict[Any]] = {int: {"test": f}}
+test_list: list[CallableUnionDict[Any]] = [{"test": f}, None]
+bad_dict: dict[type, CallableUnionDict[Any]] = {int: {"test": bad}}  # E: Dict entry 0 has incompatible type "str": "Callable[[int, str], None]"; expected "str": "Callable[[Any], None] | Callable[[Any, bool], None]"
+
+def check_pretyped_inner(inner: dict[str, CallableUnion[int]]) -> None:
+    outer: dict[type, CallableUnionDict[Any]] = reveal_type({int: inner})  # N: Revealed type is "builtins.dict[builtins.type, builtins.dict[builtins.str, (def (Any)) | (def (Any, builtins.bool))] | None]"
+    mixed: dict[type, CallableUnionDict[Any]] = {int: {"test": f}, str: inner}
+[builtins fixtures/dict.pyi]
+
+[case testInferenceContextNestedLiteralWithGenericSibling]
+from typing import Any, Callable, Iterable, TypeVar
+
+T = TypeVar("T")
+
+def sorted(xs: Iterable[T], *, key: Callable[[T], int]) -> list[T]: ...
+
+def f(xs: list[Any]) -> list[list[int] | None]:
+    return [[], sorted(xs, key=lambda x: x.sort_key())]  # E: "int" has no attribute "sort_key"
+[builtins fixtures/list.pyi]
+
+[case testInferenceContextNestedLiteralWithIgnoredSiblingError]
+# flags: --warn-unused-ignores
+from typing import Any, Callable, Iterable, TypeVar
+
+T = TypeVar("T")
+
+def sorted(xs: Iterable[T], *, key: Callable[[T], int]) -> list[T]: ...
+
+def f(xs: list[Any], obj: object) -> list[list[int] | None]:
+    return [
+        [],
+        sorted(xs, key=lambda x: x.sort_key()),  # E: "int" has no attribute "sort_key"
+        [1] if obj.dynamic else None,  # type: ignore[attr-defined]
+    ]
+[builtins fixtures/list.pyi]
+
+[case testInferenceContextNestedListWithGradualCallableUnion]
+from typing import Any, Callable
+
+def f(x: int) -> None: ...
+
+x: list[list[Callable[[Any], None] | int] | None] = [[f]]
+[builtins fixtures/list.pyi]
+
+[case testInferenceContextNestedListWithGradualUnion]
+from typing import Any
+
+def g(xs: list[int]) -> None:
+    x: list[list[list[Any] | int] | None] = [[xs]]
+[builtins fixtures/list.pyi]
+
+[case testInferenceContextBothSidesNarrow]
+from typing import TypeVar, Generic
+
+T = TypeVar("T")
+
+class B(Generic[T]): ...
+class C(B[int]): ...
+
+def same(x: T) -> T: ...
+
+b: B[int]
+b = same(C())  # This should narrow
+reveal_type(b)  # N: Revealed type is "__main__.C"
+
+[case testInferenceContextBothSidesJoin]
+from typing import TypeVar, Generic, Callable, Union
+
+T = TypeVar("T")
+
+class A: ...
+class B: ...
+class C: ...
+
+def make(x: T) -> Callable[[T], None]: ...
+
+x: Union[B, C]
+fn: Callable[[Union[A, B]], None]
+fn = make(x)
+reveal_type(fn)  # N: Revealed type is "def (__main__.B | __main__.C | __main__.A)"
+
+[case testInferenceContextBothSidesCallable]
+from typing import TypeVar, Callable, Optional
+
+T = TypeVar("T")
+S = TypeVar("S")
+
+def run(x: list[T], fn: Callable[[T], S]) -> list[Optional[S]]: ...
+
+def worker(d: int) -> Optional[int]: ...
+res: list[Optional[int]] = run([1, 2, 3], worker)  # OK
+
+[case testInferenceContextSequenceOfLiteralPairs]
+from enum import Enum, auto
+from typing import Iterable, Literal, Sequence
+
+class Color(Enum):
+    RED = auto()
+    BLUE = auto()
+
+class Shape(Enum):
+    CIRCLE = auto()
+    TRIANGLE = auto()
+    SQUARE = auto()
+
+Pair = tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]
+
+def consume(pairs: Sequence[Pair]) -> None: ...
+def consume_iterable(pairs: Iterable[Pair]) -> None: ...
+def consume_list(pairs: list[Pair]) -> None: ...
+
+consume([(Color.BLUE, Shape.TRIANGLE)])
+consume([(Color.RED, Shape.CIRCLE), (Color.BLUE, Shape.TRIANGLE)])
+consume([(Color.BLUE, Shape.CIRCLE)])  # E: List item 0 has incompatible type "tuple[Color, Shape]"; expected "tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]"
+consume_iterable({(Color.BLUE, Shape.TRIANGLE)})
+consume_list([(Color.BLUE, Shape.TRIANGLE)])
+
+narrowed: Sequence[Pair]
+narrowed = [(Color.BLUE, Shape.TRIANGLE)]
+reveal_type(narrowed)  # N: Revealed type is "builtins.list[tuple[Literal[__main__.Color.RED], Literal[__main__.Shape.CIRCLE]] | tuple[Literal[__main__.Color.BLUE], Literal[__main__.Shape.TRIANGLE]]]"
+
+pairs = [(Color.BLUE, Shape.TRIANGLE)]
+pairs.append((Color.RED, Shape.SQUARE))
+[builtins fixtures/primitives.pyi]
+
+[case testInferenceContextSequenceOfLiteralCallbacks]
+from typing import Callable, Literal, Sequence
+
+Callback = Callable[[], Literal[1]] | Callable[[], Literal[2]]
+
+def consume(callbacks: Sequence[Callback]) -> None: ...
+
+consume([lambda: 1])
+
+values: Sequence[object]
+values = [1]
+reveal_type(values)  # N: Revealed type is "builtins.list[builtins.int]"
+[builtins fixtures/primitives.pyi]

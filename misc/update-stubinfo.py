@@ -1,7 +1,6 @@
 import argparse
+import tomllib
 from pathlib import Path
-
-import tomli as tomllib
 
 
 def main() -> None:
@@ -30,13 +29,10 @@ def main() -> None:
 
     import mypy.stubinfo
 
-    mypy_p = set(mypy.stubinfo.non_bundled_packages_flat) | set(
-        mypy.stubinfo.legacy_bundled_packages
-    )
+    mypy_p = set(mypy.stubinfo.non_bundled_packages_flat)
 
     for p in typeshed_p_to_d.keys() & mypy_p:
         mypy_d = mypy.stubinfo.non_bundled_packages_flat.get(p)
-        mypy_d = mypy_d or mypy.stubinfo.legacy_bundled_packages.get(p)
         if mypy_d != typeshed_p_to_d[p]:
             raise ValueError(
                 f"stub_distribution mismatch for {p}: {mypy_d} != {typeshed_p_to_d[p]}"
@@ -58,7 +54,7 @@ def main() -> None:
     print("Consider removing the following packages no longer in typeshed:")
     print("=" * 40)
     for p in sorted(mypy_p - typeshed_p_to_d.keys()):
-        if p in {"lxml", "pandas"}:  # never in typeshed
+        if p in {"lxml", "pandas", "scipy"}:  # never in typeshed
             continue
         print(p)
 

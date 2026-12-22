@@ -1,25 +1,25 @@
-from _typeshed import Unused
-from typing import IO, Any, Literal, NamedTuple, NoReturn, overload
-from typing_extensions import Self, TypeAlias
+from _typeshed import FloatInt, Unused
+from typing import IO, Any, Final, Literal, NamedTuple, TypeAlias, overload
+from typing_extensions import Never, Self
 
 _File: TypeAlias = str | IO[bytes]
 
 class Error(Exception): ...
 
-AUDIO_FILE_MAGIC: int
-AUDIO_FILE_ENCODING_MULAW_8: int
-AUDIO_FILE_ENCODING_LINEAR_8: int
-AUDIO_FILE_ENCODING_LINEAR_16: int
-AUDIO_FILE_ENCODING_LINEAR_24: int
-AUDIO_FILE_ENCODING_LINEAR_32: int
-AUDIO_FILE_ENCODING_FLOAT: int
-AUDIO_FILE_ENCODING_DOUBLE: int
-AUDIO_FILE_ENCODING_ADPCM_G721: int
-AUDIO_FILE_ENCODING_ADPCM_G722: int
-AUDIO_FILE_ENCODING_ADPCM_G723_3: int
-AUDIO_FILE_ENCODING_ADPCM_G723_5: int
-AUDIO_FILE_ENCODING_ALAW_8: int
-AUDIO_UNKNOWN_SIZE: int
+AUDIO_FILE_MAGIC: Final = 0x2E736E64
+AUDIO_FILE_ENCODING_MULAW_8: Final = 1
+AUDIO_FILE_ENCODING_LINEAR_8: Final = 2
+AUDIO_FILE_ENCODING_LINEAR_16: Final = 3
+AUDIO_FILE_ENCODING_LINEAR_24: Final = 4
+AUDIO_FILE_ENCODING_LINEAR_32: Final = 5
+AUDIO_FILE_ENCODING_FLOAT: Final = 6
+AUDIO_FILE_ENCODING_DOUBLE: Final = 7
+AUDIO_FILE_ENCODING_ADPCM_G721: Final = 23
+AUDIO_FILE_ENCODING_ADPCM_G722: Final = 24
+AUDIO_FILE_ENCODING_ADPCM_G723_3: Final = 25
+AUDIO_FILE_ENCODING_ADPCM_G723_5: Final = 26
+AUDIO_FILE_ENCODING_ALAW_8: Final = 27
+AUDIO_UNKNOWN_SIZE: Final = 0xFFFFFFFF
 
 class _sunau_params(NamedTuple):
     nchannels: int
@@ -46,7 +46,7 @@ class Au_read:
     def getcompname(self) -> str: ...
     def getparams(self) -> _sunau_params: ...
     def getmarkers(self) -> None: ...
-    def getmark(self, id: Any) -> NoReturn: ...
+    def getmark(self, id: Any) -> Never: ...
     def setpos(self, pos: int) -> None: ...
     def readframes(self, nframes: int) -> bytes | None: ...
 
@@ -59,7 +59,7 @@ class Au_write:
     def getnchannels(self) -> int: ...
     def setsampwidth(self, sampwidth: int) -> None: ...
     def getsampwidth(self) -> int: ...
-    def setframerate(self, framerate: float) -> None: ...
+    def setframerate(self, framerate: FloatInt) -> None: ...
     def getframerate(self) -> int: ...
     def setnframes(self, nframes: int) -> None: ...
     def getnframes(self) -> int: ...

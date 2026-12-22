@@ -27,16 +27,21 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Final, Generic, NamedTuple, TypeVar, Union, final
+from typing import TYPE_CHECKING, Final, Generic, NamedTuple, TypeVar, final
 
 from mypy_extensions import trait
 
+from mypyc.common import KEEP_ALIVE_SHORT_LIVED, PROPSET_PREFIX
+from mypyc.ir.deps import Dependency
 from mypyc.ir.rtypes import (
     RArray,
     RInstance,
     RStruct,
     RTuple,
     RType,
+    RTypeVar,
+    RUnion,
+    RVec,
     RVoid,
     bit_rprimitive,
     bool_rprimitive,
@@ -44,6 +49,7 @@ from mypyc.ir.rtypes import (
     float_rprimitive,
     int_rprimitive,
     is_bool_or_bit_rprimitive,
+    is_fixed_width_rtype,
     is_int_rprimitive,
     is_none_rprimitive,
     is_pointer_rprimitive,
@@ -334,6 +340,8 @@ class Assign(BaseAssign):
         (self.src,) = new
 
     def stolen(self) -> list[Value]:
+        if not self.dest.type.is_refcounted:
+            return []
         return [self.src]
 
     def accept(self, visitor: OpVisitor[T]) -> T:
@@ -688,7 +696,7 @@ class PrimitiveDescription:
     Primitives get lowered into lower-level ops before code generation.
 
     If c_function_name is provided, a primitive will be lowered into a CallC op.
-    Otherwise custom logic will need to be implemented to transform the
+    Otherwise, custom logic will need to be implemented to transform the
     primitive into lower-level ops.
     """
 
@@ -696,7 +704,7 @@ class PrimitiveDescription:
         self,
         name: str,
         arg_types: list[RType],
-        return_type: RType,  # TODO: What about generic?
+        return_type: RType,
         var_arg_type: RType | None,
         truncated_type: RType | None,
         c_function_name: str | None,
@@ -707,6 +715,10 @@ class PrimitiveDescription:
         extra_int_constants: list[tuple[int, RType]],
         priority: int,
         is_pure: bool,
+        experimental: bool,
+        dependencies: list[Dependency] | None,
+        type_params: list[RTypeVar] | None,
+        gil_only: bool = False,
     ) -> None:
         # Each primitive much have a distinct name, but otherwise they are arbitrary.
         self.name: Final = name
@@ -729,9 +741,32 @@ class PrimitiveDescription:
         self.is_pure: Final = is_pure
         if is_pure:
             assert error_kind == ERR_NEVER
+        # Experimental primitives are not used unless mypyc experimental features are
+        # explicitly enabled
+        self.experimental = experimental
+        # GIL-only primitives are not used when targeting a free-threaded build
+        # (e.g. because they return a borrowed reference that could be unsafe)
+        self.gil_only = gil_only
+        # Dependencies for the primitive, such as a capsule that needs to imported
+        # and configured to call the primitive.
+        self.dependencies = dependencies
+        # Native integer types such as u8 can cause ambiguity in primitive
+        # matching, since these are assignable to plain int *and* vice versa.
+        # If this flag is set, the primitive has native integer types and must
+        # be matched using more complex rules.
+        self.is_ambiguous = any(has_fixed_width_int(t) for t in arg_types)
+        self.type_params = None if not type_params else type_params
 
     def __repr__(self) -> str:
         return f"<PrimitiveDescription {self.name!r}: {self.arg_types}>"
+
+
+def has_fixed_width_int(t: RType) -> bool:
+    if isinstance(t, RTuple):
+        return any(has_fixed_width_int(t) for t in t.types)
+    elif isinstance(t, RUnion):
+        return any(has_fixed_width_int(t) for t in t.items)
+    return is_fixed_width_rtype(t)
 
 
 @final
@@ -748,10 +783,23 @@ class PrimitiveOp(RegisterOp):
     code paths for short and long representations.
     """
 
-    def __init__(self, args: list[Value], desc: PrimitiveDescription, line: int = -1) -> None:
-        self.args = args
-        self.type = desc.return_type
+    def __init__(
+        self,
+        args: list[Value],
+        desc: PrimitiveDescription,
+        line: int = -1,
+        *,
+        arg_types: list[RType] | None = None,
+        return_type: RType | None = None,
+        type_args: list[RType] | None = None,
+    ) -> None:
         self.error_kind = desc.error_kind
+        super().__init__(line)
+        self.args = args
+        self.arg_types = arg_types if arg_types is not None else desc.arg_types
+        self.type = return_type if return_type is not None else desc.return_type
+        self.is_borrowed = desc.is_borrowed
+        self.type_args = type_args
         self.desc = desc
 
     def sources(self) -> list[Value]:
@@ -825,7 +873,8 @@ class LoadLiteral(RegisterOp):
     error_kind = ERR_NEVER
     is_borrowed = True
 
-    def __init__(self, value: LiteralValue, rtype: RType) -> None:
+    def __init__(self, value: LiteralValue, rtype: RType, line: int = -1) -> None:
+        super().__init__(line)
         self.value = value
         self.type = rtype
 
@@ -853,6 +902,7 @@ class GetAttr(RegisterOp):
         *,
         borrow: bool = False,
         allow_error_value: bool = False,
+        borrow_scope: int = KEEP_ALIVE_SHORT_LIVED,
     ) -> None:
         super().__init__(line)
         self.obj = obj
@@ -867,6 +917,8 @@ class GetAttr(RegisterOp):
         elif attr_type.error_overlap:
             self.error_kind = ERR_MAGIC_OVERLAPPING
         self.is_borrowed = borrow and attr_type.is_refcounted
+        # How long a borrowed result of this op stays valid (a KEEP_ALIVE_* constant).
+        self.borrow_scope = borrow_scope
 
     def sources(self) -> list[Value]:
         return [self.obj]
@@ -880,10 +932,7 @@ class GetAttr(RegisterOp):
 
 @final
 class SetAttr(RegisterOp):
-    """obj.attr = src (for a native object)
-
-    Steals the reference to src.
-    """
+    """obj.attr = src (for a native object)"""
 
     error_kind = ERR_FALSE
 
@@ -899,6 +948,20 @@ class SetAttr(RegisterOp):
         # and we don't use a setter
         self.is_init = False
 
+        cl = self.class_type.class_ir
+        self.propset: FuncDecl | None = None
+        for ir in cl.mro:
+            propset = ir.method_decls.get(PROPSET_PREFIX + attr)
+            if propset is not None:
+                if not propset.implicit:
+                    self.propset = propset
+                break
+
+    @property
+    def is_propset(self) -> bool:
+        """If True, this op represents calling a property setter."""
+        return self.propset is not None
+
     def mark_as_initializer(self) -> None:
         self.is_init = True
         self.error_kind = ERR_NEVER
@@ -911,6 +974,10 @@ class SetAttr(RegisterOp):
         self.obj, self.src = new
 
     def stolen(self) -> list[Value]:
+        # The property setter method increfs the passed value so don't treat it as a steal
+        # to avoid leaking.
+        if self.is_propset:
+            return []
         return [self.src]
 
     def accept(self, visitor: OpVisitor[T]) -> T:
@@ -1045,10 +1112,17 @@ class TupleGet(RegisterOp):
 
     def __init__(self, src: Value, index: int, line: int = -1, *, borrow: bool = False) -> None:
         super().__init__(line)
+        assert isinstance(
+            src.type, RTuple
+        ), f"TupleGet only operates on tuples, not {type(src.type).__name__}"
+        src_len = len(src.type.types)
         self.src = src
         self.index = index
-        assert isinstance(src.type, RTuple), "TupleGet only operates on tuples"
-        assert index >= 0
+        if index < 0:
+            self.index += src_len
+        assert (
+            self.index <= src_len - 1
+        ), f"Index out of range.\nsource type: {src.type}\nindex: {index}"
         self.type = src.type.types[index]
         self.is_borrowed = borrow
 
@@ -1073,11 +1147,19 @@ class Cast(RegisterOp):
 
     error_kind = ERR_MAGIC
 
-    def __init__(self, src: Value, typ: RType, line: int, *, borrow: bool = False) -> None:
+    def __init__(
+        self, src: Value, typ: RType, line: int, *, borrow: bool = False, unchecked: bool = False
+    ) -> None:
         super().__init__(line)
         self.src = src
         self.type = typ
+        # If true, don't incref the result.
         self.is_borrowed = borrow
+        # If true, don't perform a runtime type check (only changes the static type of
+        # the operand). Used when we know that the cast will always succeed.
+        self.is_unchecked = unchecked
+        if unchecked:
+            self.error_kind = ERR_NEVER
 
     def sources(self) -> list[Value]:
         return [self.src]
@@ -1171,6 +1253,7 @@ class RaiseStandardError(RegisterOp):
     RUNTIME_ERROR: Final = "RuntimeError"
     NAME_ERROR: Final = "NameError"
     ZERO_DIVISION_ERROR: Final = "ZeroDivisionError"
+    INDEX_ERROR: Final = "IndexError"
 
     def __init__(self, class_name: str, value: str | Value | None, line: int) -> None:
         super().__init__(line)
@@ -1189,7 +1272,7 @@ class RaiseStandardError(RegisterOp):
 
 
 # True steals all arguments, False steals none, a list steals those in matching positions
-StealsDescription = Union[bool, list[bool]]
+StealsDescription = bool | list[bool]
 
 
 @final
@@ -1213,6 +1296,8 @@ class CallC(RegisterOp):
         var_arg_idx: int = -1,
         *,
         is_pure: bool = False,
+        returns_null: bool = False,
+        dependencies: list[Dependency] | None = None,
     ) -> None:
         self.error_kind = error_kind
         super().__init__(line)
@@ -1227,7 +1312,13 @@ class CallC(RegisterOp):
         # and all the arguments are immutable. Pure functions support
         # additional optimizations. Pure functions never fail.
         self.is_pure = is_pure
-        if is_pure:
+        # The function might return a null value that does not indicate
+        # an error.
+        self.returns_null = returns_null
+        # Dependencies (such as capsules) that must be imported and initialized before
+        # calling this function (used for C functions exported from librt).
+        self.dependencies = dependencies
+        if is_pure or returns_null:
             assert error_kind == ERR_NEVER
 
     def sources(self) -> list[Value]:
@@ -1352,6 +1443,20 @@ class IntOp(RegisterOp):
     compatible representations. Fixed-width integers, short_int_rprimitive,
     bool_rprimitive and bit_rprimitive are supported.
 
+    Addition, subtraction, multiplication and left shift wrap around on
+    overflow (two's complement), unlike in C, where signed overflow is
+    undefined behavior. If the operation can't overflow, set no_overflow to
+    generate a plain C operation, which C compilers may be able to optimize
+    better. Only addition, subtraction and multiplication support no_overflow.
+
+    For fixed-width native int types, shifts are defined for all operand
+    values, unlike in C. The shift count is treated as unsigned, so a count
+    that is negative or at least the bit width of the type gives 0, or -1 for
+    a right shift of a negative value (like NumPy).
+
+    Division and modulus follow C semantics: the caller must ensure that the
+    divisor isn't zero and that there is no signed overflow (MIN / -1).
+
     For tagged (arbitrary-precision) integer ops look at mypyc.primitives.int_ops.
     """
 
@@ -1384,12 +1489,23 @@ class IntOp(RegisterOp):
         RIGHT_SHIFT: ">>",
     }
 
-    def __init__(self, type: RType, lhs: Value, rhs: Value, op: int, line: int = -1) -> None:
+    def __init__(
+        self,
+        type: RType,
+        lhs: Value,
+        rhs: Value,
+        op: int,
+        line: int = -1,
+        *,
+        no_overflow: bool = False,
+    ) -> None:
         super().__init__(line)
         self.type = type
         self.lhs = lhs
         self.rhs = rhs
         self.op = op
+        # If true, the operation is known to not overflow (only for ADD, SUB and MUL)
+        self.no_overflow = no_overflow
 
     def sources(self) -> list[Value]:
         return [self.lhs, self.rhs]
@@ -1499,7 +1615,7 @@ class FloatOp(RegisterOp):
         return [self.lhs, self.rhs]
 
     def set_sources(self, new: list[Value]) -> None:
-        (self.lhs, self.rhs) = new
+        self.lhs, self.rhs = new
 
     def accept(self, visitor: OpVisitor[T]) -> T:
         return visitor.visit_float_op(self)
@@ -1557,7 +1673,7 @@ class FloatComparisonOp(RegisterOp):
         return [self.lhs, self.rhs]
 
     def set_sources(self, new: list[Value]) -> None:
-        (self.lhs, self.rhs) = new
+        self.lhs, self.rhs = new
 
     def accept(self, visitor: OpVisitor[T]) -> T:
         return visitor.visit_float_comparison_op(self)
@@ -1630,8 +1746,35 @@ class SetMem(Op):
 
 
 @final
+class GetElement(RegisterOp):
+    """Get the value of a struct element from a struct value."""
+
+    error_kind = ERR_NEVER
+    is_borrowed = True
+
+    def __init__(self, src: Value, field: str, line: int = -1) -> None:
+        super().__init__(line)
+        assert isinstance(src.type, (RStruct, RVec))
+        self.type = src.type.field_type(field)
+        self.src = src
+        self.src_type = src.type
+        self.field = field
+
+    def sources(self) -> list[Value]:
+        return [self.src]
+
+    def set_sources(self, new: list[Value]) -> None:
+        (self.src,) = new
+
+    def accept(self, visitor: OpVisitor[T]) -> T:
+        return visitor.visit_get_element(self)
+
+
+@final
 class GetElementPtr(RegisterOp):
-    """Get the address of a struct element.
+    """Get the address of a struct element from a pointer to a struct.
+
+    If you have a struct value, use GetElement instead.
 
     Note that you may need to use KeepAlive to avoid the struct
     being freed, if it's reference counted, such as PyObject *.
@@ -1641,6 +1784,7 @@ class GetElementPtr(RegisterOp):
 
     def __init__(self, src: Value, src_type: RType, field: str, line: int = -1) -> None:
         super().__init__(line)
+        assert not isinstance(src.type, (RStruct, RVec))
         self.type = pointer_rprimitive
         self.src = src
         self.src_type = src_type
@@ -1670,17 +1814,17 @@ class SetElement(RegisterOp):
 
     def __init__(self, src: Value, field: str, item: Value, line: int = -1) -> None:
         super().__init__(line)
-        assert isinstance(src.type, RStruct), src.type
+        assert isinstance(src.type, (RStruct, RVec)), src.type
         self.type = src.type
         self.src = src
         self.item = item
         self.field = field
 
     def sources(self) -> list[Value]:
-        return [self.src]
+        return [self.src, self.item]
 
     def set_sources(self, new: list[Value]) -> None:
-        (self.src,) = new
+        self.src, self.item = new
 
     def stolen(self) -> list[Value]:
         return [self.src]
@@ -1697,13 +1841,16 @@ class LoadAddress(RegisterOp):
       type: Type of the loaded address(e.g. ptr/object_ptr)
       src: Source value (str for globals like 'PyList_Type',
            Register for temporary values or locals, LoadStatic
-           for statics.)
+           for statics, FuncDecl for the wrapper function of a
+           native function.)
     """
 
     error_kind = ERR_NEVER
     is_borrowed = True
 
-    def __init__(self, type: RType, src: str | Register | LoadStatic, line: int = -1) -> None:
+    def __init__(
+        self, type: RType, src: str | Register | LoadStatic | FuncDecl, line: int = -1
+    ) -> None:
         super().__init__(line)
         self.type = type
         self.src = src
@@ -1752,7 +1899,8 @@ class KeepAlive(RegisterOp):
 
     error_kind = ERR_NEVER
 
-    def __init__(self, src: list[Value], *, steal: bool = False) -> None:
+    def __init__(self, src: list[Value], line: int = -1, *, steal: bool = False) -> None:
+        super().__init__(line)
         assert src
         self.src = src
         self.steal = steal
@@ -1955,6 +2103,10 @@ class OpVisitor(Generic[T]):
 
     @abstractmethod
     def visit_set_mem(self, op: SetMem) -> T:
+        raise NotImplementedError
+
+    @abstractmethod
+    def visit_get_element(self, op: GetElement) -> T:
         raise NotImplementedError
 
     @abstractmethod

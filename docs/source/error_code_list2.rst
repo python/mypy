@@ -32,7 +32,7 @@ Example:
 
     # mypy: disallow-any-generics
 
-    # Error: Missing type parameters for generic type "list"  [type-arg]
+    # Error: Missing type arguments for generic type "list"  [type-arg]
     def remove_dups(items: list) -> list:
         ...
 
@@ -145,6 +145,29 @@ literal:
     def is_magic(x: bytes) -> bool:
         return x == b'magic'  # OK
 
+:option:`--strict-equality <mypy --strict-equality>` does not include comparisons with
+``None``:
+
+.. code-block:: python
+
+    # mypy: strict-equality
+
+    def is_none(x: str) -> bool:
+        return x is None  # OK
+
+If you want such checks, you must also activate
+:option:`--strict-equality-for-none <mypy --strict-equality-for-none>` (we might merge
+these two options later).
+
+.. code-block:: python
+
+    # mypy: strict-equality strict-equality-for-none
+
+    def is_none(x: str) -> bool:
+        # Error: Non-overlapping identity check
+        #        (left operand type: "str", right operand type: "None")
+        return x is None
+
 .. _code-no-untyped-call:
 
 Check that no untyped functions are called [no-untyped-call]
@@ -172,8 +195,8 @@ Check that function does not return Any value [no-any-return]
 -------------------------------------------------------------
 
 If you use :option:`--warn-return-any <mypy --warn-return-any>`, mypy generates an error if you return a
-value with an ``Any`` type in a function that is annotated to return a
-non-``Any`` value.
+value with a plain ``Any`` type in a function that is annotated to return a
+non-``Any`` value. You can use this to enforce better boundaries around unsafe/dynamic code
 
 Example:
 
@@ -184,9 +207,15 @@ Example:
     def fields(s):
          return s.split(',')
 
-    def first_field(x: str) -> str:
-        # Error: Returning Any from function declared to return "str"  [no-any-return]
-        return fields(x)[0]
+    def reversed_fields_bad(x: str) -> list[str]:
+        # Error: Returning Any from function declared to return "list[str]"  [no-any-return]
+        return fields(x)[::-1]
+
+    def reversed_fields_ok(x: str) -> list[str]:
+        x_fields = fields(x)
+        assert isinstance(x_fields, list)
+        # OK, we can at least guarantee return is list[Any]
+        return x_fields[::-1]
 
 .. _code-no-any-unimported:
 
@@ -527,7 +556,7 @@ Example:
 Check that overrides of mutable attributes are safe [mutable-override]
 ----------------------------------------------------------------------
 
-`mutable-override` will enable the check for unsafe overrides of mutable attributes.
+``mutable-override`` will enable the check for unsafe overrides of mutable attributes.
 For historical reasons, and because this is a relatively common pattern in Python,
 this check is not enabled by default. The example below is unsafe, and will be
 flagged when this error code is enabled:
@@ -653,3 +682,26 @@ Example:
                 print("red")
             case _:
                 print("other")
+
+.. _code-untyped-decorator:
+
+Error if an untyped decorator makes a typed function effectively untyped [untyped-decorator]
+--------------------------------------------------------------------------------------------
+
+If enabled with :option:`--disallow-untyped-decorators <mypy --disallow-untyped-decorators>`
+mypy generates an error if a typed function is wrapped by an untyped decorator
+(as this would effectively remove the benefits of typing the function).
+
+Example:
+
+.. code-block:: python
+
+        def printing_decorator(func):
+            def wrapper(*args, **kwds):
+                print("Calling", func)
+                return func(*args, **kwds)
+            return wrapper
+        # A decorated function.
+        @printing_decorator  # E: Untyped decorator makes function "add_forty_two" untyped  [untyped-decorator]
+        def add_forty_two(value: int) -> int:
+            return value + 42

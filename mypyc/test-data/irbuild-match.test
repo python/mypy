@@ -48,13 +48,17 @@ def f():
     r8, r9 :: object
 L0:
     r0 = int_eq 246, 246
-    if r0 goto L3 else goto L1 :: bool
+    if r0 goto L1 else goto L2 :: bool
 L1:
-    r1 = int_eq 246, 912
-    if r1 goto L3 else goto L2 :: bool
+    goto L5
 L2:
-    goto L4
+    r1 = int_eq 246, 912
+    if r1 goto L3 else goto L4 :: bool
 L3:
+    goto L5
+L4:
+    goto L6
+L5:
     r2 = 'matched'
     r3 = builtins :: module
     r4 = 'print'
@@ -63,9 +67,9 @@ L3:
     r7 = load_address r6
     r8 = PyObject_Vectorcall(r5, r7, 1, 0)
     keep_alive r2
-    goto L5
-L4:
-L5:
+    goto L7
+L6:
+L7:
     r9 = box(None, 1)
     return r9
 
@@ -86,19 +90,27 @@ def f():
     r10, r11 :: object
 L0:
     r0 = int_eq 2, 2
-    if r0 goto L5 else goto L1 :: bool
+    if r0 goto L1 else goto L2 :: bool
 L1:
-    r1 = int_eq 2, 4
-    if r1 goto L5 else goto L2 :: bool
+    goto L9
 L2:
-    r2 = int_eq 2, 6
-    if r2 goto L5 else goto L3 :: bool
+    r1 = int_eq 2, 4
+    if r1 goto L3 else goto L4 :: bool
 L3:
-    r3 = int_eq 2, 8
-    if r3 goto L5 else goto L4 :: bool
+    goto L9
 L4:
-    goto L6
+    r2 = int_eq 2, 6
+    if r2 goto L5 else goto L6 :: bool
 L5:
+    goto L9
+L6:
+    r3 = int_eq 2, 8
+    if r3 goto L7 else goto L8 :: bool
+L7:
+    goto L9
+L8:
+    goto L10
+L9:
     r4 = 'matched'
     r5 = builtins :: module
     r6 = 'print'
@@ -107,9 +119,9 @@ L5:
     r9 = load_address r8
     r10 = PyObject_Vectorcall(r7, r9, 1, 0)
     keep_alive r4
-    goto L7
-L6:
-L7:
+    goto L11
+L10:
+L11:
     r11 = box(None, 1)
     return r11
 
@@ -280,16 +292,20 @@ L1:
     r6 = load_address r5
     r7 = PyObject_Vectorcall(r4, r6, 1, 0)
     keep_alive r1
-    goto L9
+    goto L11
 L2:
     r8 = int_eq 246, 4
-    if r8 goto L5 else goto L3 :: bool
+    if r8 goto L3 else goto L4 :: bool
 L3:
-    r9 = int_eq 246, 6
-    if r9 goto L5 else goto L4 :: bool
+    goto L7
 L4:
-    goto L6
+    r9 = int_eq 246, 6
+    if r9 goto L5 else goto L6 :: bool
 L5:
+    goto L7
+L6:
+    goto L8
+L7:
     r10 = 'here 2 | 3'
     r11 = builtins :: module
     r12 = 'print'
@@ -298,11 +314,11 @@ L5:
     r15 = load_address r14
     r16 = PyObject_Vectorcall(r13, r15, 1, 0)
     keep_alive r10
-    goto L9
-L6:
+    goto L11
+L8:
     r17 = int_eq 246, 246
-    if r17 goto L7 else goto L8 :: bool
-L7:
+    if r17 goto L9 else goto L10 :: bool
+L9:
     r18 = 'here 123'
     r19 = builtins :: module
     r20 = 'print'
@@ -311,9 +327,9 @@ L7:
     r23 = load_address r22
     r24 = PyObject_Vectorcall(r21, r23, 1, 0)
     keep_alive r18
-    goto L9
-L8:
-L9:
+    goto L11
+L10:
+L11:
     r25 = box(None, 1)
     return r25
 
@@ -456,15 +472,19 @@ def f():
     r10, r11 :: object
 L0:
     r0 = int_eq 2, 2
-    if r0 goto L3 else goto L1 :: bool
+    if r0 goto L1 else goto L2 :: bool
 L1:
+    goto L5
+L2:
     r1 = load_address PyLong_Type
     r2 = object 1
     r3 = CPy_TypeCheck(r2, r1)
-    if r3 goto L3 else goto L2 :: bool
-L2:
-    goto L4
+    if r3 goto L3 else goto L4 :: bool
 L3:
+    goto L5
+L4:
+    goto L6
+L5:
     r4 = 'matched'
     r5 = builtins :: module
     r6 = 'print'
@@ -473,9 +493,9 @@ L3:
     r9 = load_address r8
     r10 = PyObject_Vectorcall(r7, r9, 1, 0)
     keep_alive r4
-    goto L5
-L4:
-L5:
+    goto L7
+L6:
+L7:
     r11 = box(None, 1)
     return r11
 
@@ -495,10 +515,11 @@ def f():
     r7, r8 :: object
 L0:
     r0 = int_eq 246, 246
+    if r0 goto L1 else goto L3 :: bool
+L1:
     r1 = object 123
     x = r1
-    if r0 goto L1 else goto L2 :: bool
-L1:
+L2:
     r2 = builtins :: module
     r3 = 'print'
     r4 = CPyObject_GetAttr(r2, r3)
@@ -506,9 +527,9 @@ L1:
     r6 = load_address r5
     r7 = PyObject_Vectorcall(r4, r6, 1, 0)
     keep_alive x
-    goto L3
-L2:
+    goto L4
 L3:
+L4:
     r8 = box(None, 1)
     return r8
 
@@ -519,40 +540,41 @@ def f():
             print(x)
 [out]
 def f():
-    r0 :: bit
-    r1, x :: object
-    r2 :: bit
-    r3, r4 :: object
-    r5 :: str
-    r6 :: object
-    r7 :: object[1]
-    r8 :: object_ptr
-    r9, r10 :: object
+    r0, r1 :: bit
+    r2, x, r3 :: object
+    r4 :: str
+    r5 :: object
+    r6 :: object[1]
+    r7 :: object_ptr
+    r8, r9 :: object
 L0:
     r0 = int_eq 2, 2
-    r1 = object 1
-    x = r1
-    if r0 goto L3 else goto L1 :: bool
+    if r0 goto L1 else goto L2 :: bool
 L1:
-    r2 = int_eq 2, 4
-    r3 = object 2
-    x = r3
-    if r2 goto L3 else goto L2 :: bool
+    goto L5
 L2:
-    goto L4
+    r1 = int_eq 2, 4
+    if r1 goto L3 else goto L4 :: bool
 L3:
-    r4 = builtins :: module
-    r5 = 'print'
-    r6 = CPyObject_GetAttr(r4, r5)
-    r7 = [x]
-    r8 = load_address r7
-    r9 = PyObject_Vectorcall(r6, r8, 1, 0)
-    keep_alive x
     goto L5
 L4:
+    goto L7
 L5:
-    r10 = box(None, 1)
-    return r10
+    r2 = object 1
+    x = r2
+L6:
+    r3 = builtins :: module
+    r4 = 'print'
+    r5 = CPyObject_GetAttr(r3, r4)
+    r6 = [x]
+    r7 = load_address r6
+    r8 = PyObject_Vectorcall(r5, r7, 1, 0)
+    keep_alive x
+    goto L8
+L7:
+L8:
+    r9 = box(None, 1)
+    return r9
 
 [case testMatchAsPatternOnClassPattern_python3_10]
 def f():
@@ -563,10 +585,9 @@ def f():
 def f():
     r0, r1 :: object
     r2 :: bool
-    i :: int
-    r3 :: object
-    r4 :: str
-    r5, r6 :: object
+    r3, i, r4 :: object
+    r5 :: str
+    r6 :: object
     r7 :: object[1]
     r8 :: object_ptr
     r9, r10 :: object
@@ -576,21 +597,22 @@ L0:
     r2 = CPy_TypeCheck(r1, r0)
     if r2 goto L1 else goto L3 :: bool
 L1:
-    i = 246
+    r3 = object 123
+    i = r3
 L2:
-    r3 = builtins :: module
-    r4 = 'print'
-    r5 = CPyObject_GetAttr(r3, r4)
-    r6 = box(int, i)
-    r7 = [r6]
+    r4 = builtins :: module
+    r5 = 'print'
+    r6 = CPyObject_GetAttr(r4, r5)
+    r7 = [i]
     r8 = load_address r7
-    r9 = PyObject_Vectorcall(r5, r8, 1, 0)
-    keep_alive r6
+    r9 = PyObject_Vectorcall(r6, r8, 1, 0)
+    keep_alive i
     goto L4
 L3:
 L4:
     r10 = box(None, 1)
     return r10
+
 [case testMatchClassPatternWithPositionalArgs_python3_10]
 class Position:
     __match_args__ = ("x", "y", "z")
@@ -599,7 +621,7 @@ class Position:
     y: int
     z: int
 
-def f(x):
+def f(x) -> None:
     match x:
         case Position(1, 2, 3):
             print("matched")
@@ -641,7 +663,7 @@ def f(x):
     r28 :: object
     r29 :: object[1]
     r30 :: object_ptr
-    r31, r32 :: object
+    r31 :: object
 L0:
     r0 = __main__.Position :: type
     r1 = PyObject_IsInstance(x, r0)
@@ -687,8 +709,8 @@ L4:
     goto L6
 L5:
 L6:
-    r32 = box(None, 1)
-    return r32
+    return 1
+
 [case testMatchClassPatternWithKeywordPatterns_python3_10]
 class Position:
     x: int
@@ -809,7 +831,7 @@ L0:
     r1 = PyObject_IsInstance(x, r0)
     r2 = r1 >= 0 :: signed
     r3 = truncate r1: i32 to builtins.bool
-    if r3 goto L1 else goto L5 :: bool
+    if r3 goto L1 else goto L7 :: bool
 L1:
     r4 = 'num'
     r5 = CPyObject_GetAttr(x, r4)
@@ -818,17 +840,21 @@ L1:
     r8 = PyObject_IsTrue(r7)
     r9 = r8 >= 0 :: signed
     r10 = truncate r8: i32 to builtins.bool
-    if r10 goto L4 else goto L2 :: bool
+    if r10 goto L2 else goto L3 :: bool
 L2:
+    goto L6
+L3:
     r11 = object 2
     r12 = PyObject_RichCompare(r5, r11, 2)
     r13 = PyObject_IsTrue(r12)
     r14 = r13 >= 0 :: signed
     r15 = truncate r13: i32 to builtins.bool
-    if r15 goto L4 else goto L3 :: bool
-L3:
-    goto L5
+    if r15 goto L4 else goto L5 :: bool
 L4:
+    goto L6
+L5:
+    goto L7
+L6:
     r16 = 'matched'
     r17 = builtins :: module
     r18 = 'print'
@@ -837,18 +863,19 @@ L4:
     r21 = load_address r20
     r22 = PyObject_Vectorcall(r19, r21, 1, 0)
     keep_alive r16
-    goto L6
-L5:
-L6:
+    goto L8
+L7:
+L8:
     r23 = box(None, 1)
     return r23
+
 [case testAsPatternDoesntBleedIntoSubPatterns_python3_10]
 class C:
     __match_args__ = ("a", "b")
     a: int
     b: int
 
-def f(x):
+def f(x) -> None:
     match x:
         case C(1, 2) as y:
             print("matched")
@@ -868,24 +895,24 @@ def f(x):
     r1 :: i32
     r2 :: bit
     r3 :: bool
-    r4, y :: __main__.C
-    r5 :: str
-    r6, r7, r8 :: object
-    r9 :: i32
-    r10 :: bit
-    r11 :: bool
-    r12 :: str
-    r13, r14, r15 :: object
-    r16 :: i32
-    r17 :: bit
-    r18 :: bool
+    r4 :: str
+    r5, r6, r7 :: object
+    r8 :: i32
+    r9 :: bit
+    r10 :: bool
+    r11 :: str
+    r12, r13, r14 :: object
+    r15 :: i32
+    r16 :: bit
+    r17 :: bool
+    r18, y :: __main__.C
     r19 :: str
     r20 :: object
     r21 :: str
     r22 :: object
     r23 :: object[1]
     r24 :: object_ptr
-    r25, r26 :: object
+    r25 :: object
 L0:
     r0 = __main__.C :: type
     r1 = PyObject_IsInstance(x, r0)
@@ -893,26 +920,26 @@ L0:
     r3 = truncate r1: i32 to builtins.bool
     if r3 goto L1 else goto L5 :: bool
 L1:
-    r4 = cast(__main__.C, x)
-    y = r4
+    r4 = 'a'
+    r5 = CPyObject_GetAttr(x, r4)
+    r6 = object 1
+    r7 = PyObject_RichCompare(r5, r6, 2)
+    r8 = PyObject_IsTrue(r7)
+    r9 = r8 >= 0 :: signed
+    r10 = truncate r8: i32 to builtins.bool
+    if r10 goto L2 else goto L5 :: bool
 L2:
-    r5 = 'a'
-    r6 = CPyObject_GetAttr(x, r5)
-    r7 = object 1
-    r8 = PyObject_RichCompare(r6, r7, 2)
-    r9 = PyObject_IsTrue(r8)
-    r10 = r9 >= 0 :: signed
-    r11 = truncate r9: i32 to builtins.bool
-    if r11 goto L3 else goto L5 :: bool
+    r11 = 'b'
+    r12 = CPyObject_GetAttr(x, r11)
+    r13 = object 2
+    r14 = PyObject_RichCompare(r12, r13, 2)
+    r15 = PyObject_IsTrue(r14)
+    r16 = r15 >= 0 :: signed
+    r17 = truncate r15: i32 to builtins.bool
+    if r17 goto L3 else goto L5 :: bool
 L3:
-    r12 = 'b'
-    r13 = CPyObject_GetAttr(x, r12)
-    r14 = object 2
-    r15 = PyObject_RichCompare(r13, r14, 2)
-    r16 = PyObject_IsTrue(r15)
-    r17 = r16 >= 0 :: signed
-    r18 = truncate r16: i32 to builtins.bool
-    if r18 goto L4 else goto L5 :: bool
+    r18 = cast(__main__.C, x)
+    y = r18
 L4:
     r19 = 'matched'
     r20 = builtins :: module
@@ -925,8 +952,8 @@ L4:
     goto L6
 L5:
 L6:
-    r26 = box(None, 1)
-    return r26
+    return 1
+
 [case testMatchClassPatternPositionalCapture_python3_10]
 class C:
     __match_args__ = ("x",)
@@ -953,15 +980,14 @@ def f(x):
     r2 :: bit
     r3 :: bool
     r4 :: str
-    r5 :: object
-    r6, num :: int
-    r7 :: str
-    r8 :: object
-    r9 :: str
-    r10 :: object
-    r11 :: object[1]
-    r12 :: object_ptr
-    r13, r14 :: object
+    r5, num :: object
+    r6 :: str
+    r7 :: object
+    r8 :: str
+    r9 :: object
+    r10 :: object[1]
+    r11 :: object_ptr
+    r12, r13 :: object
 L0:
     r0 = __main__.C :: type
     r1 = PyObject_IsInstance(x, r0)
@@ -971,22 +997,22 @@ L0:
 L1:
     r4 = 'x'
     r5 = CPyObject_GetAttr(x, r4)
-    r6 = unbox(int, r5)
-    num = r6
+    num = r5
 L2:
-    r7 = 'matched'
-    r8 = builtins :: module
-    r9 = 'print'
-    r10 = CPyObject_GetAttr(r8, r9)
-    r11 = [r7]
-    r12 = load_address r11
-    r13 = PyObject_Vectorcall(r10, r12, 1, 0)
-    keep_alive r7
+    r6 = 'matched'
+    r7 = builtins :: module
+    r8 = 'print'
+    r9 = CPyObject_GetAttr(r7, r8)
+    r10 = [r6]
+    r11 = load_address r10
+    r12 = PyObject_Vectorcall(r9, r11, 1, 0)
+    keep_alive r6
     goto L4
 L3:
 L4:
-    r14 = box(None, 1)
-    return r14
+    r13 = box(None, 1)
+    return r13
+
 [case testMatchMappingEmpty_python3_10]
 def f(x):
     match x:
@@ -1022,7 +1048,7 @@ L2:
 L3:
     r9 = box(None, 1)
     return r9
-[case testMatchMappingPatternWithKeys_python3_10]
+[case testMatchMappingPatternWithKeys_python3_10_64bit]
 def f(x):
     match x:
         case {"key": "value"}:
@@ -1033,52 +1059,59 @@ def f(x):
     r0 :: i32
     r1 :: bit
     r2 :: str
-    r3 :: i32
-    r4 :: bit
-    r5 :: object
-    r6 :: str
+    r3 :: object
+    r4 :: str
+    r5 :: object[3]
+    r6 :: object_ptr
     r7 :: object
-    r8 :: i32
-    r9 :: bit
-    r10 :: bool
-    r11 :: str
-    r12 :: object
-    r13 :: str
-    r14 :: object
-    r15 :: object[1]
-    r16 :: object_ptr
-    r17, r18 :: object
+    r8 :: bit
+    r9 :: str
+    r10 :: object
+    r11 :: i32
+    r12 :: bit
+    r13 :: bool
+    r14 :: str
+    r15 :: object
+    r16 :: str
+    r17 :: object
+    r18 :: object[1]
+    r19 :: object_ptr
+    r20, r21 :: object
 L0:
     r0 = CPyMapping_Check(x)
     r1 = r0 != 0
     if r1 goto L1 else goto L4 :: bool
 L1:
     r2 = 'key'
-    r3 = PyMapping_HasKey(x, r2)
-    r4 = r3 != 0
-    if r4 goto L2 else goto L4 :: bool
+    r3 = load_address _CPy_ExcDummyStruct
+    r4 = 'get'
+    r5 = [x, r2, r3]
+    r6 = load_address r5
+    r7 = PyObject_VectorcallMethod(r4, r6, 9223372036854775811, 0)
+    keep_alive x, r2, r3
+    r8 = r7 != r3
+    if r8 goto L2 else goto L4 :: bool
 L2:
-    r5 = PyObject_GetItem(x, r2)
-    r6 = 'value'
-    r7 = PyObject_RichCompare(r5, r6, 2)
-    r8 = PyObject_IsTrue(r7)
-    r9 = r8 >= 0 :: signed
-    r10 = truncate r8: i32 to builtins.bool
-    if r10 goto L3 else goto L4 :: bool
+    r9 = 'value'
+    r10 = PyObject_RichCompare(r7, r9, 2)
+    r11 = PyObject_IsTrue(r10)
+    r12 = r11 >= 0 :: signed
+    r13 = truncate r11: i32 to builtins.bool
+    if r13 goto L3 else goto L4 :: bool
 L3:
-    r11 = 'matched'
-    r12 = builtins :: module
-    r13 = 'print'
-    r14 = CPyObject_GetAttr(r12, r13)
-    r15 = [r11]
-    r16 = load_address r15
-    r17 = PyObject_Vectorcall(r14, r16, 1, 0)
-    keep_alive r11
+    r14 = 'matched'
+    r15 = builtins :: module
+    r16 = 'print'
+    r17 = CPyObject_GetAttr(r15, r16)
+    r18 = [r14]
+    r19 = load_address r18
+    r20 = PyObject_Vectorcall(r17, r19, 1, 0)
+    keep_alive r14
     goto L5
 L4:
 L5:
-    r18 = box(None, 1)
-    return r18
+    r21 = box(None, 1)
+    return r21
 [case testMatchMappingPatternWithRest_python3_10]
 def f(x):
     match x:
@@ -1118,7 +1151,7 @@ L3:
 L4:
     r10 = box(None, 1)
     return r10
-[case testMatchMappingPatternWithRestPopKeys_python3_10]
+[case testMatchMappingPatternWithRestPopKeys_python3_10_64bit]
 def f(x):
     match x:
         case {"key": "value", **rest}:
@@ -1129,60 +1162,67 @@ def f(x):
     r0 :: i32
     r1 :: bit
     r2 :: str
-    r3 :: i32
-    r4 :: bit
-    r5 :: object
-    r6 :: str
+    r3 :: object
+    r4 :: str
+    r5 :: object[3]
+    r6 :: object_ptr
     r7 :: object
-    r8 :: i32
-    r9 :: bit
-    r10 :: bool
-    r11, rest :: dict
-    r12 :: i32
-    r13 :: bit
-    r14 :: str
-    r15 :: object
-    r16 :: str
-    r17 :: object
-    r18 :: object[1]
-    r19 :: object_ptr
-    r20, r21 :: object
+    r8 :: bit
+    r9 :: str
+    r10 :: object
+    r11 :: i32
+    r12 :: bit
+    r13 :: bool
+    r14, rest :: dict
+    r15 :: i32
+    r16 :: bit
+    r17 :: str
+    r18 :: object
+    r19 :: str
+    r20 :: object
+    r21 :: object[1]
+    r22 :: object_ptr
+    r23, r24 :: object
 L0:
     r0 = CPyMapping_Check(x)
     r1 = r0 != 0
     if r1 goto L1 else goto L5 :: bool
 L1:
     r2 = 'key'
-    r3 = PyMapping_HasKey(x, r2)
-    r4 = r3 != 0
-    if r4 goto L2 else goto L5 :: bool
+    r3 = load_address _CPy_ExcDummyStruct
+    r4 = 'get'
+    r5 = [x, r2, r3]
+    r6 = load_address r5
+    r7 = PyObject_VectorcallMethod(r4, r6, 9223372036854775811, 0)
+    keep_alive x, r2, r3
+    r8 = r7 != r3
+    if r8 goto L2 else goto L5 :: bool
 L2:
-    r5 = PyObject_GetItem(x, r2)
-    r6 = 'value'
-    r7 = PyObject_RichCompare(r5, r6, 2)
-    r8 = PyObject_IsTrue(r7)
-    r9 = r8 >= 0 :: signed
-    r10 = truncate r8: i32 to builtins.bool
-    if r10 goto L3 else goto L5 :: bool
+    r9 = 'value'
+    r10 = PyObject_RichCompare(r7, r9, 2)
+    r11 = PyObject_IsTrue(r10)
+    r12 = r11 >= 0 :: signed
+    r13 = truncate r11: i32 to builtins.bool
+    if r13 goto L3 else goto L5 :: bool
 L3:
-    r11 = CPyDict_FromAny(x)
-    rest = r11
-    r12 = PyDict_DelItem(r11, r2)
-    r13 = r12 >= 0 :: signed
+    r14 = CPyDict_FromAny(x)
+    rest = r14
+    r15 = PyDict_DelItem(r14, r2)
+    r16 = r15 >= 0 :: signed
 L4:
-    r14 = 'matched'
-    r15 = builtins :: module
-    r16 = 'print'
-    r17 = CPyObject_GetAttr(r15, r16)
-    r18 = [r14]
-    r19 = load_address r18
-    r20 = PyObject_Vectorcall(r17, r19, 1, 0)
-    keep_alive r14
+    r17 = 'matched'
+    r18 = builtins :: module
+    r19 = 'print'
+    r20 = CPyObject_GetAttr(r18, r19)
+    r21 = [r17]
+    r22 = load_address r21
+    r23 = PyObject_Vectorcall(r20, r22, 1, 0)
+    keep_alive r17
     goto L6
 L5:
 L6:
-    r21 = box(None, 1)
-    return r21
+    r24 = box(None, 1)
+    return r24
 [case testMatchEmptySequencePattern_python3_10]
 def f(x):
     match x:
@@ -1601,35 +1641,35 @@ def f(x):
 def f(x):
     x, r0 :: object
     r1 :: bool
-    r2, y :: int
-    r3 :: str
-    r4 :: object
-    r5 :: str
-    r6 :: object
-    r7 :: object[1]
-    r8 :: object_ptr
-    r9, r10 :: object
+    y :: object
+    r2 :: str
+    r3 :: object
+    r4 :: str
+    r5 :: object
+    r6 :: object[1]
+    r7 :: object_ptr
+    r8, r9 :: object
 L0:
     r0 = load_address PyLong_Type
     r1 = CPy_TypeCheck(x, r0)
     if r1 goto L1 else goto L3 :: bool
 L1:
-    r2 = unbox(int, x)
-    y = r2
+    y = x
 L2:
-    r3 = 'matched'
-    r4 = builtins :: module
-    r5 = 'print'
-    r6 = CPyObject_GetAttr(r4, r5)
-    r7 = [r3]
-    r8 = load_address r7
-    r9 = PyObject_Vectorcall(r6, r8, 1, 0)
-    keep_alive r3
+    r2 = 'matched'
+    r3 = builtins :: module
+    r4 = 'print'
+    r5 = CPyObject_GetAttr(r3, r4)
+    r6 = [r2]
+    r7 = load_address r6
+    r8 = PyObject_Vectorcall(r5, r7, 1, 0)
+    keep_alive r2
     goto L4
 L3:
 L4:
-    r10 = box(None, 1)
-    return r10
+    r9 = box(None, 1)
+    return r9
+
 [case testMatchSequenceCaptureAll_python3_10]
 def f(x):
     match x:

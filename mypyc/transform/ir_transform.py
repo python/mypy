@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Final, Optional
+from typing import Final
 
 from mypyc.ir.ops import (
     Assign,
@@ -20,6 +20,7 @@ from mypyc.ir.ops import (
     FloatNeg,
     FloatOp,
     GetAttr,
+    GetElement,
     GetElementPtr,
     Goto,
     IncRef,
@@ -52,7 +53,7 @@ from mypyc.ir.ops import (
 from mypyc.irbuild.ll_builder import LowLevelIRBuilder
 
 
-class IRTransform(OpVisitor[Optional[Value]]):
+class IRTransform(OpVisitor[Value | None]):
     """Identity transform.
 
     Subclass and override to perform changes to IR.
@@ -212,6 +213,9 @@ class IRTransform(OpVisitor[Optional[Value]]):
     def visit_set_mem(self, op: SetMem) -> Value | None:
         return self.add(op)
 
+    def visit_get_element(self, op: GetElement) -> Value | None:
+        return self.add(op)
+
     def visit_get_element_ptr(self, op: GetElementPtr) -> Value | None:
         return self.add(op)
 
@@ -355,11 +359,15 @@ class PatchVisitor(OpVisitor[None]):
         op.dest = self.fix_op(op.dest)
         op.src = self.fix_op(op.src)
 
+    def visit_get_element(self, op: GetElement) -> None:
+        op.src = self.fix_op(op.src)
+
     def visit_get_element_ptr(self, op: GetElementPtr) -> None:
         op.src = self.fix_op(op.src)
 
     def visit_set_element(self, op: SetElement) -> None:
         op.src = self.fix_op(op.src)
+        op.item = self.fix_op(op.item)
 
     def visit_load_address(self, op: LoadAddress) -> None:
         if isinstance(op.src, LoadStatic):

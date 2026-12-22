@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from typing import Any, Final, Union
+from typing import Any, Final
 
 from mypyc.common import short_name
-from mypyc.ir.func_ir import FuncIR, all_values_full
+from mypyc.ir.func_ir import FuncDecl, FuncIR, all_values_full
 from mypyc.ir.module_ir import ModuleIRs
 from mypyc.ir.ops import (
     ERR_NEVER,
@@ -29,6 +29,7 @@ from mypyc.ir.ops import (
     FloatNeg,
     FloatOp,
     GetAttr,
+    GetElement,
     GetElementPtr,
     Goto,
     IncRef,
@@ -63,7 +64,7 @@ from mypyc.ir.ops import (
 )
 from mypyc.ir.rtypes import RType, is_bool_rprimitive, is_int_rprimitive
 
-ErrorSource = Union[BasicBlock, Op]
+ErrorSource = BasicBlock | Op
 
 
 class IRPrettyPrintVisitor(OpVisitor[str]):
@@ -196,7 +197,13 @@ class IRPrettyPrintVisitor(OpVisitor[str]):
         return s
 
     def visit_cast(self, op: Cast) -> str:
-        return self.format("%r = %scast(%s, %r)", op, self.borrow_prefix(op), op.type, op.src)
+        if op.is_unchecked:
+            prefix = "unchecked "
+        else:
+            prefix = ""
+        return self.format(
+            "%r = %s%scast(%s, %r)", op, prefix, self.borrow_prefix(op), op.type, op.src
+        )
 
     def visit_box(self, op: Box) -> str:
         return self.format("%r = box(%s, %r)", op, op.src.type, op.src)
@@ -224,10 +231,15 @@ class IRPrettyPrintVisitor(OpVisitor[str]):
 
     def visit_primitive_op(self, op: PrimitiveOp) -> str:
         args_str = ", ".join(self.format("%r", arg) for arg in op.args)
-        if op.is_void:
-            return self.format("%s %s", op.desc.name, args_str)
+        if op.type_args:
+            joined = ", ".join(str(arg) for arg in op.type_args)
+            type_args = f"[{joined}]"
         else:
-            return self.format("%r = %s %s", op, op.desc.name, args_str)
+            type_args = ""
+        if op.is_void:
+            return self.format("%s%s %s", op.desc.name, type_args, args_str)
+        else:
+            return self.format("%r = %s%s %s", op, op.desc.name, type_args, args_str)
 
     def visit_truncate(self, op: Truncate) -> str:
         return self.format("%r = truncate %r: %t to %t", op, op.src, op.src_type, op.type)
@@ -244,7 +256,8 @@ class IRPrettyPrintVisitor(OpVisitor[str]):
         return self.format("%r = load_global %s :: static%s", op, op.identifier, ann)
 
     def visit_int_op(self, op: IntOp) -> str:
-        return self.format("%r = %r %s %r", op, op.lhs, IntOp.op_str[op.op], op.rhs)
+        suffix = " :: no_overflow" if op.no_overflow else ""
+        return self.format("%r = %r %s %r%s", op, op.lhs, IntOp.op_str[op.op], op.rhs, suffix)
 
     def visit_comparison_op(self, op: ComparisonOp) -> str:
         if op.op in (ComparisonOp.SLT, ComparisonOp.SGT, ComparisonOp.SLE, ComparisonOp.SGE):
@@ -274,6 +287,9 @@ class IRPrettyPrintVisitor(OpVisitor[str]):
     def visit_set_mem(self, op: SetMem) -> str:
         return self.format("set_mem %r, %r :: %t*", op.dest, op.src, op.dest_type)
 
+    def visit_get_element(self, op: GetElement) -> str:
+        return self.format("%r = %r.%s", op, op.src, op.field)
+
     def visit_get_element_ptr(self, op: GetElementPtr) -> str:
         return self.format("%r = get_element_ptr %r %s :: %t", op, op.src, op.field, op.src_type)
 
@@ -288,6 +304,8 @@ class IRPrettyPrintVisitor(OpVisitor[str]):
             if op.src.module_name is not None:
                 name = f"{op.src.module_name}.{name}"
             return self.format("%r = load_address %s :: %s", op, name, op.src.namespace)
+        elif isinstance(op.src, FuncDecl):
+            return self.format("%r = load_address %s :: wrapper", op, op.src.shortname)
         else:
             return self.format("%r = load_address %s", op, op.src)
 
@@ -408,7 +426,7 @@ def format_blocks(
         lines.append("L%d:%s" % (block.label, handler_msg))
         if block in source_to_error:
             for error in source_to_error[block]:
-                lines.append(f"  ERR: {error}")
+                lines.append(f"  ERROR: {error}")
         ops = block.ops
         if (
             isinstance(ops[-1], Goto)
@@ -417,14 +435,17 @@ def format_blocks(
             and not source_to_error.get(ops[-1], [])
         ):
             # Hide the last goto if it just goes to the next basic block,
-            # and there are no assocatiated errors with the op.
+            # and there are no associated errors with the op.
             ops = ops[:-1]
         for op in ops:
             line = "    " + op.accept(visitor)
             lines.append(line)
             if op in source_to_error:
+                first = len(lines) - 1
+                # Use emojis to highlight the error
                 for error in source_to_error[op]:
-                    lines.append(f"  ERR: {error}")
+                    lines.append(f"    \U0001f446 ERROR: {error}")
+                lines[first] = " \U0000274c " + lines[first][4:]
 
         if not isinstance(block.ops[-1], (Goto, Branch, Return, Unreachable)):
             # Each basic block needs to exit somewhere.

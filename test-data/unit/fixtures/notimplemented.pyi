@@ -1,5 +1,4 @@
 # builtins stub used in NotImplemented related cases.
-from typing import Any
 
 class object:
     def __init__(self) -> None: pass
@@ -10,9 +9,10 @@ class bool: pass
 class int: pass
 class str: pass
 class dict: pass
+class tuple: pass
+class list: pass
 
-class _NotImplementedType(Any):
-    __call__: NotImplemented  # type: ignore
-NotImplemented: _NotImplementedType
+from types import NotImplementedType
+NotImplemented: NotImplementedType
 
 class BaseException: pass

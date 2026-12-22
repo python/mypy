@@ -75,6 +75,7 @@ from mypy.nodes import (
     SymbolTable,
     TypeAlias,
     TypedDictExpr,
+    TypeFormExpr,
     TypeInfo,
     Var,
 )
@@ -291,6 +292,10 @@ class NodeReplaceVisitor(TraverserVisitor):
         super().visit_cast_expr(node)
         self.fixup_type(node.type)
 
+    def visit_type_form_expr(self, node: TypeFormExpr) -> None:
+        super().visit_type_form_expr(node)
+        self.fixup_type(node.type)
+
     def visit_assert_type_expr(self, node: AssertTypeExpr) -> None:
         super().visit_assert_type_expr(node)
         self.fixup_type(node.type)
@@ -335,6 +340,8 @@ class NodeReplaceVisitor(TraverserVisitor):
         super().visit_var(node)
 
     def visit_type_alias(self, node: TypeAlias) -> None:
+        # Updating alias target can invalidate its recursive status.
+        node._is_recursive = None
         self.fixup_type(node.target)
         for v in node.alias_tvars:
             self.fixup_type(v)
@@ -447,6 +454,12 @@ class TypeReplaceVisitor(SyntheticTypeVisitor[None]):
         # Fallback can be None for callable types that haven't been semantically analyzed.
         if typ.fallback is not None:
             typ.fallback.accept(self)
+        if typ.type_guard is not None:
+            typ.type_guard.accept(self)
+        if typ.type_is is not None:
+            typ.type_is.accept(self)
+        if typ.instance_type is not None:
+            typ.instance_type.accept(self)
         for tv in typ.variables:
             if isinstance(tv, TypeVarType):
                 tv.upper_bound.accept(self)
@@ -489,6 +502,7 @@ class TypeReplaceVisitor(SyntheticTypeVisitor[None]):
     def visit_param_spec(self, typ: ParamSpecType) -> None:
         typ.upper_bound.accept(self)
         typ.default.accept(self)
+        typ.prefix.accept(self)
 
     def visit_type_var_tuple(self, typ: TypeVarTupleType) -> None:
         typ.upper_bound.accept(self)
@@ -555,7 +569,7 @@ def replace_nodes_in_symbol_table(
                 new = replacements[node.node]
                 old = node.node
                 replace_object_state(new, old, skip_slots=_get_ignored_slots(new))
-                node.node = new
+                node._node = new
             if isinstance(node.node, (Var, TypeAlias)):
                 # Handle them here just in case these aren't exposed through the AST.
                 node.node.accept(NodeReplaceVisitor(replacements))

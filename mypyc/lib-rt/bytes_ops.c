@@ -44,27 +44,20 @@ CPyTagged CPyBytes_GetItem(PyObject *o, CPyTagged index) {
                                              : ((PyByteArrayObject *)o)->ob_bytes[n];
         return num << 1;
     } else {
-        PyErr_SetString(PyExc_OverflowError, CPYTHON_LARGE_INT_ERRMSG);
+        CPy_LargeIndexError(index, "index out of range");
         return CPY_INT_TAG;
     }
 }
 
 PyObject *CPyBytes_Concat(PyObject *a, PyObject *b) {
-    if (PyBytes_Check(a) && PyBytes_Check(b)) {
-        Py_ssize_t a_len = ((PyVarObject *)a)->ob_size;
-        Py_ssize_t b_len = ((PyVarObject *)b)->ob_size;
-        PyBytesObject *ret = (PyBytesObject *)PyBytes_FromStringAndSize(NULL, a_len + b_len);
-        if (ret != NULL) {
-            memcpy(ret->ob_sval, ((PyBytesObject *)a)->ob_sval, a_len);
-            memcpy(ret->ob_sval + a_len, ((PyBytesObject *)b)->ob_sval, b_len);
-        }
-        return (PyObject *)ret;
-    } else if (PyByteArray_Check(a)) {
-        return PyByteArray_Concat(a, b);
-    } else {
-        PyBytes_Concat(&a, b);
-        return a;
+    Py_ssize_t a_len = ((PyVarObject *)a)->ob_size;
+    Py_ssize_t b_len = ((PyVarObject *)b)->ob_size;
+    PyBytesObject *ret = (PyBytesObject *)PyBytes_FromStringAndSize(NULL, a_len + b_len);
+    if (ret != NULL) {
+        memcpy(ret->ob_sval, ((PyBytesObject *)a)->ob_sval, a_len);
+        memcpy(ret->ob_sval + a_len, ((PyBytesObject *)b)->ob_sval, b_len);
     }
+    return (PyObject *)ret;
 }
 
 static inline Py_ssize_t Clamp(Py_ssize_t a, Py_ssize_t b, Py_ssize_t c) {
@@ -72,8 +65,7 @@ static inline Py_ssize_t Clamp(Py_ssize_t a, Py_ssize_t b, Py_ssize_t c) {
 }
 
 PyObject *CPyBytes_GetSlice(PyObject *obj, CPyTagged start, CPyTagged end) {
-    if ((PyBytes_Check(obj) || PyByteArray_Check(obj))
-            && CPyTagged_CheckShort(start) && CPyTagged_CheckShort(end)) {
+    if (CPyTagged_CheckShort(start) && CPyTagged_CheckShort(end)) {
         Py_ssize_t startn = CPyTagged_ShortAsSsize_t(start);
         Py_ssize_t endn = CPyTagged_ShortAsSsize_t(end);
         Py_ssize_t len = ((PyVarObject *)obj)->ob_size;
@@ -86,27 +78,37 @@ PyObject *CPyBytes_GetSlice(PyObject *obj, CPyTagged start, CPyTagged end) {
         startn = Clamp(startn, 0, len);
         endn = Clamp(endn, 0, len);
         Py_ssize_t slice_len = endn - startn;
+        if (slice_len < 0) {
+            slice_len = 0;
+        }
         if (PyBytes_Check(obj)) {
             return PyBytes_FromStringAndSize(PyBytes_AS_STRING(obj) + startn, slice_len);
         } else {
             return PyByteArray_FromStringAndSize(PyByteArray_AS_STRING(obj) + startn, slice_len);
         }
     }
-    return CPyObject_GetSlice(obj, start, end);
+    return CPyBytes_CheckResult(CPyObject_GetSlice(obj, start, end));
 }
 
-// Like _PyBytes_Join but fallback to dynamic call if 'sep' is not bytes
-// (mostly commonly, for bytearrays)
+// An overriding method in a bytes subclass can return an arbitrary object. Check that
+// the result is bytes, since callers rely on the result type.
+PyObject *CPyBytes_CheckResult(PyObject *res) {
+    if (res != NULL && !PyBytes_Check(res)) {
+        CPy_TypeError("bytes", res);
+        Py_DECREF(res);
+        return NULL;
+    }
+    return res;
+}
+
+// Like _PyBytes_Join but fallback to dynamic call if 'sep' is not exact bytes
+// (a subclass may override join)
 PyObject *CPyBytes_Join(PyObject *sep, PyObject *iter) {
     if (PyBytes_CheckExact(sep)) {
         return PyBytes_Join(sep, iter);
     } else {
-        _Py_IDENTIFIER(join);
-        PyObject *name = _PyUnicode_FromId(&PyId_join); /* borrowed */
-        if (name == NULL) {
-            return NULL;
-        }
-        return PyObject_CallMethodOneArg(sep, name, iter);
+        return CPyBytes_CheckResult(
+            PyObject_CallMethodOneArg(sep, mypyc_interned_str.join, iter));
     }
 }
 
@@ -146,19 +148,97 @@ PyObject *CPyBytes_Build(Py_ssize_t len, ...) {
     return (PyObject *)ret;
 }
 
-
 CPyTagged CPyBytes_Ord(PyObject *obj) {
-    if (PyBytes_Check(obj)) {
-        Py_ssize_t s = PyBytes_GET_SIZE(obj);
-        if (s == 1) {
-            return (unsigned char)(PyBytes_AS_STRING(obj)[0]) << 1;
-        }
-    } else if (PyByteArray_Check(obj)) {
-        Py_ssize_t s = PyByteArray_GET_SIZE(obj);
-        if (s == 1) {
-            return (unsigned char)(PyByteArray_AS_STRING(obj)[0]) << 1;
-        }
+    Py_ssize_t s = PyBytes_GET_SIZE(obj);
+    if (s == 1) {
+        return (unsigned char)(PyBytes_AS_STRING(obj)[0]) << 1;
     }
     PyErr_SetString(PyExc_TypeError, "ord() expects a character");
     return CPY_INT_TAG;
+}
+
+PyObject *CPyBytes_Multiply(PyObject *bytes, CPyTagged count) {
+    Py_ssize_t temp_count = CPyTagged_AsSsize_t(count);
+    if (temp_count == -1 && PyErr_Occurred()) {
+        PyErr_SetString(PyExc_OverflowError, CPYTHON_LARGE_INT_ERRMSG);
+        return NULL;
+    }
+    return CPyBytes_CheckResult(PySequence_Repeat(bytes, temp_count));
+}
+
+PyObject *CPyBytes_RMultiply(CPyTagged count, PyObject *bytes) {
+    if (PyBytes_CheckExact(bytes)) {
+        return CPyBytes_Multiply(bytes, count);
+    }
+    // Use the generic operation so that __rmul__ is called on subclasses
+    PyObject *count_obj = CPyTagged_AsObject(count);
+    PyObject *res = PyNumber_Multiply(count_obj, bytes);
+    Py_DECREF(count_obj);
+    return CPyBytes_CheckResult(res);
+}
+
+int CPyBytes_Startswith(PyObject *self, PyObject *subobj) {
+    if (PyBytes_CheckExact(self) && PyBytes_CheckExact(subobj)) {
+        if (self == subobj) {
+            return 1;
+        }
+
+        Py_ssize_t subobj_len = PyBytes_GET_SIZE(subobj);
+        if (subobj_len == 0) {
+            return 1;
+        }
+
+        Py_ssize_t self_len = PyBytes_GET_SIZE(self);
+        if (subobj_len > self_len) {
+            return 0;
+        }
+
+        const char *self_buf = PyBytes_AS_STRING(self);
+        const char *subobj_buf = PyBytes_AS_STRING(subobj);
+
+        return memcmp(self_buf, subobj_buf, (size_t)subobj_len) == 0 ? 1 : 0;
+    }
+    PyObject *result = PyObject_CallMethodOneArg(self, mypyc_interned_str.startswith, subobj);
+    if (result == NULL) {
+        return 2;
+    }
+    int ret = PyObject_IsTrue(result);
+    Py_DECREF(result);
+    if (ret < 0) {
+        return 2;
+    }
+    return ret;
+}
+
+int CPyBytes_Endswith(PyObject *self, PyObject *subobj) {
+    if (PyBytes_CheckExact(self) && PyBytes_CheckExact(subobj)) {
+        if (self == subobj) {
+            return 1;
+        }
+
+        Py_ssize_t subobj_len = PyBytes_GET_SIZE(subobj);
+        if (subobj_len == 0) {
+            return 1;
+        }
+
+        Py_ssize_t self_len = PyBytes_GET_SIZE(self);
+        if (subobj_len > self_len) {
+            return 0;
+        }
+
+        const char *self_buf = PyBytes_AS_STRING(self);
+        const char *subobj_buf = PyBytes_AS_STRING(subobj);
+
+        return memcmp(self_buf + (self_len - subobj_len), subobj_buf, (size_t)subobj_len) == 0 ? 1 : 0;
+    }
+    PyObject *result = PyObject_CallMethodOneArg(self, mypyc_interned_str.endswith, subobj);
+    if (result == NULL) {
+        return 2;
+    }
+    int ret = PyObject_IsTrue(result);
+    Py_DECREF(result);
+    if (ret < 0) {
+        return 2;
+    }
+    return ret;
 }

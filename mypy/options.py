@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import os
 import pprint
 import re
 import sys
-import sysconfig
-import warnings
-from collections.abc import Mapping
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable, Final
+from typing import Any, Final
+
+from librt.internal import WriteBuffer, write_bool, write_str
 
 from mypy import defaults
+from mypy.cache import write_json
 from mypy.errorcodes import ErrorCode, error_codes
 from mypy.util import get_class_descriptors, replace_object_state
 
@@ -22,11 +24,12 @@ class BuildType:
 
 PER_MODULE_OPTIONS: Final = {
     # Please keep this list sorted
+    "allow_redefinition_old",
     "allow_redefinition",
-    "allow_redefinition_new",
     "allow_untyped_globals",
     "always_false",
     "always_true",
+    "check_unreachable",
     "check_untyped_defs",
     "debug_cache",
     "disable_error_code",
@@ -55,6 +58,7 @@ PER_MODULE_OPTIONS: Final = {
     "mypyc",
     "strict_concatenate",
     "strict_equality",
+    "strict_equality_for_none",
     "strict_optional",
     "warn_no_return",
     "warn_return_any",
@@ -67,14 +71,22 @@ OPTIONS_AFFECTING_CACHE: Final = (
     | {
         "platform",
         "bazel",
+        "native_parser",
         "old_type_inference",
         "plugins",
         "disable_bytearray_promotion",
         "disable_memoryview_promotion",
         "strict_bytes",
         "fixed_format_cache",
+        "untyped_calls_exclude",
+        "enable_incomplete_feature",
+        "install_types",
     }
 ) - {"debug_cache"}
+
+# OPTIONS_AFFECTING_CACHE without "platform", as a sorted tuple for fast iteration.
+# "platform" is handled separately in options_snapshot().
+OPTIONS_AFFECTING_CACHE_NO_PLATFORM: Final = tuple(sorted(OPTIONS_AFFECTING_CACHE - {"platform"}))
 
 # Features that are currently (or were recently) incomplete/experimental
 TYPE_VAR_TUPLE: Final = "TypeVarTuple"
@@ -82,8 +94,9 @@ UNPACK: Final = "Unpack"
 PRECISE_TUPLE_TYPES: Final = "PreciseTupleTypes"
 NEW_GENERIC_SYNTAX: Final = "NewGenericSyntax"
 INLINE_TYPEDDICT: Final = "InlineTypedDict"
+TYPE_FORM: Final = "TypeForm"
 INCOMPLETE_FEATURES: Final = frozenset((PRECISE_TUPLE_TYPES, INLINE_TYPEDDICT))
-COMPLETE_FEATURES: Final = frozenset((TYPE_VAR_TUPLE, UNPACK, NEW_GENERIC_SYNTAX))
+COMPLETE_FEATURES: Final = frozenset((TYPE_VAR_TUPLE, UNPACK, NEW_GENERIC_SYNTAX, TYPE_FORM))
 
 
 class Options:
@@ -100,11 +113,11 @@ class Options:
         # then mypy does not search for PEP 561 packages.
         self.python_executable: str | None = sys.executable
 
-        # When cross compiling to emscripten, we need to rely on MACHDEP because
-        # sys.platform is the host build platform, not emscripten.
-        MACHDEP = sysconfig.get_config_var("MACHDEP")
-        if MACHDEP == "emscripten":
-            self.platform = MACHDEP
+        # When cross compiling to emscripten, sys.platform is the host build
+        # platform, not emscripten. Pyodide sets the PYODIDE environment variable
+        # at build time, so we use it to detect the emscripten target.
+        if "PYODIDE" in os.environ:
+            self.platform = "emscripten"
         else:
             self.platform = sys.platform
 
@@ -160,6 +173,9 @@ class Options:
 
         # Disallow defining incompletely typed functions
         self.disallow_incomplete_defs = False
+
+        # Type check unreachable code
+        self.check_unreachable = False
 
         # Type check unannotated functions
         self.check_untyped_defs = False
@@ -220,18 +236,22 @@ class Options:
 
         # Allow variable to be redefined with an arbitrary type in the same block
         # and the same nesting level as the initialization
-        self.allow_redefinition = False
+        self.allow_redefinition_old = False
 
         # Allow flexible variable redefinition with an arbitrary type, in different
-        # blocks and and at different nesting levels
-        self.allow_redefinition_new = False
+        # blocks and at different nesting levels
+        self.allow_redefinition = False
 
         # Prohibit equality, identity, and container checks for non-overlapping types.
         # This makes 1 == '1', 1 in ['1'], and 1 is '1' errors.
         self.strict_equality = False
 
-        # Disable treating bytearray and memoryview as subtypes of bytes
-        self.strict_bytes = False
+        # Extend the logic of `strict_equality` to comparisons with `None`.
+        self.strict_equality_for_none = False
+
+        # If False, switch to pre-mypy-2.0 legacy behavior where bytearray and memoryview are
+        # treated as subtypes of bytes
+        self.strict_bytes = True
 
         # Deprecated, use extra_checks instead.
         self.strict_concatenate = False
@@ -268,6 +288,12 @@ class Options:
         # source hashes as often.
         self.quickstart_file: str | None = None
 
+        # A file naming, one path per line, every file that may differ from those
+        # the fine-grained cache was generated from. With --use-fine-grained-cache,
+        # every other file is trusted to match its cache metadata without being
+        # looked at, so the first build costs what changed rather than what exists.
+        self.changed_since_cache_file: str | None = None
+
         # A comma-separated list of files/directories for mypy to type check;
         # supports globbing
         self.files: list[str] | None = None
@@ -286,8 +312,9 @@ class Options:
         # Caching and incremental checking options
         self.incremental = True
         self.cache_dir = defaults.CACHE_DIR
-        self.sqlite_cache = False
-        self.fixed_format_cache = False
+        self.sqlite_cache = True
+        self.sqlite_num_shards = defaults.SQLITE_NUM_SHARDS
+        self.fixed_format_cache = True
         self.debug_cache = False
         self.skip_version_check = False
         self.skip_cache_mtime_checks = False
@@ -327,7 +354,7 @@ class Options:
         # Per-module options (raw)
         self.per_module_options: dict[str, dict[str, object]] = {}
         self._glob_options: list[tuple[str, Pattern[str]]] = []
-        self.unused_configs: set[str] = set()
+        self._unused_configs: set[str] = set()
 
         # -- development options --
         self.verbosity = 0  # More verbose messages (for troubleshooting)
@@ -353,18 +380,23 @@ class Options:
         self.test_env = False
 
         # -- experimental options --
+        self.num_workers: int = 0
         self.shadow_file: list[list[str]] | None = None
         self.show_column_numbers: bool = False
         self.show_error_end: bool = False
         self.hide_error_codes = False
         self.show_error_code_links = False
+        # This is an internal-only flag to simplify migrating test output.
+        self.reveal_verbose_types = False
         # Use soft word wrap and show trimmed source snippets with error location markers.
         self.pretty = False
         self.dump_graph = False
         self.dump_deps = False
         self.logical_deps = False
         # If True, partial types can't span a module top level and a function
-        self.local_partial_types = False
+        self.local_partial_types = True
+        # If True, use the native parser
+        self.native_parser = True
         # Some behaviors are changed when using Bazel (https://bazel.build).
         self.bazel = False
         # If True, export inferred types for all expressions as BuildResult.types
@@ -400,12 +432,12 @@ class Options:
         # Export line-level, limited, fine-grained dependency information in cache data
         # (undocumented feature).
         self.export_ref_info = False
+        # Treat special methods as being implicitly positional-only.
+        # Set to False when running stubtest.
+        self.pos_only_special_methods = True
 
-        self.disable_bytearray_promotion = False
-        self.disable_memoryview_promotion = False
-        # Deprecated, Mypy only supports Python 3.9+
-        self.force_uppercase_builtins = False
-        self.force_union_syntax = False
+        self.disable_bytearray_promotion = True
+        self.disable_memoryview_promotion = True
 
         # Sets custom output format
         self.output: str | None = None
@@ -416,21 +448,8 @@ class Options:
         # preserving manual tweaks to generated C file)
         self.mypyc_skip_c_generation = False
 
-    def use_lowercase_names(self) -> bool:
-        warnings.warn(
-            "options.use_lowercase_names() is deprecated and will be removed in a future version",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return True
-
-    def use_or_syntax(self) -> bool:
-        if self.python_version >= (3, 10):
-            return not self.force_union_syntax
-        return False
-
     def use_star_unpack(self) -> bool:
-        return self.python_version >= (3, 11)
+        return self.python_version >= (3, 11) or not self.reveal_verbose_types
 
     def snapshot(self) -> dict[str, object]:
         """Produce a comparable snapshot of this Option"""
@@ -443,22 +462,40 @@ class Options:
         d = {k: v for k, v in d.items() if not k.startswith("_")}
         return d
 
+    def to_bytes(self) -> bytes:
+        """Serialize this options object to binary data."""
+        assert self.transform_source is None, "Source transform cannot be serialized"
+        snapshot = self.snapshot()
+        # Caller will need to use process_error_codes() to re-compute these.
+        del snapshot["disabled_error_codes"]
+        del snapshot["enabled_error_codes"]
+        buf = WriteBuffer()
+        write_json(buf, snapshot)
+        return buf.getvalue()
+
     def __repr__(self) -> str:
         return f"Options({pprint.pformat(self.snapshot())})"
 
     def process_error_codes(self, *, error_callback: Callable[[str], Any]) -> None:
-        # Process `--enable-error-code` and `--disable-error-code` flags
-        disabled_codes = set(self.disable_error_code)
-        enabled_codes = set(self.enable_error_code)
+        """Process `--enable-error-code` and `--disable-error-code` flags."""
+        disabled_code_names = set(self.disable_error_code)
+        enabled_code_names = set(self.enable_error_code)
 
-        valid_error_codes = set(error_codes.keys())
+        valid_error_code_names = set(error_codes.keys())
 
-        invalid_codes = (enabled_codes | disabled_codes) - valid_error_codes
-        if invalid_codes:
-            error_callback(f"Invalid error code(s): {', '.join(sorted(invalid_codes))}")
+        invalid_code_names_here = (
+            enabled_code_names | disabled_code_names
+        ) - valid_error_code_names
+        if invalid_code_names_here:
+            error_callback(f"Invalid error code(s): {', '.join(sorted(invalid_code_names_here))}")
 
-        self.disabled_error_codes |= {error_codes[code] for code in disabled_codes}
-        self.enabled_error_codes |= {error_codes[code] for code in enabled_codes}
+        # Ignore invalid error codes.
+        self.disabled_error_codes |= {
+            error_codes[code] for code in disabled_code_names if code in error_codes
+        }
+        self.enabled_error_codes |= {
+            error_codes[code] for code in enabled_code_names if code in error_codes
+        }
 
         # Enabling an error code always overrides disabling
         self.disabled_error_codes -= self.enabled_error_codes
@@ -479,9 +516,9 @@ class Options:
             # backwards compatibility
             self.disable_bytearray_promotion = True
             self.disable_memoryview_promotion = True
-        elif self.disable_bytearray_promotion and self.disable_memoryview_promotion:
-            # forwards compatibility
-            self.strict_bytes = True
+        else:
+            self.disable_bytearray_promotion = False
+            self.disable_memoryview_promotion = False
 
     def apply_changes(self, changes: dict[str, object]) -> Options:
         # Note: effects of this method *must* be idempotent.
@@ -550,7 +587,7 @@ class Options:
         # sections as used if any real modules use them or if any
         # concrete config sections use them. This means we need to
         # track which get used while constructing.
-        self.unused_configs = set(unstructured_glob_keys)
+        self._unused_configs = set(unstructured_glob_keys)
 
         for key in wildcards + concrete:
             # Find what the options for this key would be, just based
@@ -561,7 +598,7 @@ class Options:
 
         # Add the more structured sections into unused configs, since
         # they only count as used if actually used by a real module.
-        self.unused_configs.update(structured_keys)
+        self._unused_configs.update(structured_keys)
 
     def clone_for_module(self, module: str) -> Options:
         """Create an Options object that incorporates per-module options.
@@ -575,7 +612,7 @@ class Options:
 
         # If the module just directly has a config entry, use it.
         if module in self._per_module_cache:
-            self.unused_configs.discard(module)
+            self._unused_configs.discard(module)
             return self._per_module_cache[module]
 
         # If not, search for glob paths at all the parents. So if we are looking for
@@ -588,7 +625,7 @@ class Options:
         for i in range(len(path), 0, -1):
             key = ".".join(path[:i] + ["*"])
             if key in self._per_module_cache:
-                self.unused_configs.discard(key)
+                self._unused_configs.discard(key)
                 options = self._per_module_cache[key]
                 break
 
@@ -597,7 +634,7 @@ class Options:
         if not module.endswith(".*"):
             for key, pattern in self._glob_options:
                 if pattern.match(module):
-                    self.unused_configs.discard(key)
+                    self._unused_configs.discard(key)
                     options = options.apply_changes(self.per_module_options[key])
 
         # We could update the cache to directly point to modules once
@@ -605,6 +642,9 @@ class Options:
         # slower and not faster, so we don't bother.
 
         return options
+
+    def get_unused_configs(self) -> set[str]:
+        return self._unused_configs.copy()
 
     def compile_glob(self, s: str) -> Pattern[str]:
         # Compile one of the glob patterns to a regex so that '.*' can
@@ -616,11 +656,29 @@ class Options:
             expr += re.escape("." + part) if part != "*" else r"(\..*)?"
         return re.compile(expr + "\\Z")
 
-    def select_options_affecting_cache(self) -> Mapping[str, object]:
-        result: dict[str, object] = {}
-        for opt in OPTIONS_AFFECTING_CACHE:
+    def select_options_affecting_cache(self) -> tuple[str, list[object]]:
+        """Return (platform, [values...]) for options that affect the cache.
+
+        The list contains values for OPTIONS_AFFECTING_CACHE_NO_PLATFORM
+        in sorted attribute name order. Keys are omitted since the cache
+        is invalidated when the mypy version changes, and keys are constant
+        on any specific mypy version.
+        """
+        result: list[object] = []
+        for opt in OPTIONS_AFFECTING_CACHE_NO_PLATFORM:
             val = getattr(self, opt)
             if opt in ("disabled_error_codes", "enabled_error_codes"):
                 val = sorted([code.code for code in val])
-            result[opt] = val
-        return result
+            result.append(val)
+        return self.platform, result
+
+    def dep_import_options(self) -> bytes:
+        """Return opaque bytes with options that can affect dependent modules as well.
+
+        The value can be compared for equality to detect changed options.
+        """
+        buf = WriteBuffer()
+        write_bool(buf, self.ignore_missing_imports)
+        write_str(buf, self.follow_imports)
+        write_bool(buf, self.follow_imports_for_stubs)
+        return buf.getvalue()

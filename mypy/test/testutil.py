@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from unittest import TestCase, mock
 
 from mypy.inspections import parse_location
+from mypy.main import maybe_write_junit_xml
+from mypy.messages import best_matches
+from mypy.options import Options
 from mypy.util import _generate_junit_contents, get_terminal_width
 
 
@@ -20,6 +24,19 @@ class TestGetTerminalSize(TestCase):
     def test_parse_location_windows(self) -> None:
         assert parse_location(r"C:\test.py:1:1") == (r"C:\test.py", [1, 1])
         assert parse_location(r"C:\test.py:1:1:1:1") == (r"C:\test.py", [1, 1, 1, 1])
+
+
+class TestBestMatches(TestCase):
+    def test_ranking_and_limit(self) -> None:
+        assert best_matches("tsets", ["tests"], n=1) == ["tests"]
+        options = ["nam", "names", "named", "name", "named"]
+        assert best_matches("name", options, n=3) == ["name", "named", "names"]
+
+    def test_strict_cutoff(self) -> None:
+        assert best_matches("name", ["same", "xyz", "nam"], n=3) == ["nam"]
+        # Both length bounds can yield a score of exactly 0.75.
+        assert best_matches("names", ["nam"], n=1) == []
+        assert best_matches("nam", ["names"], n=1) == []
 
 
 class TestWriteJunitXml(TestCase):
@@ -109,3 +126,15 @@ Error line 2</failure>
             platform="test-plat",
         )
         assert result == expected
+
+    def test_junit_time_is_zero_in_bazel_mode(self) -> None:
+        # Output must be reproducible under Bazel, so elapsed time is not included.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            options = Options()
+            options.bazel = True
+            options.junit_xml = os.path.join(tmpdir, "junit.xml")
+            maybe_write_junit_xml(1.23, False, [], {}, options)
+            with open(options.junit_xml) as f:
+                result = f.read()
+        assert 'time="0.000"' in result
+        assert "1.230" not in result

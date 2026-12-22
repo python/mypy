@@ -1,11 +1,11 @@
 import sys
 import threading
-from _typeshed import Unused
+from _typeshed import FloatInt, Unused
 from collections.abc import Callable, Iterable, Iterator
 from logging import Logger
 from types import GenericAlias, TracebackType
-from typing import Any, Final, Generic, NamedTuple, Protocol, TypeVar, type_check_only
-from typing_extensions import ParamSpec, Self
+from typing import Any, Final, Generic, NamedTuple, ParamSpec, Protocol, TypeVar, type_check_only
+from typing_extensions import Self
 
 FIRST_COMPLETED: Final = "FIRST_COMPLETED"
 FIRST_EXCEPTION: Final = "FIRST_EXCEPTION"
@@ -15,8 +15,7 @@ RUNNING: Final = "RUNNING"
 CANCELLED: Final = "CANCELLED"
 CANCELLED_AND_NOTIFIED: Final = "CANCELLED_AND_NOTIFIED"
 FINISHED: Final = "FINISHED"
-_FUTURE_STATES: list[str]
-_STATE_TO_DESCRIPTION_MAP: dict[str, str]
+_STATE_TO_DESCRIPTION_MAP: Final[dict[str, str]]
 LOGGER: Logger
 
 class Error(Exception): ...
@@ -45,10 +44,10 @@ class Future(Generic[_T]):
     def running(self) -> bool: ...
     def done(self) -> bool: ...
     def add_done_callback(self, fn: Callable[[Future[_T]], object]) -> None: ...
-    def result(self, timeout: float | None = None) -> _T: ...
+    def result(self, timeout: FloatInt | None = None) -> _T: ...
     def set_running_or_notify_cancel(self) -> bool: ...
     def set_result(self, result: _T) -> None: ...
-    def exception(self, timeout: float | None = None) -> BaseException | None: ...
+    def exception(self, timeout: FloatInt | None = None) -> BaseException | None: ...
     def set_exception(self, exception: BaseException | None) -> None: ...
     def __class_getitem__(cls, item: Any, /) -> GenericAlias: ...
 
@@ -59,13 +58,13 @@ class Executor:
             self,
             fn: Callable[..., _T],
             *iterables: Iterable[Any],
-            timeout: float | None = None,
+            timeout: FloatInt | None = None,
             chunksize: int = 1,
             buffersize: int | None = None,
         ) -> Iterator[_T]: ...
     else:
         def map(
-            self, fn: Callable[..., _T], *iterables: Iterable[Any], timeout: float | None = None, chunksize: int = 1
+            self, fn: Callable[..., _T], *iterables: Iterable[Any], timeout: FloatInt | None = None, chunksize: int = 1
         ) -> Iterator[_T]: ...
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None: ...
@@ -83,16 +82,16 @@ class _AsCompletedFuture(Protocol[_T_co]):
     _state: str
     _waiters: list[_Waiter]
     # Not used by as_completed, but needed to propagate the generic type
-    def result(self, timeout: float | None = None) -> _T_co: ...
+    def result(self, timeout: FloatInt | None = None) -> _T_co: ...
 
-def as_completed(fs: Iterable[_AsCompletedFuture[_T]], timeout: float | None = None) -> Iterator[Future[_T]]: ...
+def as_completed(fs: Iterable[_AsCompletedFuture[_T]], timeout: FloatInt | None = None) -> Iterator[Future[_T]]: ...
 
 class DoneAndNotDoneFutures(NamedTuple, Generic[_T]):
     done: set[Future[_T]]
     not_done: set[Future[_T]]
 
 def wait(
-    fs: Iterable[Future[_T]], timeout: float | None = None, return_when: str = "ALL_COMPLETED"
+    fs: Iterable[Future[_T]], timeout: FloatInt | None = None, return_when: str = "ALL_COMPLETED"
 ) -> DoneAndNotDoneFutures[_T]: ...
 
 class _Waiter:

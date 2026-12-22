@@ -19,19 +19,32 @@ from mypyc.ir.ops import (
 )
 from mypyc.ir.rtypes import (
     RType,
+    RTypeVar,
     bit_rprimitive,
     bool_rprimitive,
+    bytes_rprimitive,
     c_pyssize_t_rprimitive,
     float_rprimitive,
+    int8_rprimitive,
     int16_rprimitive,
     int32_rprimitive,
     int64_rprimitive,
     int_rprimitive,
     object_rprimitive,
     str_rprimitive,
+    uint32_rprimitive,
+    uint64_rprimitive,
     void_rtype,
 )
-from mypyc.primitives.registry import binary_op, custom_op, function_op, load_address_op, unary_op
+from mypyc.primitives.registry import (
+    binary_op,
+    custom_op,
+    custom_primitive_op,
+    function_op,
+    load_address_op,
+    method_op,
+    unary_op,
+)
 
 # Constructors for builtins.int and native int types have the same behavior. In
 # interpreted mode, native int types are just aliases to 'int'.
@@ -40,6 +53,10 @@ for int_name in (
     "mypy_extensions.i64",
     "mypy_extensions.i32",
     "mypy_extensions.i16",
+    "mypy_extensions.i8",
+    "mypy_extensions.u64",
+    "mypy_extensions.u32",
+    "mypy_extensions.u16",
     "mypy_extensions.u8",
 ):
     # These int constructors produce object_rprimitives that then need to be unboxed
@@ -96,6 +113,13 @@ for name in ("builtins.str", "builtins.repr"):
         error_kind=ERR_MAGIC,
         priority=3,
     )
+
+int_to_ascii_op = custom_op(
+    arg_types=[int_rprimitive],
+    return_type=bytes_rprimitive,
+    c_function_name="CPyTagged_AsciiBytes",
+    error_kind=ERR_MAGIC,
+)
 
 
 def int_binary_primitive(
@@ -182,6 +206,24 @@ def int_unary_op(name: str, c_function_name: str) -> PrimitiveDescription:
 int_neg_op = int_unary_op("-", "CPyTagged_Negate")
 int_invert_op = int_unary_op("~", "CPyTagged_Invert")
 
+# abs(int)
+function_op(
+    name="builtins.abs",
+    arg_types=[int_rprimitive],
+    return_type=int_rprimitive,
+    c_function_name="CPyTagged_Absolute",
+    error_kind=ERR_NEVER,
+)
+
+# abs(x) for fixed-width x, lowered to inline IR
+int_abs_op = custom_primitive_op(
+    name="int_abs",
+    arg_types=[RTypeVar(0)],
+    return_type=RTypeVar(0),
+    error_kind=ERR_NEVER,
+    type_params=[RTypeVar(0)],
+)
+
 
 # Primitives related to integer comparison operations:
 
@@ -246,11 +288,34 @@ int16_mod_op = custom_op(
     error_kind=ERR_MAGIC_OVERLAPPING,
 )
 
+int8_divide_op = custom_op(
+    arg_types=[int8_rprimitive, int8_rprimitive],
+    return_type=int8_rprimitive,
+    c_function_name="CPyInt8_Divide",
+    error_kind=ERR_MAGIC_OVERLAPPING,
+)
+
+int8_mod_op = custom_op(
+    arg_types=[int8_rprimitive, int8_rprimitive],
+    return_type=int8_rprimitive,
+    c_function_name="CPyInt8_Remainder",
+    error_kind=ERR_MAGIC_OVERLAPPING,
+)
+
 # Convert tagged int (as PyObject *) to i64
 int_to_int64_op = custom_op(
     arg_types=[object_rprimitive],
     return_type=int64_rprimitive,
     c_function_name="CPyLong_AsInt64",
+    error_kind=ERR_MAGIC_OVERLAPPING,
+)
+
+# Convert tagged int (as PyObject *) used as a sequence index to i64
+# (raise IndexError if it doesn't fit in Py_ssize_t, like CPython)
+int_to_index_op = custom_op(
+    arg_types=[object_rprimitive],
+    return_type=int64_rprimitive,
+    c_function_name="CPyLong_AsIndex",
     error_kind=ERR_MAGIC_OVERLAPPING,
 )
 
@@ -268,12 +333,49 @@ int64_to_int_op = custom_op(
     error_kind=ERR_MAGIC,
 )
 
+uint64_to_int_op = custom_op(
+    arg_types=[uint64_rprimitive],
+    return_type=int_rprimitive,
+    c_function_name="CPyTagged_FromUInt64",
+    error_kind=ERR_MAGIC,
+)
+
+uint32_to_int_op = custom_op(
+    arg_types=[uint32_rprimitive],
+    return_type=int_rprimitive,
+    c_function_name="CPyTagged_FromUInt32",
+    error_kind=ERR_MAGIC,
+)
+
+# Convert tagged int (as PyObject *) to u64
+int_to_uint64_op = custom_op(
+    arg_types=[object_rprimitive],
+    return_type=uint64_rprimitive,
+    c_function_name="CPyLong_AsUInt64",
+    error_kind=ERR_MAGIC_OVERLAPPING,
+)
+
+# Convert tagged int (as PyObject *) to u32
+int_to_uint32_op = custom_op(
+    arg_types=[object_rprimitive],
+    return_type=uint32_rprimitive,
+    c_function_name="CPyLong_AsUInt32",
+    error_kind=ERR_MAGIC_OVERLAPPING,
+)
+
 # Convert tagged int (as PyObject *) to i32
 int_to_int32_op = custom_op(
     arg_types=[object_rprimitive],
     return_type=int32_rprimitive,
     c_function_name="CPyLong_AsInt32",
     error_kind=ERR_MAGIC_OVERLAPPING,
+)
+
+int64_overflow = custom_op(
+    arg_types=[],
+    return_type=void_rtype,
+    c_function_name="CPyInt64_Overflow",
+    error_kind=ERR_ALWAYS,
 )
 
 int32_overflow = custom_op(
@@ -290,6 +392,31 @@ int16_overflow = custom_op(
     error_kind=ERR_ALWAYS,
 )
 
+int8_overflow = custom_op(
+    arg_types=[], return_type=void_rtype, c_function_name="CPyInt8_Overflow", error_kind=ERR_ALWAYS
+)
+
+uint32_overflow = custom_op(
+    arg_types=[],
+    return_type=void_rtype,
+    c_function_name="CPyUInt32_Overflow",
+    error_kind=ERR_ALWAYS,
+)
+
+uint64_overflow = custom_op(
+    arg_types=[],
+    return_type=void_rtype,
+    c_function_name="CPyUInt64_Overflow",
+    error_kind=ERR_ALWAYS,
+)
+
+uint16_overflow = custom_op(
+    arg_types=[],
+    return_type=void_rtype,
+    c_function_name="CPyUInt16_Overflow",
+    error_kind=ERR_ALWAYS,
+)
+
 uint8_overflow = custom_op(
     arg_types=[],
     return_type=void_rtype,
@@ -299,9 +426,64 @@ uint8_overflow = custom_op(
 
 # translate isinstance(obj, int)
 isinstance_int = function_op(
-    name="builtints.isinstance",
+    name="builtins.isinstance",
     arg_types=[object_rprimitive],
     return_type=bit_rprimitive,
     c_function_name="PyLong_Check",
     error_kind=ERR_NEVER,
+)
+
+# specialized custom_op cases for int.to_bytes
+
+# int.to_bytes(length, "big")
+# int.to_bytes(length, "big", signed=...)
+int_to_big_endian_op = custom_op(
+    arg_types=[int_rprimitive, c_pyssize_t_rprimitive, bool_rprimitive],
+    return_type=bytes_rprimitive,
+    c_function_name="CPyTagged_ToBigEndianBytes",
+    error_kind=ERR_MAGIC,
+)
+
+# int.to_bytes(length, "little")
+# int.to_bytes(length, "little", signed=...)
+int_to_little_endian_op = custom_op(
+    arg_types=[int_rprimitive, c_pyssize_t_rprimitive, bool_rprimitive],
+    return_type=bytes_rprimitive,
+    c_function_name="CPyTagged_ToLittleEndianBytes",
+    error_kind=ERR_MAGIC,
+)
+
+# int.to_bytes(length, byteorder, signed=...)
+int_to_bytes_op = custom_op(
+    arg_types=[int_rprimitive, c_pyssize_t_rprimitive, str_rprimitive, bool_rprimitive],
+    return_type=bytes_rprimitive,
+    c_function_name="CPyTagged_ToBytes",
+    error_kind=ERR_MAGIC,
+)
+
+# int.bit_length()
+method_op(
+    name="bit_length",
+    arg_types=[int_rprimitive],
+    return_type=int_rprimitive,
+    c_function_name="CPyTagged_BitLength",
+    error_kind=ERR_MAGIC,
+)
+
+# x.real, where x is an int
+int_real_op = custom_primitive_op(
+    name="int.real",
+    arg_types=[int_rprimitive],
+    return_type=int_rprimitive,
+    c_function_name="CPyTagged_Real",
+    error_kind=ERR_MAGIC,
+)
+
+# x.imag, where x is an int
+int_imag_op = custom_primitive_op(
+    name="int.imag",
+    arg_types=[int_rprimitive],
+    return_type=int_rprimitive,
+    c_function_name="CPyTagged_Imag",
+    error_kind=ERR_MAGIC,
 )

@@ -16,7 +16,7 @@ import subprocess
 import tarfile
 import tempfile
 import venv
-from collections.abc import Iterator
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -31,16 +31,7 @@ def is_whl_or_tar(name: str) -> bool:
 
 
 def item_ok_for_pypi(name: str) -> bool:
-    if not is_whl_or_tar(name):
-        return False
-
-    name = name.removesuffix(".tar.gz")
-    name = name.removesuffix(".whl")
-
-    if name.endswith("wasm32"):
-        return False
-
-    return True
+    return is_whl_or_tar(name)
 
 
 def get_release_for_tag(tag: str) -> dict[str, Any]:
@@ -96,7 +87,7 @@ def spot_check_dist(dist: Path, version: str) -> None:
 
 
 @contextlib.contextmanager
-def tmp_twine() -> Iterator[Path]:
+def tmp_twine() -> Generator[Path]:
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_venv_dir = Path(tmp_dir) / "venv"
         venv.create(tmp_venv_dir, with_pip=True)

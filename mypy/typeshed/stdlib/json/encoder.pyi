@@ -22,7 +22,7 @@ class JSONEncoder:
     check_circular: bool
     allow_nan: bool
     sort_keys: bool
-    indent: int | str
+    indent: int | str | None
     def __init__(
         self,
         *,

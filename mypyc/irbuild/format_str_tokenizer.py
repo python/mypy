@@ -12,7 +12,7 @@ from mypy.checkstrformat import (
 )
 from mypy.errors import Errors
 from mypy.messages import MessageBuilder
-from mypy.nodes import Context, Expression, StrExpr
+from mypy.nodes import Context, Expression
 from mypy.options import Options
 from mypyc.ir.ops import Integer, Value
 from mypyc.ir.rtypes import (
@@ -23,8 +23,9 @@ from mypyc.ir.rtypes import (
     is_str_rprimitive,
 )
 from mypyc.irbuild.builder import IRBuilder
+from mypyc.irbuild.constant_fold import constant_fold_expr
 from mypyc.primitives.bytes_ops import bytes_build_op
-from mypyc.primitives.int_ops import int_to_str_op
+from mypyc.primitives.int_ops import int_to_ascii_op, int_to_str_op
 from mypyc.primitives.str_ops import str_build_op, str_op
 
 
@@ -135,31 +136,48 @@ def convert_format_expr_to_str(
     builder: IRBuilder, format_ops: list[FormatOp], exprs: list[Expression], line: int
 ) -> list[Value] | None:
     """Convert expressions into string literal objects with the guidance
-    of FormatOps. Return None when fails."""
+    of FormatOps. Return None when fails.
+
+    Return None before evaluating any expressions, since the caller evaluates them
+    using a generic code path if this fails.
+    """
     if len(format_ops) != len(exprs):
         return None
+    for x, format_op in zip(exprs, format_ops):
+        if not (
+            format_op == FormatOp.STR
+            or (format_op == FormatOp.INT and is_int_format_arg(builder, x))
+        ):
+            return None
 
     converted = []
     for x, format_op in zip(exprs, format_ops):
         node_type = builder.node_type(x)
         if format_op == FormatOp.STR:
-            if is_str_rprimitive(node_type) or isinstance(
-                x, StrExpr
-            ):  # NOTE: why does mypyc think our fake StrExprs are not str rprimitives?
+            if isinstance(folded := constant_fold_expr(builder, x), str):
+                var_str = builder.load_literal_value(folded)
+            elif is_str_rprimitive(node_type):
                 var_str = builder.accept(x)
             elif is_int_rprimitive(node_type) or is_short_int_rprimitive(node_type):
                 var_str = builder.primitive_op(int_to_str_op, [builder.accept(x)], line)
             else:
                 var_str = builder.primitive_op(str_op, [builder.accept(x)], line)
-        elif format_op == FormatOp.INT:
-            if is_int_rprimitive(node_type) or is_short_int_rprimitive(node_type):
-                var_str = builder.primitive_op(int_to_str_op, [builder.accept(x)], line)
-            else:
-                return None
         else:
-            return None
+            assert format_op == FormatOp.INT
+            if isinstance(folded := constant_fold_expr(builder, x), int):
+                var_str = builder.load_literal_value(str(folded))
+            else:
+                var_str = builder.primitive_op(int_to_str_op, [builder.accept(x)], line)
         converted.append(var_str)
     return converted
+
+
+def is_int_format_arg(builder: IRBuilder, x: Expression) -> bool:
+    """Can x be converted using FormatOp.INT without a generic fallback?"""
+    if isinstance(constant_fold_expr(builder, x), int):
+        return True
+    node_type = builder.node_type(x)
+    return is_int_rprimitive(node_type) or is_short_int_rprimitive(node_type)
 
 
 def join_formatted_strings(
@@ -209,21 +227,29 @@ def convert_format_expr_to_bytes(
     builder: IRBuilder, format_ops: list[FormatOp], exprs: list[Expression], line: int
 ) -> list[Value] | None:
     """Convert expressions into bytes literal objects with the guidance
-    of FormatOps. Return None when fails."""
+    of FormatOps. Return None when fails.
+
+    Return None before evaluating any expressions, since the caller evaluates them
+    using a generic code path if this fails.
+    """
     if len(format_ops) != len(exprs):
         return None
+    for x, format_op in zip(exprs, format_ops):
+        # conversion type 's' is an alias of 'b' in bytes formatting
+        if format_op == FormatOp.BYTES or format_op == FormatOp.STR:
+            if not is_bytes_rprimitive(builder.node_type(x)):
+                return None
+        elif not is_int_format_arg(builder, x):
+            return None
 
     converted = []
     for x, format_op in zip(exprs, format_ops):
-        node_type = builder.node_type(x)
-        # conversion type 's' is an alias of 'b' in bytes formatting
         if format_op == FormatOp.BYTES or format_op == FormatOp.STR:
-            if is_bytes_rprimitive(node_type):
-                var_bytes = builder.accept(x)
-            else:
-                return None
+            var_bytes = builder.accept(x)
+        elif isinstance(folded := constant_fold_expr(builder, x), int):
+            var_bytes = builder.load_literal_value(str(folded).encode("ascii"))
         else:
-            return None
+            var_bytes = builder.call_c(int_to_ascii_op, [builder.accept(x)], line)
         converted.append(var_bytes)
     return converted
 

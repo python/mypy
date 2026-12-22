@@ -185,7 +185,7 @@ class SeqError:
     def __contains__(self, x: int) -> bool:
         raise RuntimeError()
 
-    def __len__(self):
+    def __len__(self) -> int:
         return -5
 
 def any_seq_error() -> Any:
@@ -353,6 +353,333 @@ def test_unary_dunders_native() -> None:
     assert +c == 15
     assert abs(c) == 16
 
+[case testDundersGet]
+from typing import Any
+
+from mypy_extensions import i64, mypyc_attr
+from testutil import assertRaises
+
+class IntDescr:
+    def __get__(self, instance: object, owner: object) -> int:
+        if instance is None:
+            return -1
+        return 42
+
+class BoolDescr:
+    def __init__(self, value: bool) -> None:
+        self.value = value
+
+    def __get__(self, instance: object, owner: object) -> bool:
+        return self.value
+
+class FloatDescr:
+    def __get__(self, instance: object, owner: object) -> float:
+        return 1.5
+
+class I64Descr:
+    def __get__(self, instance: object, owner: object) -> i64:
+        # The error value of i64
+        return -113
+
+class TupleDescr:
+    def __get__(self, instance: object, owner: object) -> tuple[int, str]:
+        return (1, "a")
+
+class OwnerDescr:
+    def __get__(self, instance: object, owner: object) -> object:
+        return owner
+
+class Raises:
+    def __get__(self, instance: object, owner: object) -> int:
+        raise ValueError("bad get")
+
+@mypyc_attr(native_class=False)
+class Host:
+    i = IntDescr()
+    t = BoolDescr(True)
+    f = BoolDescr(False)
+    fl = FloatDescr()
+    n = I64Descr()
+    tup = TupleDescr()
+    o = OwnerDescr()
+    r = Raises()
+
+def test_unboxed_return_types() -> None:
+    h = Host()
+    assert h.i == 42
+    assert Host.i == -1
+    assert h.t is True
+    assert h.f is False
+    assert h.fl == 1.5
+    assert h.n == -113
+    assert h.tup == (1, "a")
+
+def test_generic() -> None:
+    a: Any = Host()
+    assert a.i == 42
+    assert a.f is False
+    d: Any = IntDescr()
+    assert d.__get__(a, Host) == 42
+    assert d.__get__(None, Host) == -1
+
+def test_owner() -> None:
+    assert Host().o is Host
+    assert Host.o is Host
+    d: Any = OwnerDescr()
+    assert d.__get__(1, None) is None
+
+def test_error() -> None:
+    with assertRaises(ValueError, "bad get"):
+        Host().r
+
+def test_interpreted_host() -> None:
+    from interp import InterpHost
+
+    assert InterpHost().i == 42
+    assert InterpHost.i == -1
+    assert InterpHost().f is False
+    assert InterpHost().o is InterpHost
+
+[file interp.py]
+from native import BoolDescr, IntDescr, OwnerDescr
+
+class InterpHost:
+    i = IntDescr()
+    f = BoolDescr(False)
+    o = OwnerDescr()
+
+[case testDundersIndex]
+import operator
+from typing import Any
+
+from mypy_extensions import mypyc_attr
+from testutil import assertRaises
+
+@mypyc_attr(allow_interpreted_subclasses=True)
+class C:
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+    def __index__(self) -> int:
+        return self.x
+
+class Inherit(C):
+    pass
+
+class Override(C):
+    def __index__(self) -> int:
+        return self.x + 1
+
+class Raises:
+    def __index__(self) -> int:
+        raise ValueError("bad index")
+
+def check_index(a: Any) -> None:
+    # Each of these uses the __index__ slot
+    assert operator.index(a) == 2
+    assert list(range(a)) == [0, 1]
+    assert [10, 20, 30][a] == 30
+    assert "abc"[a] == "c"
+    assert [10, 20, 30][:a] == [10, 20]
+    assert [0] * a == [0, 0]
+    assert int(a) == 2
+
+def test_index() -> None:
+    check_index(C(2))
+    check_index(Inherit(2))
+    check_index(Override(1))
+
+def test_index_interpreted_subclass() -> None:
+    from interp import InterpOverride
+    check_index(InterpOverride(5))
+
+def test_index_error() -> None:
+    with assertRaises(ValueError, "bad index"):
+        operator.index(Raises())
+
+[file interp.py]
+from native import C
+
+class InterpOverride(C):
+    def __index__(self) -> int:
+        return 2
+
+[case testDundersNext]
+from typing import Any
+
+from mypy_extensions import i64, mypyc_attr
+from testutil import assertRaises
+
+@mypyc_attr(allow_interpreted_subclasses=True)
+class Counter:
+    def __init__(self, n: int) -> None:
+        self.i = 0
+        self.n = n
+
+    def __iter__(self) -> "Counter":
+        return self
+
+    def __next__(self) -> int:
+        if self.i == self.n:
+            raise StopIteration
+        self.i += 1
+        return self.i
+
+class Inherit(Counter):
+    pass
+
+class Override(Counter):
+    def __next__(self) -> int:
+        return super().__next__() * 10
+
+class Container:
+    def __iter__(self) -> Counter:
+        return Counter(3)
+
+class BoolIter:
+    def __init__(self, items: list[bool]) -> None:
+        self.items = items
+
+    def __iter__(self) -> "BoolIter":
+        return self
+
+    def __next__(self) -> bool:
+        if not self.items:
+            raise StopIteration
+        return self.items.pop(0)
+
+class FloatIter:
+    def __init__(self, items: list[float], fail: bool = False) -> None:
+        self.items = items
+        self.fail = fail
+
+    def __iter__(self) -> "FloatIter":
+        return self
+
+    def __next__(self) -> float:
+        if not self.items:
+            if self.fail:
+                raise ValueError("bad float")
+            raise StopIteration
+        return self.items.pop(0)
+
+class I64Iter:
+    def __init__(self, items: list[i64]) -> None:
+        self.items = items
+
+    def __iter__(self) -> "I64Iter":
+        return self
+
+    def __next__(self) -> i64:
+        if not self.items:
+            raise StopIteration
+        return self.items.pop(0)
+
+class TupleIter:
+    def __init__(self) -> None:
+        self.items = [(1, "a"), (2, "b")]
+
+    def __iter__(self) -> "TupleIter":
+        return self
+
+    def __next__(self) -> tuple[int, str]:
+        if not self.items:
+            raise StopIteration
+        return self.items.pop(0)
+
+class StrIter:
+    def __init__(self) -> None:
+        self.items = ["a", "b"]
+
+    def __iter__(self) -> "StrIter":
+        return self
+
+    def __next__(self) -> str:
+        if not self.items:
+            raise StopIteration
+        return self.items.pop(0)
+
+class Raises:
+    def __iter__(self) -> "Raises":
+        return self
+
+    def __next__(self) -> int:
+        raise ValueError("bad next")
+
+def test_int() -> None:
+    assert list(Counter(3)) == [1, 2, 3]
+    c = Counter(2)
+    assert next(c) == 1
+    assert next(c) == 2
+    with assertRaises(StopIteration):
+        next(c)
+    assert next(c, -1) == -1
+    result = []
+    for x in Counter(3):
+        result.append(x)
+    assert result == [1, 2, 3]
+    assert [x * 2 for x in Counter(3)] == [2, 4, 6]
+    assert list(Container()) == [1, 2, 3]
+
+def test_int_generic() -> None:
+    a: Any = Counter(3)
+    assert next(a) == 1
+    assert a.__next__() == 2
+    assert list(a) == [3]
+    with assertRaises(StopIteration):
+        a.__next__()
+
+def test_subclasses() -> None:
+    assert list(Inherit(3)) == [1, 2, 3]
+    assert list(Override(3)) == [10, 20, 30]
+
+def test_other_unboxed_types() -> None:
+    assert list(BoolIter([False, True, False])) == [False, True, False]
+    assert list(BoolIter([True, False])) == [True, False]
+    # -113.0 and -113 are the error values of float and i64.
+    assert list(FloatIter([1.5, -113.0, 2.0])) == [1.5, -113.0, 2.0]
+    assert list(I64Iter([1, -113, 2])) == [1, -113, 2]
+    assert list(TupleIter()) == [(1, "a"), (2, "b")]
+
+def test_boxed_type() -> None:
+    assert list(StrIter()) == ["a", "b"]
+
+def test_errors() -> None:
+    with assertRaises(ValueError, "bad next"):
+        list(Raises())
+    with assertRaises(ValueError, "bad next"):
+        next(Raises())
+    with assertRaises(ValueError, "bad float"):
+        list(FloatIter([1.0], fail=True))
+
+def test_interpreted() -> None:
+    from interp import InterpInherit, InterpOverride, call_next, consume
+
+    assert consume(Counter(3)) == [1, 2, 3]
+    assert call_next(Counter(3)) == 1
+    assert consume(BoolIter([False, True])) == [False, True]
+    assert consume(TupleIter()) == [(1, "a"), (2, "b")]
+    assert consume(InterpInherit(2)) == [1, 2]
+    assert consume(InterpOverride(2)) == [101, 102]
+
+[file interp.py]
+from typing import Any
+
+from native import Counter
+
+class InterpInherit(Counter):
+    pass
+
+class InterpOverride(Counter):
+    def __next__(self) -> int:
+        return super().__next__() + 100
+
+def consume(it: Any) -> list[Any]:
+    return [x for x in it]
+
+def call_next(it: Any) -> Any:
+    return it.__next__()
+
 [case testDundersBinarySimple]
 from typing import Any
 
@@ -444,7 +771,7 @@ def test_error() -> None:
     try:
         a ** 'x'
     except TypeError as e:
-        assert str(e) == "unsupported operand type(s) for **: 'C' and 'str'"
+        assert str(e) == "unsupported operand type(s) for ** or pow(): 'C' and 'str'"
     else:
         assert False
 
@@ -545,6 +872,7 @@ def test_type_mismatch_fall_back_to_reverse() -> None:
     assert F()**G() == -6
 
 [case testDundersBinaryNotImplemented]
+# mypy: allow-untyped-defs
 from typing import Any, Union
 from testutil import assertRaises
 
@@ -617,14 +945,27 @@ def test_unannotated_add() -> None:
     with assertRaises(TypeError, "unsupported operand type(s) for +: 'F' and 'str'"):
         o + 'x'
 
+    o2: Any = F(4)
+    assert o2 + 5 == 9
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'F' and 'str'"):
+        o2 + 'x'
+
 def test_unannotated_add_and_radd_1() -> None:
     o = F(4)
     assert o + G() == 5
+
+    o2: Any = F(4)
+    assert o2 + G() == 5
 
 def test_unannotated_radd() -> None:
     assert 'x' + G() == 'a'
     with assertRaises(TypeError, "unsupported operand type(s) for +: 'int' and 'G'"):
         1 + G()
+
+    o: Any = G()
+    assert 'x' + o == 'a'
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'int' and 'G'"):
+        1 + o
 
 class H:
     def __add__(self, x):
@@ -644,40 +985,218 @@ def test_unannotated_add_and_radd_2() -> None:
     with assertRaises(TypeError, "unsupported operand type(s) for +: 'int' and 'H'"):
         1 + h
 
+    h2: Any = H()
+    assert h + 5 == 6
+    assert 'x' + h == 22
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'int' and 'H'"):
+        1 + h
+
 # TODO: Inheritance
 
+[case testDundersNotImplementedWithDeclaredReturnType]
+from __future__ import annotations
+
+from typing import Any
+from testutil import assertRaises
+
+class C:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def __add__(self, x: object) -> C:
+        if isinstance(x, C):
+            return C(self.v + x.v)
+        return NotImplemented
+
+    def __rsub__(self, x: object) -> int:
+        if isinstance(x, int):
+            return x - self.v
+        return NotImplemented
+
+    def __iadd__(self, x: object) -> C:
+        if isinstance(x, int):
+            return C(self.v + x)
+        return NotImplemented
+
+    def __eq__(self, x: object) -> bool:
+        if isinstance(x, C):
+            return self.v == x.v
+        return NotImplemented
+
+    def __lt__(self, x: object) -> bool:
+        if isinstance(x, C):
+            return self.v < x.v
+        return NotImplemented
+
+class D:
+    def __radd__(self, x: object) -> C:
+        return C(42)
+
+    def __eq__(self, x: object) -> bool:
+        return isinstance(x, C)
+
+    def __gt__(self, x: object) -> bool:
+        return isinstance(x, C)
+
+def add(c: C, x: object) -> C:
+    return c + x
+
+def test_binary() -> None:
+    assert add(C(1), C(2)) == C(3)
+    assert add(C(1), D()) == C(42)
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'C' and 'int'"):
+        add(C(1), 1)
+    o: Any = C(1)
+    assert o.__add__(1) is NotImplemented
+
+def test_reverse() -> None:
+    assert 5 - C(2) == 3
+    with assertRaises(TypeError, "unsupported operand type(s) for -: 'str' and 'C'"):
+        "x" - C(2)
+
+def test_inplace() -> None:
+    c = C(1)
+    c += 2
+    assert c == C(3)
+    c += D()
+    assert c == C(42)
+    with assertRaises(TypeError, "unsupported operand type(s) for +=: 'C' and 'str'"):
+        c += "x"
+
+def test_compare() -> None:
+    c = C(1)
+    assert c == C(1)
+    assert c != C(2)
+    assert not (c == "x")
+    assert c != "x"
+    assert c == D()
+    assert c < C(2)
+    assert c < D()
+    with assertRaises(TypeError, "'<' not supported between instances of 'C' and 'int'"):
+        c < 1
+
+[case testDundersBinaryForwardOnlyNotImplemented]
+from typing import Any
+from testutil import assertRaises
+from interp import CountRadd
+
+class C:
+    def __add__(self, x: int) -> int:
+        return x + 1
+
+    def __pow__(self, x: int) -> int:
+        return x + 2
+
+class Sub(C):
+    pass
+
+class D:
+    def __add__(self, x: int) -> int:
+        return x + 3
+
+    def __radd__(self, x: int) -> int:
+        return x + 4
+
+class E:
+    def __xor__(self, x: E) -> Any:
+        return NotImplemented
+
+def test_forward_only() -> None:
+    c: Any = C()
+    assert c + 1 == 2
+    assert c ** 1 == 3
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'C' and 'C'"):
+        c + c
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'int' and 'C'"):
+        1 + c
+    with assertRaises(TypeError, 'can only concatenate str (not "C") to str'):
+        'x' + c
+    with assertRaises(TypeError, "unsupported operand type(s) for ** or pow(): 'C' and 'C'"):
+        c ** c
+    with assertRaises(TypeError, "unsupported operand type(s) for ** or pow(): 'int' and 'C'"):
+        2 ** c
+    with assertRaises(TypeError, "unsupported operand type(s) for ** or pow(): 'float' and 'C'"):
+        2.5 ** c
+    with assertRaises(TypeError, "unsupported operand type(s) for ** or pow(): 'NoneType' and 'C'"):
+        None ** c
+    x: Any = 2
+    with assertRaises(TypeError, "unsupported operand type(s) for **=: 'int' and 'C'"):
+        x **= c
+
+def test_forward_returns_not_implemented() -> None:
+    e = E()
+    with assertRaises(TypeError, "unsupported operand type(s) for ^: 'E' and 'E'"):
+        e ^ e
+
+def test_inherited_slot() -> None:
+    s: Any = Sub()
+    assert s + 1 == 2
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'Sub' and 'Sub'"):
+        s + s
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'int' and 'Sub'"):
+        1 + s
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'C' and 'Sub'"):
+        C() + s
+
+def test_other_native_class() -> None:
+    c: Any = C()
+    d: Any = D()
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'C' and 'D'"):
+        c + d
+    with assertRaises(TypeError, "unsupported operand type(s) for +: 'D' and 'C'"):
+        d + c
+
+def test_reverse_method_called_once() -> None:
+    objs: list[Any] = [C(), D()]
+    for o in objs:
+        r = CountRadd()
+        with assertRaises(TypeError):
+            o + r
+        assert r.calls == 1
+
+[file interp.py]
+class CountRadd:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __radd__(self, x: object) -> object:
+        self.calls += 1
+        return NotImplemented
+
 [case testDifferentReverseDunders]
+from typing import Any
+
 class C:
     # __radd__ and __rsub__ are tested elsewhere
 
-    def __rmul__(self, x):
+    def __rmul__(self, x: Any) -> int:
         return 1
 
-    def __rtruediv__(self, x):
+    def __rtruediv__(self, x: Any) -> int:
         return 2
 
-    def __rmod__(self, x):
+    def __rmod__(self, x: Any) -> int:
         return 3
 
-    def __rfloordiv__(self, x):
+    def __rfloordiv__(self, x: Any) -> int:
         return 4
 
-    def __rlshift__(self, x):
+    def __rlshift__(self, x: Any) -> int:
         return 5
 
-    def __rrshift__(self, x):
+    def __rrshift__(self, x: Any) -> int:
         return 6
 
-    def __rand__(self, x):
+    def __rand__(self, x: Any) -> int:
         return 7
 
-    def __ror__(self, x):
+    def __ror__(self, x: Any) -> int:
         return 8
 
-    def __rxor__(self, x):
+    def __rxor__(self, x: Any) -> int:
         return 9
 
-    def __rmatmul__(self, x):
+    def __rmatmul__(self, x: Any) -> int:
         return 10
 
 def test_reverse_dunders() -> None:
@@ -803,10 +1322,10 @@ def test_error() -> None:
         c += 'x'
 
 class BadInplaceAdd:
-    def __init__(self):
+    def __init__(self) -> None:
         self.x = 0
 
-    def __iadd__(self, x):
+    def __iadd__(self, x: int) -> Any:
         self.x += x
 
 def test_in_place_operator_returns_none() -> None:
@@ -923,7 +1442,7 @@ def test_errors() -> None:
     f = Forward()
     with assertRaises(TypeError, f"unsupported operand type(s) for {op}: 'Forward', 'int', 'str'"):
         pow(f, 3, "x")  # type: ignore
-    with assertRaises(TypeError, "unsupported operand type(s) for **: 'Forward' and 'str'"):
+    with assertRaises(TypeError, "unsupported operand type(s) for ** or pow(): 'Forward' and 'str'"):
         f**"x"  # type: ignore
     r = Reverse()
     with assertRaises(TypeError, "unsupported operand type(s) for ** or pow(): 'str' and 'Reverse'"):
@@ -965,3 +1484,253 @@ def test_final() -> None:
     assert b + 3 == 9
     assert (a < A(5)) is False
     assert (b < A(5)) is True
+
+[case testDundersEqAndHash]
+from testutil import assertRaises
+
+class Eq:
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Eq):
+            return NotImplemented
+        return self.x == other.x
+
+def eq(x: Eq, y: Eq) -> bool:
+    return x == y
+
+def ne(x: Eq, y: Eq) -> bool:
+    return x != y
+
+def test_equality_with_implicit_ne() -> None:
+    assert eq(Eq(1), Eq(1))
+    assert not eq(Eq(1), Eq(2))
+    assert ne(Eq(1), Eq(2))
+    assert not ne(Eq(1), Eq(1))
+
+class Lt:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __lt__(self, other: "Lt") -> bool:
+        return self.n < other.n
+
+class LtSub(Lt):
+    def __gt__(self, other: "Lt") -> bool:
+        return self.n > other.n
+
+class EqOnly:
+    def __eq__(self, other: object) -> bool:
+        return True
+
+class EqOnlySub(EqOnly):
+    def __lt__(self, other: "EqOnly") -> bool:
+        return True
+
+class EqHash:
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __hash__(self) -> int:
+        return 5
+
+class EqHashSub(EqHash):
+    def __lt__(self, other: "EqHash") -> bool:
+        return True
+
+def test_ordering_comparisons_keep_class_hashable() -> None:
+    # Only defining __eq__ (without __hash__) makes a class unhashable
+    x = Lt(1)
+    assert hash(x) == hash(x)
+    assert x in {x}
+    y = LtSub(1)
+    assert y in {y}
+    assert Lt(1) < Lt(2)
+    assert LtSub(2) > Lt(1)
+
+def test_eq_makes_class_unhashable() -> None:
+    with assertRaises(TypeError, "unhashable type"):
+        hash(EqOnly())
+    with assertRaises(TypeError, "unhashable type"):
+        hash(EqOnlySub())
+
+def test_explicit_hash() -> None:
+    assert hash(EqHash()) == 5
+    assert hash(EqHashSub()) == 5
+
+[case testDundersHashResult]
+# hash() converts the value returned by __hash__ like in Python
+from typing import Any
+
+from mypy_extensions import i64
+from testutil import assertRaises
+
+class Hash:
+    def __init__(self, h: int) -> None:
+        self.h = h
+
+    def __hash__(self) -> int:
+        return self.h
+
+class HashAny:
+    def __init__(self, h: Any) -> None:
+        self.h = h
+
+    def __hash__(self) -> Any:
+        return self.h
+
+class HashI64:
+    def __hash__(self) -> i64:
+        return -1
+
+def test_hash_result() -> None:
+    # These fit in Py_hash_t on 32-bit and 64-bit platforms
+    for h in [0, 7, -2, 2**30, -(2**31)]:
+        assert hash(Hash(h)) == h
+        assert hash(HashAny(h)) == h
+    # -1 is reserved for errors
+    assert hash(Hash(-1)) == -2
+    assert hash(HashAny(-1)) == -2
+    assert hash(HashI64()) == -2
+    # These don't fit in Py_hash_t on any platform, so they are hashed again
+    for h in [2**63, -(2**63) - 1, 2**64 + 5, -(2**100)]:
+        assert hash(Hash(h)) == hash(h)
+        assert hash(HashAny(h)) == hash(h)
+    # A long int that fits in Py_hash_t on 64-bit platforms, but not on 32-bit ones
+    assert hash(Hash(2**62)) in (2**62, hash(2**62))
+    assert hash(HashAny(2**62)) in (2**62, hash(2**62))
+    assert hash(HashAny(True)) == 1
+    for x in ["x", 1.0, None]:
+        with assertRaises(TypeError, "__hash__ method should return an integer"):
+            hash(HashAny(x))
+
+[case testDundersLenResult]
+# len() checks the value returned by __len__ like in Python
+from typing import Any
+
+from mypy_extensions import i64, i8, u8
+from testutil import assertRaises
+
+class Len:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __len__(self) -> int:
+        return self.n
+
+class LenAny:
+    def __init__(self, n: Any) -> None:
+        self.n = n
+
+    def __len__(self) -> Any:
+        return self.n
+
+class LenBool:
+    def __init__(self, n: bool) -> None:
+        self.n = n
+
+    def __len__(self) -> bool:
+        return self.n
+
+class LenI64:
+    def __init__(self, n: i64) -> None:
+        self.n = n
+
+    def __len__(self) -> i64:
+        return self.n
+
+class LenI8:
+    def __init__(self, n: i8) -> None:
+        self.n = n
+
+    def __len__(self) -> i8:
+        return self.n
+
+class LenU8:
+    def __init__(self, n: u8) -> None:
+        self.n = n
+
+    def __len__(self) -> u8:
+        return self.n
+
+class Index:
+    def __index__(self) -> int:
+        return 7
+
+def len_any(x: Any) -> int:
+    # Uses the sq_length/mp_length slot
+    return len(x)
+
+NEGATIVE = "__len__() should return >= 0"
+TOO_LARGE = "cannot fit 'int' into an index-sized integer"
+
+def test_len_int() -> None:
+    for n in [0, 5, 2**30, 2**31 - 1]:
+        assert len(Len(n)) == n
+        assert len_any(Len(n)) == n
+    for n in [-1, -5, -(2**63), -(2**100)]:
+        with assertRaises(ValueError, NEGATIVE):
+            len(Len(n))
+        with assertRaises(ValueError, NEGATIVE):
+            len_any(Len(n))
+    for n in [2**63, 2**100]:
+        with assertRaises(OverflowError, TOO_LARGE):
+            len(Len(n))
+        with assertRaises(OverflowError, TOO_LARGE):
+            len_any(Len(n))
+
+def test_len_any() -> None:
+    for x, n in [(3, 3), (True, 1), (Index(), 7)]:
+        assert len(LenAny(x)) == n
+        assert len_any(LenAny(x)) == n
+    for x in [-1, -(2**100)]:
+        with assertRaises(ValueError, NEGATIVE):
+            len(LenAny(x))
+        with assertRaises(ValueError, NEGATIVE):
+            len_any(LenAny(x))
+    with assertRaises(OverflowError, TOO_LARGE):
+        len(LenAny(2**63))
+    with assertRaises(OverflowError, TOO_LARGE):
+        len_any(LenAny(2**63))
+    for x in ["x", 1.5, None]:
+        with assertRaises(TypeError, "cannot be interpreted as an integer"):
+            len(LenAny(x))
+        with assertRaises(TypeError, "cannot be interpreted as an integer"):
+            len_any(LenAny(x))
+
+def test_len_bool() -> None:
+    assert len(LenBool(True)) == 1
+    assert len(LenBool(False)) == 0
+    assert len_any(LenBool(True)) == 1
+    assert len_any(LenBool(False)) == 0
+
+def test_len_native_int() -> None:
+    for n in [0, 7, 2**31 - 1]:
+        assert len(LenI64(n)) == n
+        assert len_any(LenI64(n)) == n
+    for n in [-1, -(2**63)]:
+        with assertRaises(ValueError, NEGATIVE):
+            len(LenI64(n))
+        with assertRaises(ValueError, NEGATIVE):
+            len_any(LenI64(n))
+    assert len(LenI8(127)) == 127
+    assert len_any(LenI8(127)) == 127
+    with assertRaises(ValueError, NEGATIVE):
+        len(LenI8(-128))
+    with assertRaises(ValueError, NEGATIVE):
+        len_any(LenI8(-128))
+    assert len(LenU8(255)) == 255
+    assert len_any(LenU8(255)) == 255
+
+[case testDundersImplicitNeWithNarrowRhs]
+class Accepted:
+    pass
+
+class Eq:
+    def __eq__(self, other: Accepted) -> bool:  # type: ignore[override]
+        return True
+
+def test_implicit_ne_with_narrow_rhs() -> None:
+    assert Eq() == Accepted()
+    assert not (Eq() != Accepted())

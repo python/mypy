@@ -141,7 +141,7 @@ To control which tests are run and how, you can use the `-k` switch:
 You can also run the type checker for manual testing without
 installing it by setting up the Python module search path suitably:
 
-    export PYTHONPATH=$PWD
+    export PYTHONPATH=$PWD:$PYTHONPATH
     python3 -m mypy PROGRAM.py
 
 You will have to manually install the `typing` module if you're running Python
@@ -226,6 +226,8 @@ this feature, you need to `pip install -U lxml`.  This is an extension
 module and requires various library headers to install; on a
 Debian-derived system the command
   `apt-get install python3-dev libxml2-dev libxslt1-dev`
-may provide the necessary dependencies.
+may provide the necessary dependencies.  On openSUSE, use
+  `zypper install python3-devel libxml2-devel libxslt-devel`
+instead.
 
 To use the feature, pass e.g. `--txt-report "$(mktemp -d)"`.

@@ -36,8 +36,8 @@ from _lzma import (
 )
 from _typeshed import ReadableBuffer, StrOrBytesPath
 from io import TextIOWrapper
-from typing import IO, Literal, overload
-from typing_extensions import Self, TypeAlias
+from typing import IO, Literal, TypeAlias, overload
+from typing_extensions import Self
 
 if sys.version_info >= (3, 14):
     from compression._common._streams import BaseStream
@@ -135,7 +135,7 @@ def open(
 ) -> LZMAFile: ...
 @overload
 def open(
-    filename: StrOrBytesPath,
+    filename: _PathOrFile,
     mode: Literal["rt"],
     *,
     format: int | None = None,
@@ -148,7 +148,7 @@ def open(
 ) -> TextIOWrapper: ...
 @overload
 def open(
-    filename: StrOrBytesPath,
+    filename: _PathOrFile,
     mode: _OpenTextWritingMode,
     *,
     format: int | None = None,
@@ -172,6 +172,7 @@ def open(
     errors: str | None = None,
     newline: str | None = None,
 ) -> LZMAFile | TextIOWrapper: ...
+
 def compress(
     data: ReadableBuffer, format: int = 1, check: int = -1, preset: int | None = None, filters: _FilterChain | None = None
 ) -> bytes: ...

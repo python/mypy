@@ -7,7 +7,14 @@ from collections.abc import Sequence
 from typing import Final
 
 from mypy.nodes import ARG_POS, ArgKind, Block, FuncDef
-from mypyc.common import BITMAP_BITS, JsonDict, bitmap_name, get_id_from_name, short_id_from_name
+from mypyc.common import (
+    BITMAP_BITS,
+    UNDECORATED_PREFIX,
+    JsonDict,
+    bitmap_name,
+    get_id_from_name,
+    short_id_from_name,
+)
 from mypyc.ir.ops import (
     Assign,
     AssignMulti,
@@ -149,10 +156,15 @@ class FuncDecl:
         module_name: str,
         sig: FuncSignature,
         kind: int = FUNC_NORMAL,
+        *,
         is_prop_setter: bool = False,
         is_prop_getter: bool = False,
+        is_generator: bool = False,
+        is_coroutine: bool = False,
+        is_final: bool = False,
         implicit: bool = False,
         internal: bool = False,
+        is_decorated_override: bool = False,
     ) -> None:
         self.name = name
         self.class_name = class_name
@@ -161,6 +173,10 @@ class FuncDecl:
         self.kind = kind
         self.is_prop_setter = is_prop_setter
         self.is_prop_getter = is_prop_getter
+        self.is_generator = is_generator
+        self.is_coroutine = is_coroutine
+        # A declared @final method may be called without vtable dispatch.
+        self.is_final = is_final
         if class_name is None:
             self.bound_sig: FuncSignature | None = None
         else:
@@ -175,6 +191,11 @@ class FuncDecl:
 
         # If True, only direct C level calls are supported (no wrapper function)
         self.internal = internal
+
+        # If True, this is a decorated method that overrides a native method. The signature
+        # is that of the undecorated method, so calls checked against the decorated type
+        # must use the Python API.
+        self.is_decorated_override = is_decorated_override
 
         # This is optional because this will be set to the line number when the corresponding
         # FuncIR is created
@@ -219,8 +240,12 @@ class FuncDecl:
             "kind": self.kind,
             "is_prop_setter": self.is_prop_setter,
             "is_prop_getter": self.is_prop_getter,
+            "is_generator": self.is_generator,
+            "is_coroutine": self.is_coroutine,
+            "is_final": self.is_final,
             "implicit": self.implicit,
             "internal": self.internal,
+            "is_decorated_override": self.is_decorated_override,
         }
 
     # TODO: move this to FuncIR?
@@ -240,10 +265,14 @@ class FuncDecl:
             data["module_name"],
             FuncSignature.deserialize(data["sig"], ctx),
             data["kind"],
-            data["is_prop_setter"],
-            data["is_prop_getter"],
-            data["implicit"],
-            data["internal"],
+            is_prop_setter=data["is_prop_setter"],
+            is_prop_getter=data["is_prop_getter"],
+            is_generator=data["is_generator"],
+            is_coroutine=data["is_coroutine"],
+            is_final=data["is_final"],
+            implicit=data["implicit"],
+            internal=data["internal"],
+            is_decorated_override=data["is_decorated_override"],
         )
 
 
@@ -333,6 +362,23 @@ class FuncIR:
         )
 
 
+def is_fastcall_supported(fn: FuncIR | FuncDecl) -> bool:
+    """Does the wrapper function of fn use the vectorcall convention?
+
+    If not, the wrapper takes the positional arguments in a tuple and the keyword
+    arguments in a dict.
+    """
+    if fn.class_name is not None:
+        if fn.name == "__call__":
+            # We can use vectorcalls (PEP 590) when supported
+            return True
+        # The wrappers of __init__ and __new__ are called from tp_init and tp_new,
+        # which get a tuple and a dict. A call to the type object can skip them, see
+        # can_use_constructor_for_type_call().
+        return fn.name != "__init__" and fn.name != "__new__"
+    return True
+
+
 INVALID_FUNC_DEF: Final = FuncDef("<INVALID_FUNC_DEF>", [], Block([]))
 
 
@@ -413,16 +459,17 @@ def get_text_signature(fn: FuncIR, *, bound: bool = False) -> str | None:
     parameters = []
     mark_self = (fn.class_name is not None) and (fn.decl.kind != FUNC_STATICMETHOD) and not bound
     sig = fn.decl.bound_sig if bound and fn.decl.bound_sig is not None else fn.decl.sig
+    # Synthetic arguments (such as the positional-only bitmap arguments that track
+    # which native-typed optional arguments were passed) are not visible to callers.
+    args = [arg for arg in sig.args if not arg.name.startswith(("__bitmap", "__mypyc"))]
     # Pre-scan for end of positional-only parameters.
     # This is needed to handle signatures like 'def foo(self, __x)', where mypy
     # currently sees 'self' as being positional-or-keyword and '__x' as positional-only.
     pos_only_idx = -1
-    for idx, arg in enumerate(sig.args):
+    for idx, arg in enumerate(args):
         if arg.pos_only and arg.kind in (ArgKind.ARG_POS, ArgKind.ARG_OPT):
             pos_only_idx = idx
-    for idx, arg in enumerate(sig.args):
-        if arg.name.startswith(("__bitmap", "__mypyc")):
-            continue
+    for idx, arg in enumerate(args):
         kind = (
             inspect.Parameter.POSITIONAL_ONLY
             if idx <= pos_only_idx
@@ -441,7 +488,7 @@ def get_text_signature(fn: FuncIR, *, bound: bool = False) -> str | None:
             # Parameter.__init__/Parameter.replace do not accept $
             curr_param._name = f"${arg.name}"  # type: ignore[attr-defined]
             mark_self = False
-    return f"{fn.name}{inspect.Signature(parameters)}"
+    return f"{fn.name.removeprefix(UNDECORATED_PREFIX)}{inspect.Signature(parameters)}"
 
 
 def _find_default_argument(name: str, blocks: list[BasicBlock]) -> object:
