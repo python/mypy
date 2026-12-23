@@ -87,8 +87,9 @@ def map_actuals_to_formals(
             actualt = get_proper_type(actual_arg_type(ai))
             if isinstance(actualt, TypedDictType):
                 for name in actualt.items:
-                    if name in formal_names:
-                        formal_to_actual[formal_names.index(name)].append(ai)
+                    formal_index = formal_names.index(name) if name in formal_names else None
+                    if formal_index is not None and formal_kinds[formal_index] != nodes.ARG_STAR:
+                        formal_to_actual[formal_index].append(ai)
                     elif nodes.ARG_STAR2 in formal_kinds:
                         formal_to_actual[formal_kinds.index(nodes.ARG_STAR2)].append(ai)
             else:
