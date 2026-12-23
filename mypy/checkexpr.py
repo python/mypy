@@ -2219,12 +2219,20 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             # in this case external context is almost everything we have.
             if not is_generic_instance(ctx) and not is_literal_type_like(ctx):
                 return callable.copy_modified(), []
-        # Type variables with defaults are inferred from call arguments (or use their
-        # default when omitted), not from the return type context. Type object calls
-        # still use context to infer type arguments explicitly.
+        # Type variables with defaults that appear in the parameters are inferred
+        # from call arguments (or use their default when omitted), not from the
+        # return type context. Type object calls still use context to infer type
+        # arguments explicitly.
         skip_ids: set[TypeVarId] = set()
         if not callable.is_type_obj():
-            skip_ids = {tv.id for tv in callable.variables if tv.has_default()}
+            param_tvar_ids = {
+                tv.id for arg in callable.arg_types for tv in get_all_type_vars(arg)
+            }
+            skip_ids = {
+                tv.id
+                for tv in callable.variables
+                if tv.has_default() and tv.id in param_tvar_ids
+            }
         infer_vars = [tv for tv in callable.variables if tv.id not in skip_ids]
         args, constraints = infer_type_arguments(
             infer_vars, ret_type, erased_ctx, skip_unsatisfied=True
