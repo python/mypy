@@ -7,7 +7,7 @@ such special case.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Set as AbstractSet
+from collections.abc import Callable, Generator, Set as AbstractSet
 from contextlib import contextmanager
 from typing import ClassVar, cast
 
@@ -109,6 +109,7 @@ from mypyc.primitives.generic_ops import aiter_op, anext_op, index_op, iter_op, 
 from mypyc.primitives.list_ops import (
     list_append_op,
     list_get_item_int64_op,
+    list_get_item_or_null_op,
     list_get_item_unsafe_op,
     new_list_set_item_op,
     new_list_set_size_op,
@@ -236,7 +237,9 @@ def for_loop_helper_with_index(
 
     builder.push_loop_stack(step_block, exit_block)
 
-    if isinstance(length, Integer) and length.value > 0:
+    # If the sequence is known to be non-empty, skip the first condition check, unless the
+    # item is read as part of the condition
+    if isinstance(length, Integer) and length.value > 0 and not for_gen.reads_item_in_condition():
         builder.goto(body_block)
         builder.activate_block(condition_block)
     else:
@@ -522,7 +525,7 @@ def generator_loop_helper(
 @contextmanager
 def comprehension_scope(
     builder: IRBuilder, node: GeneratorExpr | DictionaryComprehension
-) -> Iterator[None]:
+) -> Generator[None]:
     """Enter a lightweight scope for a comprehension, if it needs one.
 
     A comprehension gets a scope when it contains a lambda, so that the closure/env-class
@@ -778,14 +781,15 @@ class AssignmentCollector(TraverserVisitor):
         super().visit_mapping_pattern(o)
 
 
-def accept_loop_state(
+def accept_unaliased(
     builder: IRBuilder, expr: Expression, reassigned: AbstractSet[SymbolNode]
 ) -> Value:
-    """Evaluate the object to iterate over, or the end of a range.
+    """Evaluate an expression whose value is read again later.
 
-    Specialized loops read this value again on every iteration. If it's the register
-    of a local variable that the loop may assign to, copy it to a new register, since
-    the assignment must not affect the iteration (as in "for x in a: a = []").
+    If the value is the register of a local variable in "reassigned", copy it to a new
+    register, so that assigning to the variable doesn't change the value read later.
+    Examples are the iterable of a specialized loop ("for x in a: a = []") and the
+    subject of a match statement ("match x: case [x, y]: ...").
     """
     value = builder.accept(expr)
     if isinstance(value, Register):
@@ -814,7 +818,7 @@ def make_for_loop_generator(
     If "nested" is True, this is a nested iterator such as "e" in "enumerate(e)".
 
     "reassigned" contains the local variables that the loop may assign to
-    (see accept_loop_state).
+    (see accept_unaliased).
     """
 
     # Do an async loop if needed. async is always generic
@@ -829,7 +833,7 @@ def make_for_loop_generator(
     rtyp = builder.node_type(expr)
     if is_indexed_sequence_rprimitive(rtyp) or isinstance(rtyp, RVec):
         # Special case "for x in <seq>" for concrete sequence types.
-        expr_reg = accept_loop_state(builder, expr, reassigned)
+        expr_reg = accept_unaliased(builder, expr, reassigned)
         target_type = builder.get_sequence_type(expr)
 
         for_list = ForSequence(builder, index, body_block, loop_exit, line, nested)
@@ -838,7 +842,7 @@ def make_for_loop_generator(
 
     if is_dict_rprimitive(rtyp):
         # Special case "for k in <dict>".
-        expr_reg = accept_loop_state(builder, expr, reassigned)
+        expr_reg = accept_unaliased(builder, expr, reassigned)
         target_type = builder.get_dict_key_type(expr)
 
         for_dict = ForDictionaryKeys(builder, index, body_block, loop_exit, line, nested)
@@ -860,10 +864,10 @@ def make_for_loop_generator(
             # direction of comparison to do.
             if len(expr.args) == 1:
                 start_reg: Value = Integer(0)
-                end_reg = accept_loop_state(builder, expr.args[0], reassigned)
+                end_reg = accept_unaliased(builder, expr.args[0], reassigned)
             else:
                 start_reg = builder.accept(expr.args[0])
-                end_reg = accept_loop_state(builder, expr.args[1], reassigned)
+                end_reg = accept_unaliased(builder, expr.args[1], reassigned)
             if len(expr.args) == 3:
                 step = builder.extract_int(expr.args[2])
                 assert step is not None
@@ -909,7 +913,7 @@ def make_for_loop_generator(
             and is_indexed_sequence_rprimitive(builder.node_type(expr.args[0]))
         ):
             # Special case "for x in reversed(<list>)".
-            expr_reg = accept_loop_state(builder, expr.args[0], reassigned)
+            expr_reg = accept_unaliased(builder, expr.args[0], reassigned)
             target_type = builder.get_sequence_type(expr)
 
             for_list = ForSequence(builder, index, body_block, loop_exit, line, nested)
@@ -919,7 +923,7 @@ def make_for_loop_generator(
         # Special cases for dictionary iterator methods, like dict.items().
         rtype = builder.node_type(expr.callee.expr)
         if is_dict_rprimitive(rtype) and expr.callee.name in ("keys", "values", "items"):
-            expr_reg = accept_loop_state(builder, expr.callee.expr, reassigned)
+            expr_reg = accept_unaliased(builder, expr.callee.expr, reassigned)
             for_dict_type: type[ForGenerator] | None = None
             if expr.callee.name == "keys":
                 target_type = builder.get_dict_key_type(expr.callee.expr)
@@ -1247,6 +1251,12 @@ class ForSequence(ForGenerator):
             index_reg = builder.builder.int_sub(len_val, 1)
         self.index_target = builder.ensure_register(index_reg)
         self.target_type = target_type
+        # On free-threaded builds another thread could shrink a list after the length
+        # check, so the item read can find that the index is out of range. Stop the loop
+        # in that case, like the list iterator.
+        self.item_may_be_missing = (
+            is_list_rprimitive(expr_reg.type) and builder.options.target_python.free_threaded
+        )
 
     def gen_condition(self) -> None:
         builder = self.builder
@@ -1270,22 +1280,36 @@ class ForSequence(ForGenerator):
             # (unless input is immutable type).
             len_reg = builder.read(self.length_reg, line)
         comparison = builder.binary_op(builder.read(self.index_target, line), len_reg, "<", line)
-        if self.nested:
+        if self.reads_item_in_condition():
             # In zip() or enumerate(), read the item right after the length check, as
             # the sequence's iterator would. Other iterators may be advanced and other
             # loop targets assigned before our begin_body(), and either could shrink
-            # the sequence.
+            # the sequence. If the item may be missing, also stop the loop here.
             read_block = BasicBlock()
             builder.add_bool_branch(comparison, read_block, self.loop_exit)
             builder.activate_block(read_block)
             self.next_reg = self.read_item()
-            builder.goto(self.body_block)
+            if self.item_may_be_missing:
+                builder.add(
+                    Branch(self.next_reg, self.loop_exit, self.body_block, Branch.IS_ERROR)
+                )
+            else:
+                builder.goto(self.body_block)
         else:
             builder.add_bool_branch(comparison, self.body_block, self.loop_exit)
+
+    def reads_item_in_condition(self) -> bool:
+        return self.nested or self.item_may_be_missing
 
     def read_item(self) -> Value:
         builder = self.builder
         line = self.line
+        if self.item_may_be_missing:
+            return builder.call_c(
+                list_get_item_or_null_op,
+                [builder.read(self.expr_target, line), builder.read(self.index_target, line)],
+                line,
+            )
         return unsafe_index(
             builder,
             builder.read(self.expr_target, line),
@@ -1297,7 +1321,7 @@ class ForSequence(ForGenerator):
         builder = self.builder
         line = self.line
         # Read the next list item, unless gen_condition() already did.
-        value_box = self.next_reg if self.nested else self.read_item()
+        value_box = self.next_reg if self.reads_item_in_condition() else self.read_item()
         # We coerce to the type of list elements here so that
         # iterating with tuple unpacking generates a tuple based
         # unpack instead of an iterator based one.

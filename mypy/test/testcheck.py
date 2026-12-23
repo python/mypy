@@ -44,8 +44,6 @@ import pytest
 typecheck_files = find_test_files(pattern="check-*.test")
 
 # Tests that use Python version specific features:
-if sys.version_info < (3, 11):
-    typecheck_files.remove("check-python311.test")
 if sys.version_info < (3, 12):
     typecheck_files.remove("check-python312.test")
 if sys.version_info < (3, 13):
@@ -54,6 +52,8 @@ if sys.version_info < (3, 14):
     typecheck_files.remove("check-python314.test")
 if sys.version_info < (3, 15):
     typecheck_files.remove("check-python315.test")
+if sys.version_info < (3, 16):
+    typecheck_files.remove("check-python316.test")
 
 
 class TypeCheckSuite(DataSuite):

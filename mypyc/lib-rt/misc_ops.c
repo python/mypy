@@ -64,13 +64,11 @@ PyObject *CPyIter_Send(PyObject *iter, PyObject *val, PyObject **stop_iter_value
 // Signals an error (2) if the an exception should be propagated.
 int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
 {
-    PyObject *exc_type = (PyObject *)Py_TYPE(CPy_ExcState()->exc_value);
-    PyObject *type, *value, *traceback;
     PyObject *_m;
     PyObject *res;
     *outp = NULL;
 
-    if (PyErr_GivenExceptionMatches(exc_type, PyExc_GeneratorExit)) {
+    if (CPy_ExceptionMatches(PyExc_GeneratorExit)) {
         _m = PyObject_GetAttr(iter, mypyc_interned_str.close_);
         if (_m) {
             res = PyObject_CallNoArgs(_m);
@@ -86,11 +84,11 @@ int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
     } else {
         _m = PyObject_GetAttr(iter, mypyc_interned_str.throw_);
         if (_m) {
-            _CPy_GetExcInfo(&type, &value, &traceback);
-            res = PyObject_CallFunctionObjArgs(_m, type, value, traceback, NULL);
-            Py_DECREF(type);
+            // The exception already carries its traceback. The three-argument
+            // form of throw() is deprecated since Python 3.12.
+            PyObject *value = CPy_GetExcValue();
+            res = PyObject_CallOneArg(_m, value);
             Py_DECREF(value);
-            Py_DECREF(traceback);
             Py_DECREF(_m);
             if (res) {
                 *outp = res;
@@ -310,6 +308,19 @@ PyObject *CPyType_FromTemplate(PyObject *template,
         goto error;
 
     assert(t->ht_type.tp_base != NULL);
+
+    // Instances must be large enough to hold the fields of the base class, or the
+    // base class would write past the end of the object. PyType_Ready doesn't check
+    // this, so we do it here to catch unsupported builtin base classes. Traits are
+    // skipped, since they are never instantiated and may use sizeof(PyObject) as a
+    // placeholder size.
+    if (t->ht_type.tp_basicsize < t->ht_type.tp_base->tp_basicsize
+            && t->ht_type.tp_basicsize != sizeof(PyObject)) {
+        PyErr_Format(PyExc_TypeError,
+                     "mypyc: instance layout of '%s' is too small for base class '%s'",
+                     template_->tp_name, t->ht_type.tp_base->tp_name);
+        goto error;
+    }
 
     // XXX: This is a terrible hack to work around a cpython check on
     // the mro. It was needed for mypy.stats. I need to investigate

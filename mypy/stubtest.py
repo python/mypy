@@ -1704,6 +1704,17 @@ def verify_decorator(
         yield from verify(func, runtime, object_path)
 
 
+# The runtime types of PEP 695 `type` statements and of `typing_extensions.TypeAliasType(...)`.
+# They are distinct classes on some Python and typing_extensions versions, so check for both.
+_TYPE_ALIAS_TYPES: Final = tuple(
+    dict.fromkeys(
+        t
+        for t in (getattr(typing, "TypeAliasType", None), typing_extensions.TypeAliasType)
+        if t is not None
+    )
+)
+
+
 @verify.register(nodes.TypeAlias)
 def verify_typealias(
     stub: nodes.TypeAlias, runtime: MaybeMissing[Any], object_path: list[str]
@@ -1713,6 +1724,13 @@ def verify_typealias(
     if isinstance(runtime, Missing):
         yield Error(object_path, "is not present at runtime", stub, runtime, stub_desc=stub_desc)
         return
+    if isinstance(runtime, _TYPE_ALIAS_TYPES):
+        # A `type X = ...` alias: what it stands for is its `__value__`, which is evaluated
+        # lazily and can fail, e.g. on a forward reference to a name that only exists in stubs.
+        try:
+            runtime = runtime.__value__
+        except Exception:
+            return
     runtime_origin = get_origin(runtime) or runtime
     if isinstance(stub_target, mypy.types.Instance):
         if not isinstance(runtime_origin, type):
@@ -1750,6 +1768,14 @@ def verify_typealias(
         yield from verify_typeinfo(stub_origin, runtime_origin, object_path, is_alias_target=True)
         return
     if isinstance(stub_target, mypy.types.UnionType):
+        # mypy represents `Literal[1, 2]` as a union of literal types, but at runtime it is a
+        # `Literal`, not a `Union`
+        if runtime_origin in (typing.Literal, typing_extensions.Literal) and all(
+            isinstance(mypy.types.get_proper_type(item), mypy.types.LiteralType)
+            for item in stub_target.items
+        ):
+            # could check Literal contents here...
+            return
         # complain if runtime is not a Union or UnionType
         if runtime_origin is not Union and not isinstance(runtime, types.UnionType):
             yield Error(object_path, "is not a Union", stub, runtime, stub_desc=str(stub_target))

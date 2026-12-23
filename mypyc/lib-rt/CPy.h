@@ -812,6 +812,7 @@ double CPyFloat_Exp(double x);
 double CPyFloat_Log(double x);
 CPyTagged CPyFloat_Floor(double x);
 CPyTagged CPyFloat_Ceil(double x);
+CPyTagged CPyFloat_Round(double x);
 double CPyFloat_FromTagged(CPyTagged x);
 bool CPyFloat_IsInf(double x);
 bool CPyFloat_IsNaN(double x);
@@ -1049,6 +1050,17 @@ PyObject *CPyList_GetItemShortBorrow(PyObject *list, CPyTagged index);
 PyObject *CPyList_GetItemInt64Borrow(PyObject *list, int64_t index);
 PyObject *CPyList_GetItemUInt64Borrow(PyObject *list, uint64_t index);
 void CPyList_SetItemUnsafe(PyObject *list, Py_ssize_t index, PyObject *value);
+
+// Return a new reference to list[index] for a non-negative index, or NULL without an
+// exception if the index is out of range. This is used for iterating over a list on
+// free-threaded builds, where another thread could shrink the list after a bounds check.
+static inline PyObject *CPyList_GetItemOrNull(PyObject *list, Py_ssize_t index) {
+    PyObject *item = PyList_GetItemRef(list, index);
+    if (item == NULL) {
+        PyErr_Clear();
+    }
+    return item;
+}
 
 // Reduce the size of a list that is being built using CPyList_SetItemUnsafe.
 // Items at or after the new size must not have been set.
@@ -1350,11 +1362,11 @@ PyObject *CPy_GetExcValue(void);
 tuple_T3OOO CPy_GetExcInfo(void);
 void _CPy_GetExcInfo(PyObject **p_type, PyObject **p_value, PyObject **p_traceback);
 void CPyError_OutOfMemory(void);
-void CPy_TypeError(const char *expected, PyObject *value);
-void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
-void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
+CPy_COLD void CPy_TypeError(const char *expected, PyObject *value);
+CPy_COLD void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
+CPy_COLD void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
                             PyObject *globals, const char *expected, PyObject *value);
-void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
+CPy_COLD void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
                         const char *attrname, int line, PyObject *globals);
 
 

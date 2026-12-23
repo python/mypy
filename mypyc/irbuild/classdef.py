@@ -951,7 +951,10 @@ def generate_attr_defaults_init(
                 origin_module if origin_module != builder.module_name else None
             )
             try:
-                val = builder.coerce(builder.accept(stmt.rvalue), attr_type, stmt.line)
+                # The rvalue was also transformed in the class body.
+                val = builder.coerce(
+                    builder.accept(stmt.rvalue, allow_duplicate=True), attr_type, stmt.line
+                )
             finally:
                 builder.globals_lookup_module = None
             init = SetAttr(self_var, lvalue.name, val, stmt.rvalue.line)

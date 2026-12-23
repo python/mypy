@@ -12,7 +12,7 @@ import contextlib
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from io import StringIO
 from pathlib import Path
 from typing import Any, cast
@@ -26,7 +26,7 @@ from mypy.test.helpers import Suite
 
 
 @contextlib.contextmanager
-def _available_threads(value: int) -> Iterator[None]:
+def _available_threads(value: int) -> Generator[None]:
     previous = util._AVAILABLE_THREADS
     util._AVAILABLE_THREADS = value
     try:

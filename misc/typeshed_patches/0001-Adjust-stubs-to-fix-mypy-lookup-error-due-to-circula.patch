@@ -1,4 +1,4 @@
-From 8985351bf6f917db1a7b15ffed95ec2357d9819d Mon Sep 17 00:00:00 2001
+From 9270219081c014ff49408deceefa158a3b854d7b Mon Sep 17 00:00:00 2001
 From: Marc Mueller <30130371+cdce8p@users.noreply.github.com>
 Date: Mon, 18 May 2026 17:33:09 +0200
 Subject: [PATCH] Adjust stubs to fix mypy lookup error due to circular
@@ -45,10 +45,10 @@ index 984f932e3..0ad928934 100644
  if sys.version_info >= (3, 11):
      class Positions(NamedTuple):
 diff --git a/mypy/typeshed/stdlib/inspect.pyi b/mypy/typeshed/stdlib/inspect.pyi
-index cc39a7c9f..0ca4cff75 100644
+index 9bca21ab2..410264820 100644
 --- a/mypy/typeshed/stdlib/inspect.pyi
 +++ b/mypy/typeshed/stdlib/inspect.pyi
-@@ -196,8 +196,8 @@ if sys.version_info >= (3, 14):
+@@ -195,8 +195,8 @@ if sys.version_info >= (3, 14):
  
  modulesbyfile: dict[str, Any]
  
@@ -60,7 +60,7 @@ index cc39a7c9f..0ca4cff75 100644
  _GetMembersReturn: TypeAlias = list[tuple[str, _T]]
  
 diff --git a/mypy/typeshed/stdlib/itertools.pyi b/mypy/typeshed/stdlib/itertools.pyi
-index d26a4e1da..60e79bc2e 100644
+index 9aeb9972b..d87bb0576 100644
 --- a/mypy/typeshed/stdlib/itertools.pyi
 +++ b/mypy/typeshed/stdlib/itertools.pyi
 @@ -23,7 +23,7 @@ _T10 = TypeVar("_T10")
@@ -73,28 +73,27 @@ index d26a4e1da..60e79bc2e 100644
  # Technically count can take anything that implements a number protocol and has an add method
  # but we can't enforce the add method
 diff --git a/mypy/typeshed/stdlib/time.pyi b/mypy/typeshed/stdlib/time.pyi
-index ac53089b8..9b5344b32 100644
+index 7dacbe6c9..b1068caa3 100644
 --- a/mypy/typeshed/stdlib/time.pyi
 +++ b/mypy/typeshed/stdlib/time.pyi
-@@ -1,15 +1,15 @@
+@@ -1,14 +1,14 @@
  import sys
- from _typeshed import structseq
+ from _typeshed import FloatInt, structseq
 -from typing import Any, Final, Literal, Protocol, SupportsFloat, SupportsIndex, TypeAlias, final, type_check_only
 +from typing import Any, Final, Literal, Protocol, SupportsFloat, SupportsIndex, TypeAlias, Union, final, type_check_only
  
  _TimeTuple: TypeAlias = tuple[int, int, int, int, int, int, int, int, int]
  
  if sys.version_info >= (3, 15):
-     # anticipate on https://github.com/python/cpython/pull/139224
 -    _SupportsFloatOrIndex: TypeAlias = SupportsFloat | SupportsIndex
 +    _SupportsFloatOrIndex: TypeAlias = Union[SupportsFloat, SupportsIndex]
  else:
-     # before, time functions only accept (subclass of) float, *not* SupportsFloat
+     # time functions only accept float, *not* SupportsFloat
 -    _SupportsFloatOrIndex: TypeAlias = float | SupportsIndex
 +    _SupportsFloatOrIndex: TypeAlias = Union[float, SupportsIndex]
  
  altzone: int
  daylight: int
 -- 
-2.54.0
+2.56.1
 

@@ -7,7 +7,7 @@ import os
 import os.path
 import re
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 
 from mypy import build
 from mypy.defaults import PYTHON3_VERSION_MIN
@@ -53,7 +53,7 @@ def builtins_wrapper(
 
 
 @contextlib.contextmanager
-def use_custom_builtins(builtins_path: str, testcase: DataDrivenTestCase) -> Iterator[None]:
+def use_custom_builtins(builtins_path: str, testcase: DataDrivenTestCase) -> Generator[None]:
     for path, _ in testcase.files:
         if os.path.basename(path) == "builtins.pyi":
             default_builtins = False
@@ -272,6 +272,7 @@ def infer_ir_build_options_from_test_name(name: str) -> CompilerOptions | None:
     options = CompilerOptions(
         strip_asserts="StripAssert" in name,
         strict_traceback_checks=True,
+        strict_accept_checks=True,
         target_python=infer_target_python_from_test_name(name),
     )
     if has_test_name_tag(name, "experimental"):

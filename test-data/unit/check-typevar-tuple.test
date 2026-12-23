@@ -2807,6 +2807,16 @@ x: MyTuple[int, str]
 reveal_type(x[0])  # N: Revealed type is "Any"
 [builtins fixtures/tuple.pyi]
 
+[case testInvalidUnpackOfPEP604UnionInBaseHasLine]
+from typing import TypeVarTuple, Generic, Unpack
+
+Ts = TypeVarTuple("Ts")
+
+class A(tuple[Unpack[int | str]], Generic[Unpack[Ts]]):  # E: "int | str" cannot be unpacked (must be tuple or TypeVarTuple)
+    ...
+class B(tuple[Unpack[int | str]]): ...  # type: ignore[valid-type]
+[builtins fixtures/tuple.pyi]
+
 [case testHigherOrderFunctionUnpackTypeVarTupleViaParamSpec_no_verbose_reveal]
 from typing import Callable, ParamSpec, TypeVar, TypeVarTuple, Unpack
 
@@ -2986,6 +2996,19 @@ def ge1_to_1(shape: Ge1) -> tuple[int]:
     return shape
 def ge1_to_2(shape: Ge1) -> tuple[int, int]:
     return shape
+[builtins fixtures/tuple.pyi]
+
+[case testVariadicTupleUnpackingWithGenericIteratorMethod]
+from typing import Any, TypeVar, Unpack
+
+T = TypeVar("T")
+
+class Iter:
+    def __iter__(self) -> Iter: ...
+    def __next__(self, default: T | None = None) -> tuple[Unpack[tuple[Any, ...]], T]: ...
+
+def f(it: Iter) -> None:
+    out: tuple[Unpack[tuple[Any, ...]], int] = (*it, 1)
 [builtins fixtures/tuple.pyi]
 
 [case testVariadicTupleSubtypingWithAnyExtra]

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Iterator, Sequence, Set as AbstractSet
+from collections.abc import Generator, Sequence, Set as AbstractSet
 from contextlib import contextmanager
 from typing import Final, overload
 
@@ -283,7 +283,7 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
 
     @abstractmethod
     @contextmanager
-    def checking_await_set(self) -> Iterator[None]:
+    def checking_await_set(self) -> Generator[None]:
         raise NotImplementedError
 
     @abstractmethod
@@ -365,13 +365,13 @@ class CheckerScope:
         return len(self.stack) == 1
 
     @contextmanager
-    def push_function(self, item: FuncItem) -> Iterator[None]:
+    def push_function(self, item: FuncItem) -> Generator[None]:
         self.stack.append(item)
         yield
         self.stack.pop()
 
     @contextmanager
-    def push_class(self, info: TypeInfo) -> Iterator[None]:
+    def push_class(self, info: TypeInfo) -> Generator[None]:
         self.stack.append(info)
         yield
         self.stack.pop()
