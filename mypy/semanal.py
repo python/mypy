@@ -2931,12 +2931,18 @@ class SemanticAnalyzer(
         defn.info.declared_metaclass = declared_metaclass
         defn.info.metaclass_type = defn.info.calculate_metaclass_type()
         if any(info.is_protocol for info in defn.info.mro):
+            # metaclass_type being None can be the result of a metaclass conflict, in which case
+            # setting it to ABCMeta is unsafe.
+            # TODO: conflicts with a protocol's implicit ABCMeta are not detected, see #13979
+            has_metaclass_conflict = (
+                defn.info.metaclass_type is None
+                and defn.info.explain_metaclass_conflict() is not None
+            )
             if (
                 not defn.info.metaclass_type
                 or defn.info.metaclass_type.type.fullname == "builtins.type"
-            ):
+            ) and not has_metaclass_conflict:
                 # All protocols and their subclasses have ABCMeta metaclass by default.
-                # TODO: add a metaclass conflict check if there is another metaclass.
                 abc_meta = self.named_type_or_none("abc.ABCMeta", [])
                 if abc_meta is not None:  # May be None in tests with incomplete lib-stub.
                     defn.info.metaclass_type = abc_meta
