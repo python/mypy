@@ -1403,6 +1403,29 @@ static inline bool CPy_TypeCheck(PyObject *o, PyObject *type) {
     return PyObject_TypeCheck(o, (PyTypeObject *)type);
 }
 
+static inline bool CPy_TypeCheckByDepth(PyObject *o, PyTypeObject *type, Py_ssize_t depth) {
+    PyTypeObject *actual = Py_TYPE(o);
+    if (actual == type) {
+        return true;
+    }
+    // With single inheritance the base has the same position from the
+    // end of each subclass MRO.
+    PyObject *mro = actual->tp_mro;
+    if (likely(mro != NULL)) {
+        Py_ssize_t index = PyTuple_GET_SIZE(mro) - depth;
+        if (likely(index > 0)) {
+            if (likely(PyTuple_GET_ITEM(mro, index) == (PyObject *)type)) {
+                return true;
+            }
+            // A trait can displace the primary base
+            if (PyTuple_GET_ITEM(mro, 1) == (PyObject *)type) {
+                return true;
+            }
+        }
+    }
+    return PyType_IsSubtype(actual, type);
+}
+
 static inline PyObject *CPy_TYPE(PyObject *obj) {
     PyObject *result = (PyObject *)Py_TYPE(obj);
     Py_INCREF(result);
