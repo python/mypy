@@ -3517,8 +3517,7 @@ class SemanticAnalyzer(
         if isinstance(s.type, UnboundType):
             lookup = self.lookup_qualified(s.type.name, s, suppress_errors=True)
             if lookup and isinstance(lookup.node, PlaceholderNode):
-                if isinstance(lookup.node.node, ImportFrom):
-                    return True
+                return True
         return False
 
     def should_wait_rhs(self, rv: Expression) -> bool:
