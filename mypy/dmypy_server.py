@@ -180,6 +180,8 @@ class Server:
         self.options_snapshot = options.snapshot()
         self.timeout = timeout
         self.fine_grained_manager: FineGrainedBuildManager | None = None
+        # Modules given to the last check, as opposed to found by following imports
+        self.explicit_modules: set[str] = set()
 
         if os.path.isfile(status_file):
             os.unlink(status_file)
@@ -456,6 +458,7 @@ class Server:
         """
         old_export_types = self.options.export_types
         self.options.export_types = self.options.export_types or export_types
+        self.explicit_modules = {source.module for source in sources}
         if not self.fine_grained_manager:
             res = self.initialize_fine_grained(sources, is_tty, terminal_width, trusted_cache)
         else:
@@ -679,11 +682,13 @@ class Server:
         manager = fine_grained_manager.manager
 
         orig_modules = list(graph.keys())
+        manager.search_paths = compute_search_paths(sources, manager.options, manager.data_dir)
+        # Do this first, so that no module is left pointing at a removed stub package.
+        self.update_relocated_stub_modules()
 
         self.update_sources(sources, trusted)
         if changed_paths is None:
             changed_paths = self.fswatcher.find_changed()
-        manager.search_paths = compute_search_paths(sources, manager.options, manager.data_dir)
 
         t1 = time.time()
         manager.log(f"fine-grained increment: find_changed: {t1 - t0:.3f}s")
@@ -791,6 +796,58 @@ class Server:
         )
 
         return messages
+
+    def update_relocated_stub_modules(self) -> None:
+        """Update followed modules that now resolve to a different file due to stubs.
+
+        Installing or uninstalling a PEP 561 stub package changes where a module is
+        found, but not necessarily any file that we watch (inline types stay put).
+        """
+        assert self.fine_grained_manager is not None
+        graph = self.fine_grained_manager.graph
+        search_paths = self.fine_grained_manager.manager.search_paths
+
+        installed: set[str] = set()
+        for directory in search_paths.package_path:
+            try:
+                entries = self.fscache.listdir(directory)
+            except OSError:
+                continue
+            installed.update(e[: -len("-stubs")] for e in entries if e.endswith("-stubs"))
+
+        finder = FindModuleCache(search_paths, self.fscache, self.options)
+        moved: list[tuple[str, str]] = []
+        removed: list[tuple[str, str]] = []
+        for module, state in graph.items():
+            if module in self.explicit_modules or state.path is None:
+                continue
+            top_level = module.partition(".")[0]
+            # Either there are stubs now, or the module came from stubs before.
+            if (
+                top_level not in installed
+                and f"{os.sep}{top_level}-stubs{os.sep}" not in state.path
+            ):
+                continue
+            path = finder.find_module(module, fast_path=True)
+            if path == state.path:
+                continue
+            if isinstance(path, str) and self.fscache.isfile(path):
+                moved.append((module, path))
+            else:
+                # Not found, or now a namespace package: the importers will find out.
+                removed.append((module, state.path))
+
+        # Reload the importers of removed modules, to report them as missing.
+        gone = {module for module, _ in removed}
+        skip = gone | {module for module, _ in moved}
+        importers = [
+            (module, state.xpath)
+            for module, state in graph.items()
+            if module not in skip and not gone.isdisjoint(state.dependencies)
+        ]
+        # These do nothing if given no modules.
+        self.fine_grained_manager.update([], removed)
+        self.fine_grained_manager.update(moved + importers, [], followed=True)
 
     def find_reachable_changed_modules(
         self,
