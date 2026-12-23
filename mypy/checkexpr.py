@@ -2225,13 +2225,9 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         # arguments explicitly.
         skip_ids: set[TypeVarId] = set()
         if not callable.is_type_obj():
-            param_tvar_ids = {
-                tv.id for arg in callable.arg_types for tv in get_all_type_vars(arg)
-            }
+            param_tvar_ids = {tv.id for arg in callable.arg_types for tv in get_all_type_vars(arg)}
             skip_ids = {
-                tv.id
-                for tv in callable.variables
-                if tv.has_default() and tv.id in param_tvar_ids
+                tv.id for tv in callable.variables if tv.has_default() and tv.id in param_tvar_ids
             }
         infer_vars = [tv for tv in callable.variables if tv.id not in skip_ids]
         args, constraints = infer_type_arguments(
