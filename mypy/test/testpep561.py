@@ -13,7 +13,7 @@ import filelock
 import mypy.api
 from mypy.test.config import package_path, pip_lock, pip_timeout, test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
-from mypy.test.helpers import assert_string_arrays_equal, perform_file_operations
+from mypy.test.helpers import Suite, assert_string_arrays_equal, perform_file_operations
 
 # NOTE: options.use_builtins_fixtures should not be set in these
 # tests, otherwise mypy will ignore installed third-party packages.
@@ -152,3 +152,41 @@ def parse_mypy_args(line: str) -> list[str]:
     if not m:
         return []  # No args; mypy will spit out an error.
     return m.group(1).split()
+
+
+class IncrementalUntypedPackageSuite(Suite):
+    def test_installing_untyped_package_invalidates_cache(self) -> None:
+        # A missing package that gets installed without type hints should
+        # change the cached import-not-found error to import-untyped,
+        # instead of replaying the stale error from the cache.
+        with virtualenv() as venv, tempfile.TemporaryDirectory() as project_dir:
+            _, python_executable = venv
+            site_packages = subprocess.check_output(
+                [python_executable, "-c", "import site; print(site.getsitepackages()[0])"],
+                text=True,
+            ).strip()
+            main = os.path.join(project_dir, "main.py")
+            with open(main, "w", encoding="utf-8") as f:
+                f.write("import untyped_pkg_xyz\n")
+            args = [
+                main,
+                f"--python-executable={python_executable}",
+                f"--cache-dir={os.path.join(project_dir, '.mypy_cache')}",
+                "--no-error-summary",
+            ]
+
+            out, _, _ = mypy.api.run(args)
+            assert "import-not-found" in out, out
+
+            pkg_dir = os.path.join(site_packages, "untyped_pkg_xyz")
+            os.makedirs(pkg_dir)
+            with open(os.path.join(pkg_dir, "__init__.py"), "w", encoding="utf-8") as f:
+                f.write("x = 1\n")
+
+            out, _, _ = mypy.api.run(args)
+            assert "import-untyped" in out, out
+            assert "import-not-found" not in out, out
+
+            # The updated result is itself cached correctly.
+            out, _, _ = mypy.api.run(args)
+            assert "import-untyped" in out, out
