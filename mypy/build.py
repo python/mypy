@@ -2451,7 +2451,9 @@ def validate_meta(
             if stat.S_ISDIR(st.st_mode):
                 source_hash = ""
             else:
-                source_hash = manager.fscache.hash_digest(path)
+                # Shadow files replace the on-disk source; stat already uses
+                # that path, so hash it too or racy validation sees a mismatch.
+                source_hash = manager.fscache.hash_digest(manager.maybe_swap_for_shadow_path(path))
         except (OSError, UnicodeDecodeError, DecodeError):
             return None
         manager.add_stats(validate_hash_time=time.time() - t0)
