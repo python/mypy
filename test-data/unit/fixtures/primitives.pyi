@@ -39,17 +39,20 @@ class str(Sequence[str]):
     def join(self, iterable: Iterable[str], /) -> str: pass
     def split(self, sep: str = ...) -> list[str]: pass
 class bytes(Sequence[int]):
+    def __buffer__(self, flags: int, /) -> memoryview: pass
     def __iter__(self) -> Iterator[int]: pass
     def __contains__(self, other: object) -> bool: pass
     def __getitem__(self, item: int) -> int: pass
     def __eq__(self, other: object) -> bool: pass
 class bytearray(Sequence[int]):
+    def __buffer__(self, flags: int, /) -> memoryview: pass
     def __init__(self, x: bytes) -> None: pass
     def __iter__(self) -> Iterator[int]: pass
     def __contains__(self, other: object) -> bool: pass
     def __getitem__(self, item: int) -> int: pass
     def __eq__(self, other: object) -> bool: pass
 class memoryview(Sequence[int]):
+    def __buffer__(self, flags: int, /) -> memoryview: pass
     def __init__(self, x: bytes) -> None: pass
     def __iter__(self) -> Iterator[int]: pass
     def __contains__(self, other: object) -> bool: pass
