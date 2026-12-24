@@ -96,22 +96,12 @@ class MapActualsToFormalsSuite(Suite):
 
         # TypedDict key "args" with (*args, **kwargs) -> maps to **kwargs (index 1)
         result = map_actuals_to_formals(
-            [ARG_STAR2],
-            [None],
-            [ARG_STAR, ARG_STAR2],
-            ["args", "kwargs"],
-            lambda i: td,
+            [ARG_STAR2], [None], [ARG_STAR, ARG_STAR2], ["args", "kwargs"], lambda i: td
         )
         assert_equal(result, [[], [0]])
 
         # TypedDict key "args" with (*args) only -> maps to nothing
-        result = map_actuals_to_formals(
-            [ARG_STAR2],
-            [None],
-            [ARG_STAR],
-            ["args"],
-            lambda i: td,
-        )
+        result = map_actuals_to_formals([ARG_STAR2], [None], [ARG_STAR], ["args"], lambda i: td)
         assert_equal(result, [[]])
 
         # Normal named parameter matching TypedDict key
@@ -142,11 +132,7 @@ class MapActualsToFormalsSuite(Suite):
         fx = TypeFixture()
         td = TypedDictType({"other": fx.str_type}, set(), set(), fx.std_tuple)
         result = map_actuals_to_formals(
-            [ARG_STAR2],
-            [None],
-            [ARG_STAR, ARG_STAR2],
-            ["args", "kwargs"],
-            lambda i: td,
+            [ARG_STAR2], [None], [ARG_STAR, ARG_STAR2], ["args", "kwargs"], lambda i: td
         )
         assert_equal(result, [[], [0]])
 
