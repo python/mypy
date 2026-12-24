@@ -238,7 +238,7 @@ class Attribute:
             self.init_type = None
 
 
-def _determine_eq_order(ctx: mypy.plugin.ClassDefContext) -> bool:
+def _determine_eq_order(ctx: mypy.plugin.ClassDefContext, order_default: bool = True) -> bool:
     """
     Validate the combination of *cmp*, *eq*, and *order*. Derive the effective
     value of order.
@@ -259,7 +259,7 @@ def _determine_eq_order(ctx: mypy.plugin.ClassDefContext) -> bool:
         eq = True
 
     if order is None:
-        order = eq
+        order = eq if order_default else False
 
     if eq is False and order is True:
         ctx.api.fail("eq must be True if order is True", ctx.reason)
@@ -310,6 +310,7 @@ def attr_class_maker_callback(
     auto_attribs_default: bool | None = False,
     frozen_default: bool = False,
     slots_default: bool = False,
+    order_default: bool = True,
 ) -> bool:
     """Add necessary dunder methods to classes decorated with attr.s.
 
@@ -331,7 +332,7 @@ def attr_class_maker_callback(
         # This hook is called during semantic analysis, but it uses a bunch of
         # type-checking ops, so it needs the strict optional set properly.
         return attr_class_maker_callback_impl(
-            ctx, auto_attribs_default, frozen_default, slots_default
+            ctx, auto_attribs_default, frozen_default, slots_default, order_default
         )
 
 
@@ -340,12 +341,13 @@ def attr_class_maker_callback_impl(
     auto_attribs_default: bool | None,
     frozen_default: bool,
     slots_default: bool,
+    order_default: bool = True,
 ) -> bool:
     info = ctx.cls.info
 
     init = _get_decorator_bool_argument(ctx, "init", True)
     frozen = _get_frozen(ctx, frozen_default)
-    order = _determine_eq_order(ctx)
+    order = _determine_eq_order(ctx, order_default)
     slots = _get_decorator_bool_argument(ctx, "slots", slots_default)
 
     auto_attribs = _get_decorator_optional_bool_argument(ctx, "auto_attribs", auto_attribs_default)
