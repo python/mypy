@@ -4370,3 +4370,63 @@ y: Union[str, int]
 if int():
     y = imprecise
     reveal_type(y)  # N: Revealed type is "builtins.str | builtins.int"
+
+[case testIndexedAssignmentInvalidatesNarrowing]
+def foo(t: list[int | str]) -> int:
+    assert isinstance(t[0], int)
+    t[0] = "coucou"
+    reveal_type(t[0])  # N: Revealed type is "builtins.int | builtins.str"
+    return t[0]  # E: Incompatible return value type (got "int | str", expected "int")
+
+def foo_branch(t: list[int | str], flag: bool) -> int:
+    assert isinstance(t[0], int)
+    if flag:
+        t[0] = "coucou"
+        return 0
+    return t[0]
+
+def foo_branch_fallthrough(t: list[int | str], flag: bool) -> int:
+    assert isinstance(t[0], int)
+    if flag:
+        t[0] = "coucou"
+    return t[0]  # E: Incompatible return value type (got "int | str", expected "int")
+
+def foo_dict(d: dict[str, int | str]) -> int:
+    assert isinstance(d["a"], int)
+    d["b"] = "other"
+    reveal_type(d["a"])  # N: Revealed type is "builtins.int"
+    d["a"] = "coucou"
+    reveal_type(d["a"])  # N: Revealed type is "builtins.int | builtins.str"
+    return d["a"]  # E: Incompatible return value type (got "int | str", expected "int")
+
+class Box:
+    x: int | str
+
+def foo_nested(t: list[Box]) -> int:
+    assert isinstance(t[0].x, int)
+    t[0] = Box()
+    reveal_type(t[0].x)  # N: Revealed type is "builtins.int | builtins.str"
+    return t[0].x  # E: Incompatible return value type (got "int | str", expected "int")
+
+def foo_try(t: list[int | str]) -> int:
+    assert isinstance(t[0], int)
+    try:
+        t[0] = "coucou"
+        return 0
+    except:
+        return t[0]  # E: Incompatible return value type (got "int | str", expected "int")
+
+def foo_any(t: list[int | str], a: object) -> int:
+    from typing import Any
+    x: Any = a
+    assert isinstance(t[0], int)
+    t[0] = x
+    reveal_type(t[0])  # N: Revealed type is "builtins.int | builtins.str"
+    return t[0]  # E: Incompatible return value type (got "int | str", expected "int")
+
+def foo_same_subtype(t: list[int | str]) -> int:
+    assert isinstance(t[0], int)
+    t[0] = 42
+    reveal_type(t[0])  # N: Revealed type is "builtins.int"
+    return t[0]
+[builtins fixtures/isinstancelist.pyi]

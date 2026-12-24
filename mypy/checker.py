@@ -5220,6 +5220,21 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         res_type = get_proper_type(res_type)
         if isinstance(res_type, UninhabitedType) and not res_type.ambiguous:
             self.binder.unreachable()
+        elif literal(lvalue) >= LITERAL_TYPE:
+            current_type = self.binder.get(lvalue)
+            if current_type is not None:
+                rvalue_type = self.lookup_type_or_none(rvalue)
+                if (
+                    rvalue_type is None
+                    or isinstance(get_proper_type(rvalue_type), AnyType)
+                    or not is_subtype(rvalue_type, current_type)
+                ):
+                    with self.msg.filter_errors(filter_deprecated=True):
+                        get_lvalue_type = self.expr_checker.visit_index_with_type(basetype, lvalue)
+                    lvalue.method_type = method_type
+                    self.binder.assign_type(lvalue, get_lvalue_type, get_lvalue_type)
+                    return
+            self.binder.invalidate_dependencies(lvalue)
 
     def replace_partial_type(
         self, var: Var, new_type: Type, partial_types: dict[Var, Context]
