@@ -190,3 +190,54 @@ class IncrementalUntypedPackageSuite(Suite):
             # The updated result is itself cached correctly.
             out, _, _ = mypy.api.run(args)
             assert "import-untyped" in out, out
+
+    def test_installing_untyped_package_updates_daemon(self) -> None:
+        # Same as above, but with a running dmypy daemon: installing the
+        # package changes no known file, so the daemon must notice the
+        # suppressed import's reason changed on its own.
+        with virtualenv() as venv, tempfile.TemporaryDirectory() as project_dir:
+            _, python_executable = venv
+            site_packages = subprocess.check_output(
+                [python_executable, "-c", "import site; print(site.getsitepackages()[0])"],
+                text=True,
+            ).strip()
+            with open(os.path.join(project_dir, "main.py"), "w", encoding="utf-8") as f:
+                f.write("import untyped_pkg_xyz\n")
+            status_file = os.path.join(project_dir, ".dmypy.json")
+
+            def dmypy(*args: str) -> str:
+                env = dict(os.environ)
+                assert mypy.__file__ is not None
+                package_parent = os.path.dirname(os.path.dirname(os.path.abspath(mypy.__file__)))
+                env["PYTHONPATH"] = package_parent + os.pathsep + env.get("PYTHONPATH", "")
+                proc = subprocess.run(
+                    [sys.executable, "-m", "mypy.dmypy", "--status-file", status_file, *args],
+                    cwd=project_dir,
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                )
+                return proc.stdout + proc.stderr
+
+            run_args = [
+                "run",
+                "--",
+                f"--python-executable={python_executable}",
+                f"--cache-dir={os.path.join(project_dir, '.mypy_cache')}",
+                "--no-error-summary",
+                "main.py",
+            ]
+            try:
+                out = dmypy(*run_args)
+                assert "import-not-found" in out, out
+
+                pkg_dir = os.path.join(site_packages, "untyped_pkg_xyz")
+                os.makedirs(pkg_dir)
+                with open(os.path.join(pkg_dir, "__init__.py"), "w", encoding="utf-8") as f:
+                    f.write("x = 1\n")
+
+                out = dmypy(*run_args)
+                assert "import-untyped" in out, out
+                assert "import-not-found" not in out, out
+            finally:
+                dmypy("stop")
