@@ -12006,3 +12006,31 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testEnumMemberAddedRechecksExhaustiveness]
+import b
+[file a.py]
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+[file a.py.2]
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+[file b.py]
+from a import Color
+
+def name(c: Color) -> str:
+    if c == Color.RED:
+        return "red"
+    elif c == Color.GREEN:
+        return "green"
+[builtins fixtures/primitives.pyi]
+[out]
+==
+b.py:3: error: Missing return statement
