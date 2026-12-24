@@ -607,3 +607,18 @@ func(**kw)
 badkw: dict[Literal["one", 1], Any]
 func(**badkw)  # E: Argument after ** must have string keys
 [builtins fixtures/dict.pyi]
+
+
+[case testTypedDictKeysNamedVarargs]
+from typing import TypedDict
+
+class TD(TypedDict):
+    args: int
+
+def f(*args: str, **kwargs: int) -> None: ...
+td: TD = {"args": 1}
+f(**td)
+
+def g(*args: str) -> None: ...
+g(**td)  # E: Too many arguments for "g"
+[builtins fixtures/dict.pyi]
