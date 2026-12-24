@@ -1206,10 +1206,12 @@ def generate_dealloc_for_class(
     if cl.reuse_freed_instance:
         emit_reuse_dealloc(cl, emitter)
     # The trashcan is needed to handle deep recursive deallocations
-    emitter.emit_line(f"CPy_TRASHCAN_BEGIN(self, {dealloc_func_name})")
+    if not cl.is_acyclic:
+        emitter.emit_line(f"CPy_TRASHCAN_BEGIN(self, {dealloc_func_name})")
     emitter.emit_line(f"{clear_func_name}((PyObject *)self);")
     emitter.emit_line("Py_TYPE(self)->tp_free((PyObject *)self);")
-    emitter.emit_line("CPy_TRASHCAN_END(self)")
+    if not cl.is_acyclic:
+        emitter.emit_line("CPy_TRASHCAN_END(self)")
     emitter.emit_line("done: ;")
     emitter.emit_line("}")
 
