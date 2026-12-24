@@ -726,12 +726,11 @@ def parse_mypy_comments(
             and isinstance(dec := sections.get("disable_error_code", []), list)
         ):
             new_sections["disable_error_code"] = sorted(set(ndec + dec))
-        invalid_codes = {
-            code
-            for key in ("enable_error_code", "disable_error_code")
-            for code in new_sections.get(key, [])
-            if code not in errorcodes.error_codes
-        }
+        invalid_codes: set[str] = set()
+        for key in ("enable_error_code", "disable_error_code"):
+            value = new_sections.get(key)
+            if isinstance(value, list):
+                invalid_codes.update(code for code in value if code not in errorcodes.error_codes)
         if invalid_codes:
             errors.append((lineno, f"Invalid error code(s): {', '.join(sorted(invalid_codes))}"))
         sections.update(new_sections)
