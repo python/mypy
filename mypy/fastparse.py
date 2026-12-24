@@ -624,7 +624,6 @@ class ASTConverter:
         last_unconditional_func_def: str | None = None
         last_if_stmt: IfStmt | None = None
         last_if_overload: Decorator | FuncDef | OverloadedFuncDef | None = None
-        last_if_stmt_overload_name: str | None = None
         last_if_unknown_truth_value: IfStmt | None = None
         skipped_if_stmts: list[IfStmt] = []
         for stmt in stmts:
@@ -698,17 +697,15 @@ class ASTConverter:
                     )
             else:
                 if last_if_stmt is not None:
-                    ret.append(last_if_stmt)
-                    last_if_stmt_overload_name = current_overload_name
+                    if current_overload:
+                        # No executable block was found in the IfStmt, so it only
+                        # keeps its condition and goes with the overload
+                        skipped_if_stmts.append(last_if_stmt)
+                    else:
+                        ret.append(last_if_stmt)
                     last_if_stmt, last_if_overload = None, None
                     last_if_unknown_truth_value = None
 
-                if current_overload and current_overload_name == last_if_stmt_overload_name:
-                    # Remove last stmt (IfStmt) from ret if the overload names matched
-                    # Only happens if no executable block had been found in IfStmt
-                    popped = ret.pop()
-                    assert isinstance(popped, IfStmt)
-                    skipped_if_stmts.append(popped)
                 if current_overload and skipped_if_stmts:
                     # Add bare IfStmt (without overloads) to ret
                     # Required for mypy to be able to still check conditions
@@ -734,7 +731,6 @@ class ASTConverter:
                     current_overload = []
                     current_overload_name = if_overload_name
                     last_if_stmt = stmt
-                    last_if_stmt_overload_name = None
                     if if_block_with_overload is not None:
                         skipped_if_stmts.extend(
                             cast(list[IfStmt], if_block_with_overload.body[:-1])
