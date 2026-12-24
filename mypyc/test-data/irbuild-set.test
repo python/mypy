@@ -142,7 +142,7 @@ L0:
     r2 = box(tuple[int, int, int], tmp_tuple)
     r3 = PyObject_GetIter(r2)
 L1:
-    r4 = PyIter_Next(r3)
+    r4 = CPyIter_NextItem(r3)
     if is_error(r4) goto L4 else goto L2
 L2:
     r5 = unbox(int, r4)
@@ -369,7 +369,7 @@ L6:
     r21 = PyObject_GetIter(r9)
     r22 = PyObject_GetIter(r21)
 L7:
-    r23 = PyIter_Next(r22)
+    r23 = CPyIter_NextItem(r22)
     if is_error(r23) goto L10 else goto L8
 L8:
     r24 = unbox(int, r23)
@@ -386,7 +386,7 @@ L11:
     r30 = PyObject_GetIter(r8)
     r31 = PyObject_GetIter(r30)
 L12:
-    r32 = PyIter_Next(r31)
+    r32 = CPyIter_NextItem(r31)
     if is_error(r32) goto L15 else goto L13
 L13:
     r33 = unbox(int, r32)
@@ -732,7 +732,7 @@ L0:
     r0 = frozenset({'False', 'None', 'True'})
     r1 = PyObject_GetIter(r0)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L4 else goto L2
 L2:
     r3 = cast(str, r2)
@@ -751,7 +751,7 @@ L0:
     r0 = frozenset({(6,), 1, 10, 11, 2.0, '4', 7j, False, None, b'5'})
     r1 = PyObject_GetIter(r0)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L4 else goto L2
 L2:
     _ = r2
@@ -784,7 +784,7 @@ L0:
     r7 = r6 >= 0 :: signed
     r8 = PyObject_GetIter(r4)
 L1:
-    r9 = PyIter_Next(r8)
+    r9 = CPyIter_NextItem(r8)
     if is_error(r9) goto L4 else goto L2
 L2:
     r10 = unbox(int, r9)
