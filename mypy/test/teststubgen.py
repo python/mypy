@@ -36,11 +36,7 @@ from mypy.stubgen import (
     mypy_options,
     parse_options,
 )
-from mypy.stubgenc import (
-    ExternalSignatureGenerator,
-    InspectionStubGenerator,
-    infer_c_method_args,
-)
+from mypy.stubgenc import ExternalSignatureGenerator, InspectionStubGenerator, infer_c_method_args
 from mypy.stubutil import (
     ClassInfo,
     FunctionContext,
@@ -130,9 +126,7 @@ class StubgenCmdLineSuite(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             doc_dir = os.path.join(tmp, "doc")
             os.mkdir(doc_dir)
-            self.make_file(
-                doc_dir, "functions.rst", content=".. function:: math.sqrt(x)\n"
-            )
+            self.make_file(doc_dir, "functions.rst", content=".. function:: math.sqrt(x)\n")
             out_dir = os.path.join(tmp, "out")
             options = parse_options(
                 ["--doc-dir", doc_dir, "-m", "math", "-m", "cmath", "-o", out_dir]
@@ -147,9 +141,7 @@ class StubgenCmdLineSuite(unittest.TestCase):
             try:
                 os.chdir(tmp)
                 with patch.object(
-                    ExternalSignatureGenerator,
-                    "from_doc_dir",
-                    classmethod(counting_from_doc_dir),
+                    ExternalSignatureGenerator, "from_doc_dir", classmethod(counting_from_doc_dir)
                 ):
                     generate_stubs(options)
             finally:
