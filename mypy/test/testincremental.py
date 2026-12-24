@@ -34,7 +34,8 @@ class IncrementalCacheMtimeTests(unittest.TestCase):
         os.rmdir(self.tempdir)
 
     def _write(self, path: str, content: str) -> None:
-        with open(path, "w", encoding="utf-8") as f:
+        # Keep LF bytes on disk so size checks match the source strings on Windows.
+        with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(content)
 
     def _run_mypy(self, *extra: str) -> subprocess.CompletedProcess[str]:
