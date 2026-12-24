@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from types import ModuleType
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -35,7 +36,11 @@ from mypy.stubgen import (
     mypy_options,
     parse_options,
 )
-from mypy.stubgenc import InspectionStubGenerator, infer_c_method_args
+from mypy.stubgenc import (
+    ExternalSignatureGenerator,
+    InspectionStubGenerator,
+    infer_c_method_args,
+)
 from mypy.stubutil import (
     ClassInfo,
     FunctionContext,
@@ -119,6 +124,46 @@ class StubgenCmdLineSuite(unittest.TestCase):
             finally:
                 sys.stdout = sys.__stdout__
                 os.chdir(current)
+
+    def test_doc_dir_parsed_once_for_multiple_c_modules(self) -> None:
+        current = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            doc_dir = os.path.join(tmp, "doc")
+            os.mkdir(doc_dir)
+            self.make_file(
+                doc_dir, "functions.rst", content=".. function:: math.sqrt(x)\n"
+            )
+            out_dir = os.path.join(tmp, "out")
+            options = parse_options(
+                ["--doc-dir", doc_dir, "-m", "math", "-m", "cmath", "-o", out_dir]
+            )
+            calls: list[str] = []
+            original = ExternalSignatureGenerator.from_doc_dir
+
+            def counting_from_doc_dir(cls: Any, doc_dir: str) -> ExternalSignatureGenerator:
+                calls.append(doc_dir)
+                return original(doc_dir)
+
+            try:
+                os.chdir(tmp)
+                with patch.object(
+                    ExternalSignatureGenerator,
+                    "from_doc_dir",
+                    classmethod(counting_from_doc_dir),
+                ):
+                    generate_stubs(options)
+            finally:
+                os.chdir(current)
+
+            # Both C modules use the documented signature, but the .rst files are
+            # read and parsed only once for the whole invocation.
+            assert len(calls) == 1, calls
+            with open(os.path.join(out_dir, "math.pyi")) as f:
+                math_stub = f.read()
+            with open(os.path.join(out_dir, "cmath.pyi")) as f:
+                cmath_stub = f.read()
+            assert "def sqrt(x)" in math_stub, math_stub
+            assert "def sqrt(x)" in cmath_stub, cmath_stub
 
     def make_file(self, *path: str, content: str = "") -> None:
         file = os.path.join(*path)
