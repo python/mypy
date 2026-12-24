@@ -233,6 +233,9 @@ def handle_partial_with_callee(ctx: mypy.plugin.FunctionContext, callee: Type) -
             if tv.id in can_infer_ids or not isinstance(tv, TypeVarType)
         ],
         special_sig="partial",
+        # Don't use default values of omitted arguments to infer type variables, since
+        # they may still be passed when the partial object is called.
+        default_types=None,
     )
     if defaulted.line < 0:
         # Make up a line number if we don't have one
@@ -273,6 +276,7 @@ def handle_partial_with_callee(ctx: mypy.plugin.FunctionContext, callee: Type) -
     partial_kinds = []
     partial_types = []
     partial_names = []
+    partial_default_types: list[Type | None] = []
     # We need to fully apply any positional arguments (they cannot be respecified)
     # However, keyword arguments can be respecified, so just give them a default
     for i, actuals in enumerate(formal_to_actual):
@@ -289,6 +293,9 @@ def handle_partial_with_callee(ctx: mypy.plugin.FunctionContext, callee: Type) -
             partial_kinds.append(fn_type.arg_kinds[i])
             partial_types.append(arg_type)
             partial_names.append(fn_type.arg_names[i])
+            partial_default_types.append(
+                fn_type.default_types[i] if fn_type.default_types is not None else None
+            )
         else:
             assert actuals
             if any(actual_arg_kinds[j] in (ArgKind.ARG_POS, ArgKind.ARG_STAR) for j in actuals):
@@ -301,6 +308,8 @@ def handle_partial_with_callee(ctx: mypy.plugin.FunctionContext, callee: Type) -
             partial_kinds.append(kind)
             partial_types.append(arg_type)
             partial_names.append(fn_type.arg_names[i])
+            # The default value is now the value passed to partial().
+            partial_default_types.append(None)
 
     ret_type = bound.ret_type
     if not mypy.checker.is_valid_inferred_type(ret_type, ctx.api.options):
@@ -315,6 +324,7 @@ def handle_partial_with_callee(ctx: mypy.plugin.FunctionContext, callee: Type) -
         arg_names=partial_names,
         ret_type=ret_type,
         special_sig="partial",
+        default_types=partial_default_types,
     )
 
     # Do not leak typevars from generic functions - they cannot be usable.

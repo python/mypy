@@ -1174,6 +1174,10 @@ def fields_function_sig_callback(ctx: mypy.plugin.FunctionSigContext) -> Callabl
         # This is a proper attrs class.
         ret_type = cls.names[MAGIC_ATTR_NAME].type
         assert ret_type is not None
-        return ctx.default_signature.copy_modified(arg_types=arg_types, ret_type=ret_type)
+        return ctx.default_signature.copy_modified(
+            arg_types=arg_types,
+            ret_type=ret_type,
+            default_types=ctx.default_signature.default_types,
+        )
 
     return ctx.default_signature
