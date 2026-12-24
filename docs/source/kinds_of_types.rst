@@ -610,12 +610,19 @@ For example, assume the following classes:
 
    class User:
        # Defines fields like name, email
+       max_projects = 3
+
+       @classmethod
+       def can_create_project(cls, current_count: int) -> bool:
+           return current_count < cls.max_projects
 
    class BasicUser(User):
        def upgrade(self):
            """Upgrade to Pro"""
 
    class ProUser(User):
+       max_projects = 100
+
        def pay(self):
            """Pay bill"""
 
@@ -671,6 +678,22 @@ Now mypy will infer the correct type of the result when we call
 
    beginner = new_user(BasicUser)  # Inferred type is BasicUser
    beginner.upgrade()  # OK
+
+An argument of type ``type[User]`` also lets you access class attributes and
+call class methods without creating an instance. Mypy uses the types of these
+members on ``User`` to check the function body, even when you pass a subclass
+such as ``ProUser``:
+
+.. code-block:: python
+
+   def check_project_limit(user_class: type[User]) -> None:
+       reveal_type(user_class.max_projects)  # Revealed type is "int"
+       reveal_type(user_class.can_create_project(3))  # Revealed type is "bool"
+       user_class.can_create_project("3")  # Error: expected "int", got "str"
+
+Mypy rejects the last call because ``can_create_project()`` expects an ``int``.
+At runtime, comparing a string with the integer project limit would raise a
+``TypeError``.
 
 .. note::
 
