@@ -1086,6 +1086,7 @@ class BuildManager:
                         # some options (e.g. implicit_optional) affect how the
                         # AST is built during deserialization.
                         state.source_hash = raw_data.source_hash
+                        state.sync_source_hash_with_disk()
                         state.apply_inline_configuration(raw_data.mypy_comments)
                         state.tree = load_from_raw(
                             state.xpath,
@@ -3450,11 +3451,34 @@ class State:
                 assert source is not None
                 self.source_hash = compute_hash(source)
 
+            self.sync_source_hash_with_disk()
             self.parse_inline_configuration(source)
 
             self.size_hint = len(source) + MIN_SIZE_HINT
         self.time_spent_us += time_spent_us(t0)
         return source
+
+    def sync_source_hash_with_disk(self) -> None:
+        """Use the on-disk digest when cache validation will hash the file.
+
+        Callers may supply source text that does not match the file bytes.
+        Test cases decode files with universal newlines, so on Windows the
+        supplied text uses LF while the file on disk uses CRLF. Cache
+        metadata stores size from disk, and racy validation hashes the file,
+        so the stored hash must come from disk as well.
+        """
+        if self.path is None:
+            return
+        manager = self.manager
+        if manager.fscache.isdir(self.path):
+            self.source_hash = ""
+            return
+        hash_path = manager.maybe_swap_for_shadow_path(self.path)
+        try:
+            if manager.fscache.exists(hash_path):
+                self.source_hash = manager.fscache.hash_digest(hash_path)
+        except OSError:
+            return
 
     @contextlib.contextmanager
     def handle_file_read_errors(self) -> Generator[None]:
@@ -3519,6 +3543,7 @@ class State:
                     # some options (e.g. implicit_optional) affect how the
                     # AST is built during deserialization.
                     self.source_hash = raw_data.source_hash
+                    self.sync_source_hash_with_disk()
                     self.apply_inline_configuration(raw_data.mypy_comments)
                 self.parse_file_inner(source, raw_data)
                 assert self.tree is not None
@@ -3527,6 +3552,7 @@ class State:
                     assert raw_data is None
                     # Same as above, apply inline configuration first.
                     self.source_hash = self.tree.raw_data.source_hash
+                    self.sync_source_hash_with_disk()
                     self.apply_inline_configuration(self.tree.raw_data.mypy_comments)
                     self.tree = load_from_raw(
                         self.xpath,
