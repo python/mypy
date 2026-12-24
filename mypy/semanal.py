@@ -3506,7 +3506,7 @@ class SemanticAnalyzer(
             return True
 
     def should_wait_lhs(self, s: AssignmentStmt) -> bool:
-        """Can we already classify this l.h.s of an assignment or should we wait?
+        """Can we already classify this l.h.s. of an assignment or should we wait?
 
         If the eventual l.h.s. type turns out to be a special form, we need to know that before
         we can process the r.h.s. properly.
