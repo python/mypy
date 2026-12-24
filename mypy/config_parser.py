@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from io import StringIO
 from typing import Any, Final, Never, TextIO, TypeAlias
 
-from mypy import defaults
+from mypy import defaults, errorcodes
 from mypy.options import PER_MODULE_OPTIONS, Options
 from mypy.util import get_available_threads
 
@@ -726,6 +726,14 @@ def parse_mypy_comments(
             and isinstance(dec := sections.get("disable_error_code", []), list)
         ):
             new_sections["disable_error_code"] = sorted(set(ndec + dec))
+        invalid_codes = {
+            code
+            for key in ("enable_error_code", "disable_error_code")
+            for code in new_sections.get(key, [])
+            if code not in errorcodes.error_codes
+        }
+        if invalid_codes:
+            errors.append((lineno, f"Invalid error code(s): {', '.join(sorted(invalid_codes))}"))
         sections.update(new_sections)
     return sections, errors
 
