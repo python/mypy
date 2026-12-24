@@ -396,6 +396,20 @@ main:2: error: Unused "type: ignore" comment
 main:3: error: Unused "type: ignore" comment
 main:4: error: Unused "type: ignore[arg-type]" comment
 
+[case testMypyIgnoreUnusedIgnoreWithTypeIgnore]
+# flags: --warn-unused-ignores
+a: int = "1"  # type: ignore
+b: int = "1"  # mypy: ignore
+x: int = 1  # type: ignore  # type: ignore[unused-ignore]
+y: int = 1  # type: ignore  # mypy: ignore[unused-ignore]
+z: int = 1  # mypy: ignore  # mypy: ignore[unused-ignore]
+
+[case testBlanketIgnoreWithUnusedIgnore]
+# flags: --warn-unused-ignores
+a: int = "1"  # type: ignore  # type: ignore[unused-ignore]
+b: int = "1"  # type: ignore  # mypy: ignore[unused-ignore]
+c: int = "1"  # mypy: ignore  # mypy: ignore[unused-ignore]
+
 [case testNoUnusedIgnoreInCommentedBlock]
 # flags: --warn-unused-ignores
 # x: str = 1  # mypy: ignore

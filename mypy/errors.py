@@ -62,6 +62,10 @@ HIDE_LINK_CODES: Final = {
 
 BASE_RTD_URL: Final = "https://mypy.rtfd.io/en/stable/_refs.html#code"
 
+# Internal marker for an ignore that applies to all error codes. It is used when a
+# blanket ignore is combined with explicit codes (such as "unused-ignore") on one line.
+IGNORE_ALL_CODE: Final = "*"
+
 # Keep track of the original error code when the error code of a message is changed.
 # This is used to give notes about out-of-date "type: ignore" comments.
 original_error_codes: Final = {codes.LITERAL_REQ: codes.MISC, codes.TYPE_ABSTRACT: codes.MISC}
@@ -865,8 +869,8 @@ class Errors:
             return True
         if line not in ignores:
             return False
-        if not ignores[line]:
-            # Empty list means that we ignore all errors
+        if not ignores[line] or IGNORE_ALL_CODE in ignores[line]:
+            # Empty list or an explicit marker means that we ignore all errors
             return True
         if info.code and self.is_error_code_enabled(info.code):
             return (
@@ -914,6 +918,8 @@ class Errors:
                 continue
             if codes.UNUSED_IGNORE.code in ignored_codes:
                 continue
+            if IGNORE_ALL_CODE in ignored_codes:
+                ignored_codes = []
             used_ignored_codes = set(used_ignored_lines[line])
             unused_ignored_codes = [
                 c for c in ignored_codes if c not in used_ignored_codes and c in codes.error_codes

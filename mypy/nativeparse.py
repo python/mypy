@@ -46,8 +46,8 @@ from mypy.cache import (
     read_str_opt,
     read_tag,
 )
-from mypy.errorcodes import error_codes
-from mypy.errors import CompileError
+from mypy.errorcodes import UNUSED_IGNORE, error_codes
+from mypy.errors import IGNORE_ALL_CODE, CompileError
 from mypy.message_registry import NO_PREFIX_IN_MYPY_IGNORE
 from mypy.nodes import (
     ARG_KINDS,
@@ -312,25 +312,25 @@ def normalize_error_codes(
 
 def merge_type_ignores(ignores: TypeIgnores, mypy_ignores: TypeIgnores) -> TypeIgnores:
     """Merge error codes specified in # type: ignore[...] and in # mypy: ignore[...]."""
+    codes_by_line: dict[int, list[list[str]]] = {}
+    for line, codes in ignores:
+        codes_by_line.setdefault(line, []).append(codes)
+    for line, codes in mypy_ignores:
+        codes_by_line.setdefault(line, []).append(codes)
     merged = []
-    ignores_by_line = dict(ignores)
-    mypy_ignores_by_line = dict(mypy_ignores)
-    for line in sorted(ignores_by_line.keys() | mypy_ignores_by_line.keys()):
-        codes = ignores_by_line.get(line)
-        mypy_codes = mypy_ignores_by_line.get(line)
-        if codes is not None and mypy_codes is None:
-            new_codes = codes
-        elif codes is None and mypy_codes is not None:
-            new_codes = mypy_codes
-        else:
-            assert codes is not None and mypy_codes is not None
-            if not codes or not mypy_codes:
-                # If at least one ignore is blanket, make the merged ignore blanket.
-                # We are not overly strict here, in case someone wants to quickly
-                # silence everything.
-                new_codes = []
+    for line in sorted(codes_by_line):
+        entries = codes_by_line[line]
+        if any(not codes for codes in entries):
+            # If at least one ignore is blanket, make the merged ignore blanket.
+            # We are not overly strict here, in case someone wants to quickly
+            # silence everything. Still preserve an explicit unused-ignore so
+            # that an unused blanket ignore can be silenced on the same line.
+            if any(UNUSED_IGNORE.code in codes for codes in entries):
+                new_codes = [IGNORE_ALL_CODE, UNUSED_IGNORE.code]
             else:
-                new_codes = codes + mypy_codes
+                new_codes = []
+        else:
+            new_codes = [c for codes in entries for c in codes]
         merged.append((line, new_codes))
     return merged
 
