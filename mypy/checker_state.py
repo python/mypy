@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Final
 
@@ -18,7 +18,7 @@ class TypeCheckerState:
         self.type_checker = type_checker
 
     @contextmanager
-    def set(self, value: TypeCheckerSharedApi) -> Iterator[None]:
+    def set(self, value: TypeCheckerSharedApi) -> Generator[None]:
         saved = self.type_checker
         self.type_checker = value
         try:

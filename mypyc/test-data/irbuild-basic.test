@@ -2902,7 +2902,7 @@ L0:
     r0 = 0
     r1 = PyObject_GetIter(l)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L6 else goto L2
 L2:
     r3 = unbox(int, r2)
@@ -2930,7 +2930,7 @@ L0:
     r0 = 1
     r1 = PyObject_GetIter(l)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L6 else goto L2
 L2:
     r3 = unbox(int, r2)
@@ -2973,7 +2973,7 @@ L0:
     r0 = PyObject_GetIter(l)
     r1 = 0
 L1:
-    r2 = PyIter_Next(r0)
+    r2 = CPyIter_NextItem(r0)
     if is_error(r2) goto L4 else goto L2
 L2:
     r3 = unbox(int, r2)
@@ -3521,7 +3521,7 @@ L0:
     sum = 0
     r8 = PyObject_GetIter(r)
 L1:
-    r9 = PyIter_Next(r8)
+    r9 = CPyIter_NextItem(r8)
     if is_error(r9) goto L4 else goto L2
 L2:
     r10 = unbox(int, r9)

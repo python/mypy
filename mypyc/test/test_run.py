@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Any
 
 import pytest
@@ -152,7 +152,7 @@ def run_setup(script_name: str, script_args: list[str]) -> bool:
 
 
 @contextlib.contextmanager
-def chdir_manager(target: str) -> Iterator[None]:
+def chdir_manager(target: str) -> Generator[None]:
     dir = os.getcwd()
     os.chdir(target)
     try:

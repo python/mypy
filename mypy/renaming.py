@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Final
 
@@ -308,7 +308,7 @@ class VariableRenameVisitor(TraverserVisitor):
         self.var_blocks = []
 
     @contextmanager
-    def enter_block(self) -> Iterator[None]:
+    def enter_block(self) -> Generator[None]:
         self.block_id += 1
         self.blocks.append(self.block_id)
         self.block_loop_depth[self.block_id] = self.loop_depth
@@ -318,7 +318,7 @@ class VariableRenameVisitor(TraverserVisitor):
             self.blocks.pop()
 
     @contextmanager
-    def enter_try(self) -> Iterator[None]:
+    def enter_try(self) -> Generator[None]:
         self.disallow_redef_depth += 1
         try:
             yield
@@ -326,7 +326,7 @@ class VariableRenameVisitor(TraverserVisitor):
             self.disallow_redef_depth -= 1
 
     @contextmanager
-    def enter_loop(self) -> Iterator[None]:
+    def enter_loop(self) -> Generator[None]:
         self.loop_depth += 1
         try:
             yield
@@ -337,7 +337,7 @@ class VariableRenameVisitor(TraverserVisitor):
         return self.blocks[-1]
 
     @contextmanager
-    def enter_scope(self, kind: int) -> Iterator[None]:
+    def enter_scope(self, kind: int) -> Generator[None]:
         self.var_blocks.append({})
         self.refs.append({})
         self.num_reads.append({})
@@ -550,7 +550,7 @@ class LimitedVariableRenameVisitor(TraverserVisitor):
             self.record_skipped(name)
 
     @contextmanager
-    def enter_scope(self) -> Iterator[None]:
+    def enter_scope(self) -> Generator[None]:
         self.skipped.append(set())
         self.refs.append({})
         yield None

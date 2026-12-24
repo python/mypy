@@ -5,13 +5,14 @@ from __future__ import annotations
 import os
 from abc import abstractmethod
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from enum import Enum, unique
 from typing import (
     TYPE_CHECKING,
     Any,
     Final,
+    NotRequired,
     Optional,
     TypeAlias as _TypeAlias,
     TypedDict,
@@ -20,7 +21,6 @@ from typing import (
     Union,
     cast,
 )
-from typing_extensions import NotRequired
 
 from librt.internal import (
     extract_symbol,
@@ -5315,7 +5315,7 @@ class SplittingVisitor:
     recurse_into_functions: bool
 
     @contextmanager
-    def set_recurse_into_functions(self) -> Iterator[None]:
+    def set_recurse_into_functions(self) -> Generator[None]:
         """Temporarily set recurse_into_functions to True.
 
         This is used to process top-level functions/methods as a whole.

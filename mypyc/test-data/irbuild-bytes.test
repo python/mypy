@@ -649,7 +649,7 @@ L0:
     t = 0
     r0 = PyObject_GetIter(b)
 L1:
-    r1 = PyIter_Next(r0)
+    r1 = CPyIter_NextItem(r0)
     if is_error(r1) goto L4 else goto L2
 L2:
     r2 = unbox(int, r1)
@@ -679,7 +679,7 @@ L0:
     r0 = PyList_New(0)
     r1 = PyObject_GetIter(b)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L4 else goto L2
 L2:
     r3 = unbox(int, r2)

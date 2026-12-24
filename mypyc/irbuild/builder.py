@@ -5,7 +5,7 @@ See the docstring of class IRBuilder for more information.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Any, Final, overload
 
@@ -421,7 +421,7 @@ class IRBuilder:
                 return None
 
     @contextmanager
-    def allow_duplicate_accepts(self) -> Iterator[None]:
+    def allow_duplicate_accepts(self) -> Generator[None]:
         """Allow transforming nodes that were transformed before (strict_accept_checks).
 
         Use this when intentionally generating another copy of some code, such as a
@@ -1607,7 +1607,7 @@ class IRBuilder:
         return next(info for info in reversed(self.fn_infos) if not info.is_comprehension_scope)
 
     @contextmanager
-    def enter_scope(self, fn_info: FuncInfo) -> Iterator[None]:
+    def enter_scope(self, fn_info: FuncInfo) -> Generator[None]:
         """Push a lightweight scope for comprehensions.
 
         Unlike enter(), this reuses the same LowLevelIRBuilder (same basic
@@ -1639,7 +1639,7 @@ class IRBuilder:
             self.fn_info = self.fn_infos[-1]
 
     @contextmanager
-    def enter_borrow_scope(self, line: int) -> Iterator[None]:
+    def enter_borrow_scope(self, line: int) -> Generator[None]:
         """Enter new borrow scope from which borrows can't leak to outer expressions.
 
         This is a borrow region (see LowLevelIRBuilder.borrow_region) that also
@@ -1668,7 +1668,7 @@ class IRBuilder:
         fn_info: FuncInfo | str = "",
         self_type: RType | None = None,
         internal: bool = False,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Generate IR for a method.
 
         If the method takes arguments, you should immediately afterwards call

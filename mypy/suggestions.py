@@ -28,7 +28,7 @@ import itertools
 import json
 import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import NamedTuple, TypedDict, TypeVar, cast
 
@@ -300,7 +300,7 @@ class SuggestionEngine:
         )
 
     @contextmanager
-    def restore_after(self, module: str) -> Iterator[None]:
+    def restore_after(self, module: str) -> Generator[None]:
         """Context manager that reloads a module after executing the body.
 
         This should undo any damage done to the module state while mucking around.
@@ -311,7 +311,7 @@ class SuggestionEngine:
             self.reload(self.graph[module])
 
     @contextmanager
-    def with_export_types(self) -> Iterator[None]:
+    def with_export_types(self) -> Generator[None]:
         """Context manager that enables the export_types flag in the body.
 
         This causes type information to be exported into the manager's all_types variable.

@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import itertools
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence, Set as AbstractSet
 from contextlib import ExitStack, contextmanager
 from typing import (
     Final,
@@ -970,7 +970,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             self.check_inplace_operator_method(defn)
 
     @contextmanager
-    def enter_overload_impl(self, impl: OverloadPart) -> Iterator[None]:
+    def enter_overload_impl(self, impl: OverloadPart) -> Generator[None]:
         self.overload_impl_stack.append(impl)
         try:
             yield
@@ -1475,7 +1475,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 )
 
     @contextmanager
-    def enter_attribute_inference_context(self) -> Iterator[None]:
+    def enter_attribute_inference_context(self) -> Generator[None]:
         old_types = self.inferred_attribute_types
         self.inferred_attribute_types = {}
         yield None
@@ -4025,7 +4025,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         return self._is_final_def
 
     @contextmanager
-    def enter_final_context(self, is_final_def: bool) -> Iterator[None]:
+    def enter_final_context(self, is_final_def: bool) -> Generator[None]:
         """Store whether the current checked assignment is a final declaration."""
         old_ctx = self._is_final_def
         self._is_final_def = is_final_def
@@ -7944,7 +7944,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         return aw_type
 
     @contextmanager
-    def checking_await_set(self) -> Iterator[None]:
+    def checking_await_set(self) -> Generator[None]:
         self.checking_missing_await = True
         try:
             yield
@@ -8114,7 +8114,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
     @contextmanager
     def enter_partial_types(
         self, *, is_function: bool = False, is_class: bool = False
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Enter a new scope for collecting partial types.
 
         Also report errors for (some) variables which still have partial

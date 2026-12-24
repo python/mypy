@@ -1003,7 +1003,7 @@ L0:
     keep_alive r13, r28
     r35 = PyObject_GetIter(r34)
 L1:
-    r36 = PyIter_Next(r35)
+    r36 = CPyIter_NextItem(r35)
     if is_error(r36) goto L4 else goto L2
 L2:
     r37 = unbox(tuple[str, tuple[int, str]], r36)

@@ -957,6 +957,25 @@ static inline Py_hash_t CPy_DefaultHash(PyObject *o) {
 }
 PyObject *CPyObject_GetAttr3(PyObject *v, PyObject *name, PyObject *defl);
 PyObject *CPyIter_Next(PyObject *iter);
+
+// Like PyIter_Next, but inline the dispatch that's repeated for every item.
+static inline PyObject *CPyIter_NextItem(PyObject *iter) {
+    iternextfunc next = Py_TYPE(iter)->tp_iternext;
+    if (unlikely(next == NULL)) {
+        PyErr_Format(PyExc_TypeError, "'%.200s' object is not an iterator",
+                     Py_TYPE(iter)->tp_name);
+        return NULL;
+    }
+    PyObject *item = next(iter);
+    if (unlikely(item == NULL)) {
+        PyObject *err = PyErr_Occurred();
+        if (err != NULL && PyErr_GivenExceptionMatches(err, PyExc_StopIteration)) {
+            PyErr_Clear();
+        }
+    }
+    return item;
+}
+
 PyObject *CPyNumber_Power(PyObject *base, PyObject *index);
 PyObject *CPyNumber_InPlacePower(PyObject *base, PyObject *index);
 // An omitted slice bound is represented by CPY_INT_TAG.
@@ -1362,11 +1381,11 @@ PyObject *CPy_GetExcValue(void);
 tuple_T3OOO CPy_GetExcInfo(void);
 void _CPy_GetExcInfo(PyObject **p_type, PyObject **p_value, PyObject **p_traceback);
 void CPyError_OutOfMemory(void);
-void CPy_TypeError(const char *expected, PyObject *value);
-void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
-void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
+CPy_COLD void CPy_TypeError(const char *expected, PyObject *value);
+CPy_COLD void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
+CPy_COLD void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
                             PyObject *globals, const char *expected, PyObject *value);
-void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
+CPy_COLD void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
                         const char *attrname, int line, PyObject *globals);
 
 
@@ -1401,6 +1420,29 @@ static inline bool CPyFloat_Check(PyObject *o) {
 //       use inline functions
 static inline bool CPy_TypeCheck(PyObject *o, PyObject *type) {
     return PyObject_TypeCheck(o, (PyTypeObject *)type);
+}
+
+static inline bool CPy_TypeCheckByDepth(PyObject *o, PyTypeObject *type, Py_ssize_t depth) {
+    PyTypeObject *actual = Py_TYPE(o);
+    if (actual == type) {
+        return true;
+    }
+    // With single inheritance the base has the same position from the
+    // end of each subclass MRO.
+    PyObject *mro = actual->tp_mro;
+    if (likely(mro != NULL)) {
+        Py_ssize_t index = PyTuple_GET_SIZE(mro) - depth;
+        if (likely(index > 0)) {
+            if (likely(PyTuple_GET_ITEM(mro, index) == (PyObject *)type)) {
+                return true;
+            }
+            // A trait can displace the primary base
+            if (PyTuple_GET_ITEM(mro, 1) == (PyObject *)type) {
+                return true;
+            }
+        }
+    }
+    return PyType_IsSubtype(actual, type);
 }
 
 static inline PyObject *CPy_TYPE(PyObject *obj) {

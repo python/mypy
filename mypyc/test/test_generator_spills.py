@@ -168,6 +168,41 @@ def gen() -> Generator[int, None, int]:
         assert "crossing" in variables
         assert "local" not in variables
 
+    def test_decorated_generator_method_frame(self) -> None:
+        module, _, _, _ = build_ir_for_single_file2("""\
+from typing import Iterator, TypeVar
+
+T = TypeVar("T")
+
+def identity(f: T) -> T:
+    return f
+
+class Base:
+    @identity
+    def wrapped(self, n: int) -> Iterator[int]:
+        yield n
+
+    def plain(self, n: int) -> Iterator[int]:
+        yield n
+
+class Derived(Base):
+    def wrapped(self, n: int) -> Iterator[int]:
+        yield n + 1
+
+    def plain(self, n: int) -> Iterator[int]:
+        yield n + 1
+""".splitlines())
+        frames = {cl.name: cl for cl in module.classes if cl.has_running_flag}
+        wrapped = frames["wrapped_Base_gen"]
+        assert wrapped not in frames["wrapped_Derived_gen"].mro
+        assert wrapped.is_final_class
+        assert ENV_ATTR_NAME not in wrapped.attributes
+
+        base = frames["plain_Base_gen"]
+        assert base in frames["plain_Derived_gen"].mro
+        assert not base.is_final_class
+        assert ENV_ATTR_NAME in base.attributes
+
     def test_captured_local_stays_in_environment(self) -> None:
         module, _, _, _ = build_ir_for_single_file2("""\
 from typing import Any, Iterator

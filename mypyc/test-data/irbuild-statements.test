@@ -610,21 +610,21 @@ def from_any(a):
     x, y :: object
 L0:
     r0 = PyObject_GetIter(a)
-    r1 = PyIter_Next(r0)
+    r1 = CPyIter_NextItem(r0)
     if is_error(r1) goto L1 else goto L2
 L1:
     r2 = CPy_NoErrOccurred()
     r3 = raise ValueError('not enough values to unpack')
     unreachable
 L2:
-    r4 = PyIter_Next(r0)
+    r4 = CPyIter_NextItem(r0)
     if is_error(r4) goto L3 else goto L4
 L3:
     r5 = CPy_NoErrOccurred()
     r6 = raise ValueError('not enough values to unpack')
     unreachable
 L4:
-    r7 = PyIter_Next(r0)
+    r7 = CPyIter_NextItem(r0)
     if is_error(r7) goto L6 else goto L5
 L5:
     r8 = raise ValueError('too many values to unpack')
@@ -679,21 +679,21 @@ def from_any(a):
     y :: object
 L0:
     r0 = PyObject_GetIter(a)
-    r1 = PyIter_Next(r0)
+    r1 = CPyIter_NextItem(r0)
     if is_error(r1) goto L1 else goto L2
 L1:
     r2 = CPy_NoErrOccurred()
     r3 = raise ValueError('not enough values to unpack')
     unreachable
 L2:
-    r4 = PyIter_Next(r0)
+    r4 = CPyIter_NextItem(r0)
     if is_error(r4) goto L3 else goto L4
 L3:
     r5 = CPy_NoErrOccurred()
     r6 = raise ValueError('not enough values to unpack')
     unreachable
 L4:
-    r7 = PyIter_Next(r0)
+    r7 = CPyIter_NextItem(r0)
     if is_error(r7) goto L6 else goto L5
 L5:
     r8 = raise ValueError('too many values to unpack')
@@ -1114,7 +1114,7 @@ L0:
     r0 = 0
     r1 = PyObject_GetIter(x)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L4 else goto L2
 L2:
     i = r0
@@ -1166,7 +1166,7 @@ L1:
 L2:
     r4 = list_get_item_unsafe a, r0
 L3:
-    r5 = PyIter_Next(r1)
+    r5 = CPyIter_NextItem(r1)
     if is_error(r5) goto L8 else goto L4
 L4:
     r6 = unbox(int, r4)
@@ -1209,7 +1209,7 @@ L0:
     r1 = 0
     r2 = 0
 L1:
-    r3 = PyIter_Next(r0)
+    r3 = CPyIter_NextItem(r0)
     if is_error(r3) goto L7 else goto L2
 L2:
     r4 = var_object_size b

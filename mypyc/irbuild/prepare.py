@@ -1213,7 +1213,11 @@ def adjust_generator_classes_of_methods(mapper: Mapper) -> None:
                 fn_ir.module_name, fn_ir.class_name, fdef, mapper
             )
             # TODO: We could probably support decorators sometimes (static and class method?)
-            if not fdef.is_decorated:
+            if fdef.is_decorated:
+                # We don't specialize the return type, so this private generator class
+                # can't be a base for overrides and can merge its frame and environment.
+                gen_ir.is_final_class = True
+            else:
                 name = fn_ir.name
                 precise_ret_type = True
                 if fn_ir.class_name is not None:
@@ -1267,6 +1271,7 @@ def adjust_generator_classes_of_methods(mapper: Mapper) -> None:
 
     # Add generator inheritance relationships by adjusting MROs.
     for deriv, base in new_bases.items():
+        assert not base.is_final_class, base.fullname
         if base.children is not None:
             base.children.append(deriv)
         while True:

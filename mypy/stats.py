@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Final
 
@@ -172,7 +172,7 @@ class StatisticsVisitor(TraverserVisitor):
                     super().visit_func_def(o)
 
     @contextmanager
-    def enter_scope(self, o: FuncDef) -> Iterator[None]:
+    def enter_scope(self, o: FuncDef) -> Generator[None]:
         self.checked_scopes.append(o.type is not None and self.checked_scopes[-1])
         yield None
         self.checked_scopes.pop()

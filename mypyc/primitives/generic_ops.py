@@ -407,7 +407,7 @@ iter_op = function_op(
 next_op = custom_op(
     arg_types=[object_rprimitive],
     return_type=object_rprimitive,
-    c_function_name="PyIter_Next",
+    c_function_name="CPyIter_NextItem",
     error_kind=ERR_NEVER,
 )
 # next(iterator)

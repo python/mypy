@@ -570,6 +570,18 @@ def translate_list_from_generator_call(
     return None
 
 
+@specialize_function("builtins.dict")
+def translate_dict_keywords(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
+    """Build dict(x=a, y=b) like a dictionary display with string keys."""
+    if not expr.args or any(kind != ARG_NAMED for kind in expr.arg_kinds):
+        return None
+    items = []
+    for name, arg in zip(expr.arg_names, expr.args):
+        assert name is not None
+        items.append((builder.builder.load_str(name), builder.accept(arg)))
+    return builder.builder.make_dict(items, expr.line)
+
+
 @specialize_function("builtins.tuple")
 def translate_vec_to_tuple(builder: IRBuilder, expr: CallExpr, callee: RefExpr) -> Value | None:
     if len(expr.args) == 1 and expr.arg_kinds == [ARG_POS]:

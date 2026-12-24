@@ -6,10 +6,9 @@ import enum
 import itertools
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager, nullcontext
-from typing import ClassVar, Final, TypeAlias as _TypeAlias, cast, overload
-from typing_extensions import assert_never
+from typing import ClassVar, Final, TypeAlias as _TypeAlias, assert_never, cast, overload
 
 import mypy.checker
 import mypy.errorcodes as codes
@@ -3539,7 +3538,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
     @contextmanager
     def type_overrides_set(
         self, exprs: Sequence[Expression], overrides: Sequence[Type]
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Set _temporary_ type overrides for given expressions."""
         assert len(exprs) == len(overrides)
         for expr, typ in zip(exprs, overrides):
@@ -3827,7 +3826,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         if e.analyzed:
             # It's actually a type expression X | Y.
             return self.accept(e.analyzed)
-        if e.op == "and" or e.op == "or":
+        if e.op == "and" or e.op == "or" or e.op == "??":
             return self.check_boolean_op(e)
         if e.op == "*" and isinstance(e.left, ListExpr):
             # Expressions of form [...] * e get special type inference.
@@ -4649,7 +4648,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         ctx = self.type_context[-1]
         left_type = self.accept(e.left, ctx)
 
-        assert e.op in ("and", "or")  # Checked by visit_op_expr
+        assert e.op in ("and", "or", "??")  # Checked by visit_op_expr
 
         left_map: mypy.checker.TypeMap
         right_map: mypy.checker.TypeMap
@@ -4661,6 +4660,27 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             right_map, left_map = self.chk.find_isinstance_check(e.left)
         elif e.op == "or":
             left_map, right_map = self.chk.find_isinstance_check(e.left)
+        elif e.op == "??":
+            typ = get_proper_type(left_type)
+            if isinstance(typ, NoneType):
+                right_type = self.analyze_cond_branch(
+                    {}, e.right, self._combined_context(left_type)
+                )
+                return right_type
+            if isinstance(typ, UnionType):
+                items = []
+                none_found = False
+                for t in typ.items:
+                    if isinstance(get_proper_type(t), NoneType):
+                        none_found = True
+                        continue
+                    items.append(t)
+                if none_found:
+                    right_type = self.analyze_cond_branch(
+                        {}, e.right, self._combined_context(left_type)
+                    )
+                    return make_simplified_union([*items, right_type])
+            return left_type
 
         # If left_map is unreachable then we know mypy considers the left expression
         # to be redundant.
@@ -6480,7 +6500,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             # TODO: consider using cache for more expression kinds.
             elif (
                 (
-                    isinstance(node, (CallExpr, ListExpr, TupleExpr, DictExpr, OpExpr))
+                    isinstance(node, (CallExpr, ListExpr, TupleExpr, DictExpr, OpExpr, IndexExpr))
                     # Only cache non-static access, it may be slow, and may freshen type vars.
                     or isinstance(node, MemberExpr)
                     and node.node is None

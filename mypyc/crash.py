@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import sys
 import traceback
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import NoReturn
 
 
 @contextmanager
-def catch_errors(module_path: str, line: int) -> Iterator[None]:
+def catch_errors(module_path: str, line: int) -> Generator[None]:
     try:
         yield
     except Exception:

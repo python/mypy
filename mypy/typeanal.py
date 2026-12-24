@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from typing import Final, Protocol, TypeVar
 
@@ -1890,7 +1890,7 @@ class TypeAnalyser(SyntheticTypeVisitor[Type], TypeAnalyzerPluginInterface):
         self.note_func(msg, ctx, code=code)
 
     @contextmanager
-    def tvar_scope_frame(self, namespace: str) -> Iterator[None]:
+    def tvar_scope_frame(self, namespace: str) -> Generator[None]:
         old_scope = self.tvar_scope
         self.tvar_scope = self.tvar_scope.method_frame(namespace)
         yield
