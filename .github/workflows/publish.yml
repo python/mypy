@@ -1,0 +1,74 @@
+name: Publish to PyPI
+
+# Based on the publish workflow of pypa/packaging. The distributions are built by
+# https://github.com/mypyc/mypy_mypyc-wheels, so they are downloaded instead of built here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        # require SHA as tags and branches are mutable
+        description: Full git commit SHA (not branch/tag)
+        required: true
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.ref }}
+  # Don't interrupt an upload that is in progress
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  fetch:
+    name: Fetch and check distributions
+    if: github.repository == 'python/mypy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      # Only set if the commit has a matching release tag
+      version: ${{ steps.fetch.outputs.version }}
+    steps:
+      # This checks out the branch the workflow runs from, not the commit to release,
+      # so that this also works for release branches without the script.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # we need the commit to release and its tags
+          persist-credentials: false
+      - name: Fetch and check distributions
+        id: fetch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUTS_REF: ${{ inputs.ref }}
+        run: python3 misc/fetch_release_dists.py "$INPUTS_REF" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish
+    needs: fetch
+    # Without a release tag this workflow is a dry run
+    if: needs.fetch.outputs.version != ''
+    runs-on: ubuntu-latest
+    # This environment requires approval from a reviewer
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mypy/${{ needs.fetch.outputs.version }}/
+    permissions:
+      id-token: write # for trusted publishing to PyPI
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          print-hash: true
+          # Allow retrying if only some of the files got uploaded
+          skip-existing: true
