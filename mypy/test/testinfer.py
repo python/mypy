@@ -8,7 +8,7 @@ from mypy.literals import Key
 from mypy.nodes import ARG_NAMED, ARG_OPT, ARG_POS, ARG_STAR, ARG_STAR2, ArgKind, NameExpr
 from mypy.test.helpers import Suite, assert_equal
 from mypy.test.typefixture import TypeFixture
-from mypy.types import AnyType, TupleType, Type, TypeOfAny
+from mypy.types import AnyType, TupleType, Type, TypedDictType, TypeOfAny
 
 
 class MapActualsToFormalsSuite(Suite):
@@ -89,6 +89,66 @@ class MapActualsToFormalsSuite(Suite):
         self.assert_map([ARG_STAR, ARG_STAR2], [ARG_STAR, ARG_STAR2], [[0], [1]])
         self.assert_map([ARG_STAR2], [(ARG_POS, "x"), ARG_STAR2], [[0], [0]])
         self.assert_map([ARG_STAR2], [ARG_STAR2], [[0]])
+
+    def test_typeddict_star2_does_not_map_to_star_formal(self) -> None:
+        fx = TypeFixture()
+        td = TypedDictType({"args": fx.str_type}, set(), set(), fx.std_tuple)
+
+        # TypedDict key "args" with (*args, **kwargs) -> maps to **kwargs (index 1)
+        result = map_actuals_to_formals(
+            [ARG_STAR2],
+            [None],
+            [ARG_STAR, ARG_STAR2],
+            ["args", "kwargs"],
+            lambda i: td,
+        )
+        assert_equal(result, [[], [0]])
+
+        # TypedDict key "args" with (*args) only -> maps to nothing
+        result = map_actuals_to_formals(
+            [ARG_STAR2],
+            [None],
+            [ARG_STAR],
+            ["args"],
+            lambda i: td,
+        )
+        assert_equal(result, [[]])
+
+        # Normal named parameter matching TypedDict key
+        td_named = TypedDictType({"x": fx.str_type}, set(), set(), fx.std_tuple)
+        result = map_actuals_to_formals(
+            [ARG_STAR2],
+            [None],
+            [ARG_POS, ARG_STAR, ARG_STAR2],
+            ["x", "args", "kwargs"],
+            lambda i: td_named,
+        )
+        assert_equal(result, [[0], [], []])
+
+        # Multiple TypedDict keys, including one matching *args
+        td_multi = TypedDictType(
+            {"x": fx.str_type, "args": fx.str_type}, set(), set(), fx.std_tuple
+        )
+        result = map_actuals_to_formals(
+            [ARG_STAR2],
+            [None],
+            [ARG_POS, ARG_STAR, ARG_STAR2],
+            ["x", "args", "kwargs"],
+            lambda i: td_multi,
+        )
+        assert_equal(result, [[0], [], [0]])
+
+    def test_typeddict_star2_with_other_key(self) -> None:
+        fx = TypeFixture()
+        td = TypedDictType({"other": fx.str_type}, set(), set(), fx.std_tuple)
+        result = map_actuals_to_formals(
+            [ARG_STAR2],
+            [None],
+            [ARG_STAR, ARG_STAR2],
+            ["args", "kwargs"],
+            lambda i: td,
+        )
+        assert_equal(result, [[], [0]])
 
     def assert_map(
         self,
