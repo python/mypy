@@ -139,6 +139,7 @@ from mypy.util import (
     get_mypy_comments,
     hash_digest,
     hash_digest_bytes,
+    is_racy_cache_entry,
     is_stub_package_file,
     is_sub_path_normabs,
     is_typeshed_file,
@@ -1085,6 +1086,7 @@ class BuildManager:
                         # some options (e.g. implicit_optional) affect how the
                         # AST is built during deserialization.
                         state.source_hash = raw_data.source_hash
+                        state.sync_source_hash_with_disk()
                         state.apply_inline_configuration(raw_data.mypy_comments)
                         state.tree = load_from_raw(
                             state.xpath,
@@ -2418,8 +2420,21 @@ def validate_meta(
 
     # Bazel ensures the cache is valid.
     mtime = 0 if bazel else int(st.st_mtime)
-    if not bazel and (mtime != meta.mtime or path != meta.path):
-        if manager.quickstart_state and path in manager.quickstart_state:
+    mtime_or_path_mismatch = not bazel and (mtime != meta.mtime or path != meta.path)
+    # CacheMeta.mtime is whole seconds, so an equal-size rewrite in the same
+    # second can leave size and mtime unchanged. If the source or cache
+    # timestamp is still racy, hash the file instead of trusting mtime.
+    racy_match = (
+        not bazel
+        and not mtime_or_path_mismatch
+        and is_racy_cache_entry(st.st_mtime, meta.data_mtime)
+    )
+    if mtime_or_path_mismatch or racy_match:
+        if (
+            mtime_or_path_mismatch
+            and manager.quickstart_state
+            and path in manager.quickstart_state
+        ):
             # If the mtime and the size of the file recorded in the quickstart dump matches
             # what we see on disk, we know (assume) that the hash matches the quickstart
             # data as well. If that hash matches the hash in the metadata, then we know
@@ -2437,7 +2452,9 @@ def validate_meta(
             if stat.S_ISDIR(st.st_mode):
                 source_hash = ""
             else:
-                source_hash = manager.fscache.hash_digest(path)
+                # Shadow files replace the on-disk source; stat already uses
+                # that path, so hash it too or racy validation sees a mismatch.
+                source_hash = manager.fscache.hash_digest(manager.maybe_swap_for_shadow_path(path))
         except (OSError, UnicodeDecodeError, DecodeError):
             return None
         manager.add_stats(validate_hash_time=time.time() - t0)
@@ -2448,7 +2465,7 @@ def validate_meta(
             else:
                 manager.log(f"Metadata abandoned for {id}: file {path} has different hash")
                 return None
-        else:
+        elif mtime_or_path_mismatch:
             if manager.stats_enabled:
                 t0 = time.time()
             # Optimization: update mtime and path (otherwise, this mismatch will reappear).
@@ -2468,6 +2485,11 @@ def validate_meta(
                 manager.add_stats(
                     validate_update_time=time.time() - t1, validate_munging_time=t1 - t0
                 )
+            return meta
+        else:
+            # Hash matched and mtime/path are unchanged; the racy check is done.
+            if manager.logging_enabled:
+                manager.log(f"Metadata fresh for {id}: file {path}")
             return meta
 
     # It's a match on (id, path, size, hash, mtime).
@@ -3429,11 +3451,34 @@ class State:
                 assert source is not None
                 self.source_hash = compute_hash(source)
 
+            self.sync_source_hash_with_disk()
             self.parse_inline_configuration(source)
 
             self.size_hint = len(source) + MIN_SIZE_HINT
         self.time_spent_us += time_spent_us(t0)
         return source
+
+    def sync_source_hash_with_disk(self) -> None:
+        """Use the on-disk digest when cache validation will hash the file.
+
+        Callers may supply source text that does not match the file bytes.
+        Test cases decode files with universal newlines, so on Windows the
+        supplied text uses LF while the file on disk uses CRLF. Cache
+        metadata stores size from disk, and racy validation hashes the file,
+        so the stored hash must come from disk as well.
+        """
+        if self.path is None:
+            return
+        manager = self.manager
+        if manager.fscache.isdir(self.path):
+            self.source_hash = ""
+            return
+        hash_path = manager.maybe_swap_for_shadow_path(self.path)
+        try:
+            if manager.fscache.exists(hash_path):
+                self.source_hash = manager.fscache.hash_digest(hash_path)
+        except OSError:
+            return
 
     @contextlib.contextmanager
     def handle_file_read_errors(self) -> Generator[None]:
@@ -3498,6 +3543,7 @@ class State:
                     # some options (e.g. implicit_optional) affect how the
                     # AST is built during deserialization.
                     self.source_hash = raw_data.source_hash
+                    self.sync_source_hash_with_disk()
                     self.apply_inline_configuration(raw_data.mypy_comments)
                 self.parse_file_inner(source, raw_data)
                 assert self.tree is not None
@@ -3506,6 +3552,7 @@ class State:
                     assert raw_data is None
                     # Same as above, apply inline configuration first.
                     self.source_hash = self.tree.raw_data.source_hash
+                    self.sync_source_hash_with_disk()
                     self.apply_inline_configuration(self.tree.raw_data.mypy_comments)
                     self.tree = load_from_raw(
                         self.xpath,

@@ -7,6 +7,7 @@ from collections.abc import Iterable, Set as AbstractSet
 from typing import NamedTuple
 
 from mypy.fscache import FileSystemCache
+from mypy.util import is_racy_mtime
 
 
 class FileData(NamedTuple):
@@ -77,8 +78,15 @@ class FileSystemWatcher:
                     # File is new.
                     changed.add(path)
                     self._update(path, st)
-                # Round mtimes down, to match the mtimes we write to meta files
-                elif st.st_size != old.st_size or int(st.st_mtime) != int(old.st_mtime):
+                # Round mtimes down, to match the mtimes we write to meta files.
+                # Whole-second mtimes can miss an equal-size rewrite in the same
+                # second, so also hash when the timestamp is still racy.
+                elif (
+                    st.st_size != old.st_size
+                    or int(st.st_mtime) != int(old.st_mtime)
+                    or is_racy_mtime(st.st_mtime)
+                    or is_racy_mtime(old.st_mtime)
+                ):
                     # Only look for changes if size or mtime has changed as an
                     # optimization, since calculating hash is expensive.
                     new_hash = self.fs.hash_digest(path)
