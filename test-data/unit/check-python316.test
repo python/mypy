@@ -13,3 +13,21 @@ assert_type(b ?? "", int | str)
 assert_type(c ?? "", Literal[3, "", False] | bytes)
 assert_type(d ?? "", Literal[3, "", False] | bytes)
 assert_type(e ?? a, int)
+
+[case testNoneCoalescingOperatorNarrowing]
+# flags: --no-native-parser
+# TODO remove flag once ast_serialize / ruff supports '??'
+from typing import Any, TypeVar, assert_type
+Opt = int | None
+s: str
+x: Opt | bytes
+y: Opt
+z: Any
+
+assert_type(x ?? s, int | bytes | str)
+assert_type(y ?? s, int | str)
+assert_type(z ?? s, Any | str)
+
+T = TypeVar("T", bound=int | None)
+def f(t: T) -> None:
+    reveal_type(t ?? s)  # N: Revealed type is "T`-1 | builtins.str"
