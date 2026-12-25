@@ -6016,9 +6016,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 # Any additional positional parameters are covered by `*args`.
                 inferred_types.extend([star_types[0]] * (len(arg_kinds) - len(fixed_kinds)))
             callable_ctx = callable_ctx.copy_modified(
-                arg_types=inferred_types,
-                arg_kinds=arg_kinds,
-                arg_names=e.arg_names.copy(),
+                arg_types=inferred_types, arg_kinds=arg_kinds, arg_names=e.arg_names.copy()
             )
 
         # Type of lambda must have correct argument names, to prevent false
