@@ -542,6 +542,10 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
         self.processing_enum = False
         self.processing_dataclass = False
         self.dataclass_field_specifier: tuple[str, ...] = ()
+        # Class definitions in the current module, used to preserve ClassVar overrides.
+        self._class_index: dict[str, ClassDef] = {}
+        self._parsed_modules: dict[str, MypyFile | None] = {}
+        self._module_finder: FindModuleCache | None = None
 
     @property
     def _current_class(self) -> ClassDef | None:
@@ -552,6 +556,7 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
         self.path = o.path
         self.set_defined_names(find_defined_names(o))
         self.referenced_names = find_referenced_names(o)
+        self._class_index = self._index_class_defs(o.defs)
         super().visit_mypy_file(o)
         self.check_undefined_names()
 
@@ -1003,7 +1008,9 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
             found = False
             for item, annotation in zip(items, annotations):
                 if isinstance(item, NameExpr):
-                    init = self.get_init(item.name, o.rvalue, annotation)
+                    init = self.get_init(
+                        item.name, o.rvalue, annotation, class_body=self._current_class is not None
+                    )
                     if init:
                         found = True
                         if not sep and self.is_top_level() and self._state not in (EMPTY, VAR):
@@ -1297,7 +1304,11 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
             self.record_name(target_name)
 
     def get_init(
-        self, lvalue: str, rvalue: Expression, annotation: Type | None = None
+        self,
+        lvalue: str,
+        rvalue: Expression,
+        annotation: Type | None = None,
+        class_body: bool = False,
     ) -> str | None:
         """Return initializer for a variable.
 
@@ -1310,6 +1321,7 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
         if self.is_private_name(lvalue) or self.is_not_in_all(lvalue):
             return None
         self._vars[-1].append(lvalue)
+        wrap_classvar = class_body and annotation is None and self._is_classvar_override(lvalue)
         if annotation is not None:
             typename = self.print_annotation(annotation)
             if (
@@ -1324,13 +1336,229 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
         elif self.processing_enum:
             initializer, _ = self.get_str_default_of_node(rvalue)
             return f"{self._indent}{lvalue} = {initializer}\n"
-        elif self.processing_dataclass:
+        elif self.processing_dataclass and not wrap_classvar:
             # attribute without annotation is not a dataclass field, don't add annotation.
             return f"{self._indent}{lvalue} = ...\n"
         else:
             typename = self.get_str_type_of_node(rvalue)
+        if wrap_classvar:
+            typename = f"{self.add_name('typing.ClassVar')}[{typename}]"
         initializer = self.get_assign_initializer(rvalue)
         return f"{self._indent}{lvalue}: {typename}{initializer}\n"
+
+    def _index_class_defs(self, stmts: list[Statement]) -> dict[str, ClassDef]:
+        classes: dict[str, ClassDef] = {}
+        for stmt in stmts:
+            if isinstance(stmt, ClassDef):
+                classes[stmt.name] = stmt
+        return classes
+
+    def _is_classvar_override(self, name: str) -> bool:
+        """Return True if an unannotated class attribute overrides a base ClassVar."""
+        cdef = self._current_class
+        if cdef is None:
+            return False
+        if self.analyzed and cdef.info:
+            sym = cdef.info.names.get(name)
+            if sym is not None and isinstance(sym.node, Var) and sym.node.is_classvar:
+                return True
+            for base in cdef.info.mro[1:]:
+                member = base.names.get(name)
+                if member is not None and isinstance(member.node, Var) and member.node.is_classvar:
+                    return True
+        return self._bases_declare_classvar(cdef, name, set(), module_tree=None)
+
+    def _bases_declare_classvar(
+        self, cdef: ClassDef, name: str, seen: set[int], module_tree: MypyFile | None
+    ) -> bool:
+        for base_expr in cdef.base_type_exprs:
+            base_ref = self._base_class_ref(base_expr)
+            if base_ref is None:
+                continue
+            if self._class_declares_classvar(base_ref, name, seen, module_tree):
+                return True
+        return False
+
+    def _base_class_ref(self, base: Expression) -> NameExpr | MemberExpr | None:
+        if isinstance(base, IndexExpr):
+            base = base.base
+        if isinstance(base, (NameExpr, MemberExpr)):
+            return base
+        return None
+
+    def _class_declares_classvar(
+        self,
+        base_ref: NameExpr | MemberExpr,
+        name: str,
+        seen: set[int],
+        module_tree: MypyFile | None,
+    ) -> bool:
+        resolved = self._resolve_class_def(base_ref, module_tree)
+        if resolved is None:
+            return False
+        cdef, classvar_names, resolved_tree = resolved
+        cdef_id = id(cdef)
+        if cdef_id in seen:
+            return False
+        seen.add(cdef_id)
+        declared = self._class_body_attr_kind(cdef, name, classvar_names)
+        if declared is not None:
+            return declared
+        return self._bases_declare_classvar(cdef, name, seen, resolved_tree)
+
+    def _class_body_attr_kind(
+        self, cdef: ClassDef, name: str, classvar_names: set[str]
+    ) -> bool | None:
+        """Return True/False if the class body declares name, or None if it does not."""
+        for stmt in cdef.defs.body:
+            if not isinstance(stmt, AssignmentStmt):
+                continue
+            for lvalue in stmt.lvalues:
+                if isinstance(lvalue, NameExpr) and lvalue.name == name:
+                    if stmt.unanalyzed_type is None:
+                        return None
+                    return self._annotation_is_classvar(stmt.unanalyzed_type, classvar_names)
+        return None
+
+    def _annotation_is_classvar(self, annotation: Type, classvar_names: set[str]) -> bool:
+        if not isinstance(annotation, UnboundType):
+            return False
+        return annotation.name in classvar_names
+
+    def _resolve_class_def(
+        self, expr: NameExpr | MemberExpr, module_tree: MypyFile | None
+    ) -> tuple[ClassDef, set[str], MypyFile | None] | None:
+        if module_tree is None:
+            if isinstance(expr, NameExpr) and expr.name in self._class_index:
+                return (self._class_index[expr.name], self._current_module_classvar_names(), None)
+            fullname = self.get_fullname(expr)
+        else:
+            fullname = self._fullname_in_module(expr, module_tree)
+            if fullname is None:
+                return None
+            if "." not in fullname:
+                cdef = self._index_class_defs(module_tree.defs).get(fullname)
+                if cdef is not None:
+                    return cdef, self._classvar_names_from_file(module_tree), module_tree
+                return None
+        if "." not in fullname:
+            cdef = self._class_index.get(fullname)
+            if cdef is not None:
+                return cdef, self._current_module_classvar_names(), None
+            return None
+        module_name, _, class_name = fullname.rpartition(".")
+        tree = self._load_module_ast(module_name)
+        if tree is None:
+            return None
+        cdef = self._index_class_defs(tree.defs).get(class_name)
+        if cdef is None:
+            return None
+        return cdef, self._classvar_names_from_file(tree), tree
+
+    def _fullname_in_module(self, expr: NameExpr | MemberExpr, tree: MypyFile) -> str | None:
+        qualname = get_qualified_name(expr)
+        if qualname == ERROR_MARKER:
+            return None
+        if "." not in qualname:
+            if any(isinstance(stmt, ClassDef) and stmt.name == qualname for stmt in tree.defs):
+                return qualname
+            imported = self._imported_name_in_file(tree, qualname)
+            return imported or qualname
+        head, _, rest = qualname.partition(".")
+        imported_head = self._imported_name_in_file(tree, head)
+        if imported_head is None:
+            return qualname
+        return f"{imported_head}.{rest}"
+
+    def _imported_name_in_file(self, tree: MypyFile, name: str) -> str | None:
+        for stmt in tree.defs:
+            if isinstance(stmt, ImportFrom):
+                module, relative = translate_module_name(stmt.id, stmt.relative)
+                if relative and tree.fullname:
+                    module, ok = mypy.util.correct_relative_import(
+                        tree.fullname, relative, module, tree.path.endswith("__init__.py")
+                    )
+                    if not ok:
+                        continue
+                for imported, as_name in stmt.names:
+                    if (as_name or imported) == name:
+                        return f"{module}.{imported}" if module else imported
+            elif isinstance(stmt, Import):
+                for module, as_name in stmt.ids:
+                    if as_name:
+                        if as_name == name:
+                            return module
+                    elif name in (module, module.split(".")[0]):
+                        return module if name == module else module.split(".")[0]
+        return None
+
+    def _current_module_classvar_names(self) -> set[str]:
+        names = {"ClassVar", "typing.ClassVar", "typing_extensions.ClassVar"}
+        for alias, module in self.import_tracker.module_for.items():
+            if module in self.TYPING_MODULE_NAMES:
+                original = self.import_tracker.reverse_alias.get(alias, alias)
+                if original == "ClassVar":
+                    names.add(alias)
+            elif module is None:
+                original = self.import_tracker.reverse_alias.get(alias, alias)
+                if original in self.TYPING_MODULE_NAMES:
+                    names.add(f"{alias}.ClassVar")
+        return names
+
+    def _classvar_names_from_file(self, tree: MypyFile) -> set[str]:
+        names = {"ClassVar", "typing.ClassVar", "typing_extensions.ClassVar"}
+        for stmt in tree.defs:
+            if isinstance(stmt, ImportFrom) and stmt.id in self.TYPING_MODULE_NAMES:
+                for imported, as_name in stmt.names:
+                    if imported == "ClassVar":
+                        names.add(as_name or imported)
+            elif isinstance(stmt, Import):
+                for module, as_name in stmt.ids:
+                    if module in self.TYPING_MODULE_NAMES:
+                        names.add(f"{as_name or module}.ClassVar")
+        return names
+
+    def _load_module_ast(self, module_name: str) -> MypyFile | None:
+        if module_name in self._parsed_modules:
+            return self._parsed_modules[module_name]
+        finder = self._get_module_finder()
+        found = finder.find_module(module_name)
+        tree: MypyFile | None = None
+        if isinstance(found, str) and found.endswith((".py", ".pyi")):
+            try:
+                with open(found, "rb") as f:
+                    source = mypy.util.decode_python_encoding(f.read())
+                options = MypyOptions()
+                errors = Errors(options)
+                tree = mypy.parse.parse(
+                    source,
+                    fnam=found,
+                    module=module_name,
+                    errors=errors,
+                    options=options,
+                    eager=True,
+                )
+                if errors.is_blockers():
+                    tree = None
+                elif tree is not None:
+                    tree._fullname = module_name
+            except OSError:
+                tree = None
+        self._parsed_modules[module_name] = tree
+        return tree
+
+    def _get_module_finder(self) -> FindModuleCache:
+        if self._module_finder is None:
+            pyversion = sys.version_info[:2]
+            typeshed_path = default_lib_path(mypy.build.default_data_dir(), pyversion, None)
+            python_path = ["."]
+            if self.path:
+                module_dir = os.path.dirname(self.path)
+                if module_dir:
+                    python_path.append(module_dir)
+            search_paths = SearchPaths(tuple(python_path), (), (), tuple(typeshed_path))
+            self._module_finder = FindModuleCache(search_paths, fscache=None, options=None)
+        return self._module_finder
 
     def get_assign_initializer(self, rvalue: Expression) -> str:
         """Does this rvalue need some special initializer value?"""
