@@ -534,8 +534,8 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     typeddict_type, e.arg_kinds, e.arg_names, e.args, e, typeddict_callable
                 )
         if (
-            isinstance(e.callee, NameExpr)
-            and e.callee.name in ("isinstance", "issubclass")
+            isinstance(e.callee, (NameExpr, MemberExpr))
+            and e.callee.fullname in ("builtins.isinstance", "builtins.issubclass")
             and len(e.args) == 2
         ):
             for typ in mypy.checker.flatten(e.args[1]):
@@ -571,6 +571,18 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                     if typ.node.typeddict_type:
                         self.msg.cannot_use_function_with_type(e.callee.name, "TypedDict", e)
                     elif typ.node.is_newtype:
+                        self.msg.cannot_use_function_with_type(e.callee.name, "NewType", e)
+        if (
+            isinstance(e.callee, (NameExpr, MemberExpr))
+            and e.callee.fullname == "builtins.issubclass"
+            and len(e.args) == 2
+        ):
+            # The first argument of issubclass() must be a class (or a tuple
+            # of classes). A NewType is not a class, so flag it here just like
+            # a NewType passed as the second argument above.
+            for typ in mypy.checker.flatten(e.args[0]):
+                if isinstance(typ, RefExpr) and isinstance(typ.node, TypeInfo):
+                    if typ.node.is_newtype:
                         self.msg.cannot_use_function_with_type(e.callee.name, "NewType", e)
         self.try_infer_partial_type(e)
         type_context = None
