@@ -989,7 +989,7 @@ TYPE_VAR_TUPLE_KIND: Final = 2
 
 
 class TypeParam:
-    __slots__ = ("name", "kind", "upper_bound", "values", "default")
+    __slots__ = ("name", "kind", "upper_bound", "values", "default", "has_constraint_tuple")
 
     def __init__(
         self,
@@ -998,12 +998,14 @@ class TypeParam:
         upper_bound: mypy.types.Type | None,
         values: list[mypy.types.Type],
         default: mypy.types.Type | None,
+        has_constraint_tuple: bool = False,
     ) -> None:
         self.name = name
         self.kind = kind
         self.upper_bound = upper_bound
         self.values = values
         self.default = default
+        self.has_constraint_tuple = has_constraint_tuple
 
 
 FUNCITEM_FLAGS: Final = FUNCBASE_FLAGS + [
