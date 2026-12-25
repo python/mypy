@@ -556,6 +556,17 @@ main:6: error: Unsupported operand types for < ("A" and "A")
 main:6: error: Unsupported operand types for > ("A" and "A")
 
 
+[case testComparisonErrorReportsOperatorAsWritten]
+def f(x: int | None) -> bool:
+    return x >= 0  # E: Unsupported operand types for >= ("int" and "None") \
+                   # N: Left operand is of type "int | None"
+def g(x: int | None) -> bool:
+    return x <= 0  # E: Unsupported operand types for <= ("int" and "None") \
+                   # N: Left operand is of type "int | None"
+def h(x: None) -> bool:
+    return x > 0  # E: Unsupported operand types for > ("int" and "None")
+[builtins fixtures/ops.pyi]
+
 [case testChainedCompBoolRes]
 a: A
 b: B
@@ -723,7 +734,7 @@ if int():
     s = A() < B()
 if int():
     n = A() < B() # E: Incompatible types in assignment (expression has type "str", variable has type "int")
-    s = object() < B() # E: Unsupported operand types for > ("B" and "object")
+    s = object() < B() # E: Unsupported operand types for < ("B" and "object")
 
 [case testReversibleComparisonWithExtraArgument]
 class C:
