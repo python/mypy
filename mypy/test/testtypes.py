@@ -614,6 +614,49 @@ class TypeOpsSuite(Suite):
             [fx.b, UnionType([fx.c, UnionType([fx.d])])], UnionType([fx.b, fx.c, fx.d])
         )
 
+    def test_disjoint_union_items(self) -> None:
+        fx = self.fx
+        with state.strict_optional_set(True):
+            for other in (fx.nonet, fx.d):
+                items: list[Type] = [other, fx.ga]
+                result = make_simplified_union(items, line=12, column=3)
+                assert isinstance(result, UnionType)
+                assert result.items == items and result.items is not items
+                assert (result.line, result.column) == (12, 3)
+                assert narrow_declared_type(result, fx.ga.copy_modified()) is fx.ga
+            self.assert_simplified_union([fx.o, fx.nonet], fx.o)
+            self.assert_simplified_union([fx.b, fx.d, fx.a], UnionType([fx.d, fx.a]))
+        with state.strict_optional_set(False):
+            self.assert_simplified_union([fx.ga, fx.nonet], fx.ga)
+
+    def test_union_items_with_inherited_promotion(self) -> None:
+        fx = self.fx
+        fx.ai._promote = [fx.d]
+        with state.strict_optional_set(True):
+            # B inherits A's promotion to D. Only narrowing considers it.
+            self.assert_simplified_union([fx.d, fx.b], UnionType([fx.d, fx.b]))
+            assert narrow_declared_type(UnionType([fx.d, fx.nonet]), fx.b) == fx.b
+
+    def test_union_items_with_alternate_promotion(self) -> None:
+        fx = self.fx
+        integer = Instance(fx.make_type_info("builtins.int", mro=[fx.oi]), [])
+        native = Instance(fx.make_type_info("mypy_extensions.i64", mro=[fx.oi]), [])
+        # Exercise alt_promote without a reverse entry in integer.type._promote.
+        native.type.alt_promote = integer
+        with state.strict_optional_set(True):
+            self.assert_simplified_union([native, integer], UnionType([native, integer]))
+            assert narrow_declared_type(UnionType([native, fx.nonet]), integer) is native
+            assert narrow_declared_type(UnionType([integer, fx.nonet]), native) is integer
+
+    def test_narrow_literal_unions(self) -> None:
+        fx = self.fx
+        with state.strict_optional_set(True):
+            declared = UnionType([fx.lit1, fx.lit2, fx.lit3])
+            narrowed = UnionType([fx.lit3, fx.lit1])
+            result = get_proper_type(narrow_declared_type(declared, narrowed))
+            assert isinstance(result, UnionType)
+            assert result.items == [fx.lit1, fx.lit3]
+
     def test_simplified_union_with_literals(self) -> None:
         fx = self.fx
 
