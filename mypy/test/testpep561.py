@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 
 import filelock
 
 import mypy.api
+from mypy.dmypy_os import alive
 from mypy.test.config import package_path, pip_lock, pip_timeout, test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
 from mypy.test.helpers import Suite, assert_string_arrays_equal, perform_file_operations
@@ -240,4 +243,18 @@ class IncrementalUntypedPackageSuite(Suite):
                 assert "import-untyped" in out, out
                 assert "import-not-found" not in out, out
             finally:
+                # dmypy stop returns before the daemon process has exited,
+                # and on Windows the still-running daemon keeps the project
+                # directory locked, so wait for it to actually go away
+                # before the temporary directory is cleaned up.
+                try:
+                    with open(status_file, encoding="utf-8") as f:
+                        daemon_pid = json.load(f)["pid"]
+                except (OSError, ValueError, KeyError):
+                    daemon_pid = None
                 dmypy("stop")
+                if daemon_pid is not None:
+                    for _ in range(300):
+                        if not alive(daemon_pid):
+                            break
+                        time.sleep(0.1)
