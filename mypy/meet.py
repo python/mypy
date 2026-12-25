@@ -16,7 +16,12 @@ from mypy.subtypes import (
     is_same_type,
     is_subtype,
 )
-from mypy.typeops import is_recursive_pair, make_simplified_union, tuple_fallback
+from mypy.typeops import (
+    is_recursive_pair,
+    make_simplified_union,
+    trivially_disjoint,
+    tuple_fallback,
+)
 from mypy.types import (
     MYPYC_NATIVE_INT_NAMES,
     TUPLE_LIKE_INSTANCE_NAMES,
@@ -138,11 +143,16 @@ def narrow_declared_type(declared: Type, narrowed: Type) -> Type:
             narrowed_items = narrowed.relevant_items()
         else:
             narrowed_items = [narrowed]
-        return make_simplified_union(
-            [
-                narrow_declared_type(d, n)
-                for d in declared_items
-                for n in narrowed_items
+        items: list[Type] = []
+        for d in declared_items:
+            for n in narrowed_items:
+                if type(d) is LiteralType and type(n) is LiteralType and d.value != n.value:
+                    continue
+                if type(d) is Instance and type(n) is Instance and (d is n or d == n):
+                    items.append(d)
+                    continue
+                if trivially_disjoint(d, n, narrowing=True):
+                    continue
                 # This (ugly) special-casing is needed to support checking
                 # branches like this:
                 # x: Union[float, complex]
@@ -152,12 +162,11 @@ def narrow_declared_type(declared: Type, narrowed: Type) -> Type:
                 # x: float | None
                 # y: int | None
                 # x = y
-                if (
-                    is_overlapping_types(d, n, ignore_promotions=True)
-                    or is_subtype(n, d, ignore_promotions=False)
-                )
-            ]
-        )
+                if is_overlapping_types(d, n, ignore_promotions=True) or is_subtype(
+                    n, d, ignore_promotions=False
+                ):
+                    items.append(narrow_declared_type(d, n))
+        return make_simplified_union(items)
     if is_enum_overlapping_union(declared, narrowed):
         # Quick check before reaching `is_overlapping_types`. If it's enum/literal overlap,
         # avoid full expansion and make it faster.
