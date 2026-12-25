@@ -5983,9 +5983,43 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             return callable_ctx, None
 
         if callable_ctx.arg_kinds != arg_kinds:
-            # Incompatible context; cannot use it to infer types.
-            self.chk.fail(message_registry.CANNOT_INFER_LAMBDA_TYPE, e)
-            return None, None
+            # The context may have a variadic suffix: for example `Callable[Concatenate[int, ...], R]`
+            # is `Callable[[int, *Any, **Any], R]`. Just like a named function, a lambda may then
+            # take only some of the positional arguments, so infer its argument types from the
+            # fixed positional prefix of the context (and from `*args` for extra lambda arguments).
+            fixed_kinds: list[ArgKind] = []
+            fixed_types: list[Type] = []
+            for kind, typ in zip(callable_ctx.arg_kinds, callable_ctx.arg_types):
+                if kind in (ARG_STAR, ARG_STAR2):
+                    break
+                fixed_kinds.append(kind)
+                fixed_types.append(typ)
+
+            star_types = [
+                typ
+                for kind, typ in zip(callable_ctx.arg_kinds, callable_ctx.arg_types)
+                if kind == ARG_STAR
+            ]
+            has_variadic_suffix = len(fixed_kinds) < len(callable_ctx.arg_kinds)
+            if (
+                not has_variadic_suffix
+                or any(kind != ARG_POS for kind in arg_kinds)
+                or fixed_kinds[: len(arg_kinds)] != arg_kinds[: len(fixed_kinds)]
+                or (len(arg_kinds) > len(fixed_kinds) and not star_types)
+            ):
+                # Incompatible context; cannot use it to infer types.
+                self.chk.fail(message_registry.CANNOT_INFER_LAMBDA_TYPE, e)
+                return None, None
+
+            inferred_types = list(fixed_types[: len(arg_kinds)])
+            if len(arg_kinds) > len(fixed_kinds):
+                # Any additional positional parameters are covered by `*args`.
+                inferred_types.extend([star_types[0]] * (len(arg_kinds) - len(fixed_kinds)))
+            callable_ctx = callable_ctx.copy_modified(
+                arg_types=inferred_types,
+                arg_kinds=arg_kinds,
+                arg_names=e.arg_names.copy(),
+            )
 
         # Type of lambda must have correct argument names, to prevent false
         # negatives when lambdas appear in `ParamSpec` context.

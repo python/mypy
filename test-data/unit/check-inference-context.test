@@ -684,6 +684,28 @@ T = TypeVar('T')
 def foo(arg: Callable[..., T]) -> None: pass
 foo(lambda: 1)
 
+[case testLambdaWithVariadicCallableContext]
+from typing import Callable
+from typing_extensions import Concatenate
+
+def f(fn: Callable[Concatenate[int, ...], int]) -> None: ...
+def g(fn: Callable[Concatenate[int, str, ...], int]) -> None: ...
+
+f(lambda x: x)
+f(lambda x, y: x)
+g(lambda x, y: x)
+f(lambda x: reveal_type(x) or x)  # N: Revealed type is "builtins.int"
+f(lambda: 0)  # E: Argument 1 to "f" has incompatible type "Callable[[], int]"; expected "def (int, /, *Any, **Any) -> int"
+[builtins fixtures/tuple.pyi]
+
+[case testLambdaWithConcatenateContextNestedInference]
+from typing import Callable, TypeVar
+from typing_extensions import Concatenate
+T = TypeVar('T')
+def apply(fn: Callable[Concatenate[int, ...], T], x: int) -> T: ...
+reveal_type(apply(lambda a: a, 1))  # N: Revealed type is "builtins.int"
+[builtins fixtures/tuple.pyi]
+
 [case testLambdaNoneInContext]
 # flags: --no-strict-optional
 from typing import Callable
