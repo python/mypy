@@ -2030,6 +2030,56 @@ f1(1, **a) # E: "f1" gets multiple values for keyword argument "x"
 [builtins fixtures/dict.pyi]
 [typing fixtures/typing-typeddict.pyi]
 
+[case testTypedDictAsStarStarArgNamedLikeVarArgs]
+from typing import TypedDict
+
+class Args(TypedDict):
+    args: int
+
+class ArgsAndOther(TypedDict):
+    args: int
+    other: int
+
+class ArgsAndKwargs(TypedDict):
+    args: int
+    kwargs: int
+
+class ArgsAndBadKwargs(TypedDict):
+    args: int
+    kwargs: str
+
+class Kwargs(TypedDict):
+    kwargs: int
+
+def only_varargs(*args: int) -> None: ...
+def varargs_and_kwargs(*args: int, **kwargs: str) -> None: ...
+def varargs_and_kwargs_int(*args: str, **kwargs: int) -> None: ...
+def kwargs_only(**kwargs: int) -> None: ...
+def named(args: int) -> None: ...
+def named_only(*, args: int) -> None: ...
+def positional_only(args: int, /) -> None: ...
+
+a: Args
+only_varargs(**a)  # E: Extra argument "args" from **args for "only_varargs"
+varargs_and_kwargs(**a)  # E: Argument 1 to "varargs_and_kwargs" has incompatible type "**Args"; expected "str"
+kwargs_only(**a)
+named(**a)
+named_only(**a)
+positional_only(**a)  # E: Extra argument "args" from **args for "positional_only"
+
+both: ArgsAndKwargs
+varargs_and_kwargs_int(**both)
+bad_kwargs: ArgsAndBadKwargs
+varargs_and_kwargs_int(**bad_kwargs)  # E: Argument 1 to "varargs_and_kwargs_int" has incompatible type "**ArgsAndBadKwargs"; expected "int"
+
+many: ArgsAndOther
+only_varargs(**many)  # E: Extra argument "args" from **args for "only_varargs"
+
+k: Kwargs
+kwargs_only(**k)
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
 [case testTypedDictAsStarStarArgConstraints]
 from typing import TypedDict, TypeVar, Union
 
