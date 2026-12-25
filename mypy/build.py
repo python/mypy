@@ -3364,6 +3364,8 @@ class State:
             self.tree = MypyFile.read(data_io)
         else:
             self.tree = MypyFile.deserialize(data)
+        if self.path is not None:
+            self.tree.path = normpath(self.path, self.options) if self.options.bazel else self.path
         t1 = time.time()
         self.manager.add_stats(deserialize_time=t1 - t0)
         if not temporary:
@@ -4810,8 +4812,23 @@ def find_stale_sccs(
             for id in scc:
                 if graph[id].error_lines:
                     path = manager.errors.simplify_path(graph[id].xpath)
+                    error_lines: list[ErrorTuple] = graph[id].error_lines
+                    if any(err[0] is not None and err[0] != path for err in error_lines):
+                        error_lines = [
+                            (
+                                path if file is not None else None,
+                                line,
+                                col,
+                                end_line,
+                                end_col,
+                                severity,
+                                message,
+                                code,
+                            )
+                            for file, line, col, end_line, end_col, severity, message, code in error_lines
+                        ]
                     formatted = manager.errors.format_messages(
-                        path, graph[id].error_lines, formatter=manager.error_formatter
+                        path, error_lines, formatter=manager.error_formatter
                     )
                     manager.flush_errors(path, formatted, False)
             fresh_sccs.append(ascc)
