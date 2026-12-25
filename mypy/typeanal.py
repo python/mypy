@@ -2742,6 +2742,24 @@ class HasSelfType(BoolTypeQuery):
         return super().visit_unbound_type(t)
 
 
+def has_unbound_name(t: Type, names: set[str]) -> bool:
+    """Check if a type contains an unresolved reference to any given name at any depth."""
+    return t.accept(HasUnboundName(names))
+
+
+class HasUnboundName(BoolTypeQuery):
+    def __init__(self, names: set[str]) -> None:
+        super().__init__(ANY_STRATEGY)
+        self.names = names
+
+    def visit_type_var(self, t: TypeVarType) -> bool:
+        # Callable argument types can already be bound at this point.
+        return t.fullname in self.names
+
+    def visit_unbound_type(self, t: UnboundType) -> bool:
+        return t.name in self.names or super().visit_unbound_type(t)
+
+
 def unknown_unpack(t: Type) -> bool:
     """Check if a given type is an unpack of an unknown type.
 

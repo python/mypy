@@ -254,6 +254,7 @@ from mypy.typeanal import (
     find_self_type,
     fix_instance,
     has_any_from_unimported_type,
+    has_unbound_name,
     type_constructors,
     validate_instance,
 )
@@ -4935,7 +4936,9 @@ class SemanticAnalyzer(
             return False
         variance, upper_bound, default = res
         # Reject the cycle before either a function or a class binds this TypeVar.
-        if isinstance(default, UnboundType) and default.name == name:
+        fullname = self.qualified_name(name)
+        own_names = {name, fullname, fullname.removeprefix(f"{self.cur_mod_id}.")}
+        if has_unbound_name(default, own_names):
             self.fail(f'Cannot resolve name "{name}" (possible cyclic definition)', s)
             default = AnyType(TypeOfAny.from_error)
 
