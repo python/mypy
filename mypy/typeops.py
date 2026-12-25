@@ -1095,7 +1095,10 @@ def try_getting_literals_from_type(
         possible_literals = [typ]
 
     literals: list[T] = []
-    for lit in get_proper_types(possible_literals):
+    for item in get_proper_types(possible_literals):
+        lit = item
+        if isinstance(lit, Instance) and lit.last_known_value is not None:
+            lit = lit.last_known_value
         if isinstance(lit, LiteralType) and lit.fallback.type.fullname == target_fullname:
             val = lit.value
             if isinstance(val, target_literal_type):
