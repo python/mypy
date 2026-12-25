@@ -88,6 +88,25 @@ def is_str(x: object) -> bool: pass
 ==
 main:4: error: Incompatible return value type (got "object", expected "str")
 
+[case testReprocessMethodTypeIsToBool]
+from m import Pred
+def f(obj: Pred, x: object) -> str:
+    if obj.is_str(x):
+        return x
+    return ""
+[file m.py]
+from typing_extensions import TypeIs
+class Pred:
+    def is_str(self, x: object) -> TypeIs[str]: pass
+[file m.py.2]
+from typing_extensions import TypeIs
+class Pred:
+    def is_str(self, x: object) -> bool: pass
+[builtins fixtures/tuple.pyi]
+[out]
+==
+main:4: error: Incompatible return value type (got "object", expected "str")
+
 [case testReprocessTopLevel]
 import m
 m.f(1)
