@@ -463,6 +463,32 @@ Success: no issues found in 2 source files
 $ dmypy stop
 Daemon stopped
 
+[case testDaemonFineGrainedCacheErrors]
+$ mypy --local-partial-types --cache-fine-grained --follow-imports=normal --no-sqlite-cache --python-version=3.11 -- foo.py bar.py
+foo.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")  [assignment]
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ dmypy start -- --local-partial-types --follow-imports=normal --use-fine-grained-cache --no-sqlite-cache --python-version=3.11
+Daemon started
+$ dmypy check foo.py bar.py
+foo.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")  [assignment]
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ {python} -c "print('y = 20')" > bar.py
+$ dmypy check foo.py bar.py
+foo.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")  [assignment]
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ {python} -c "print('x: int = 1')" > foo.py
+$ dmypy check foo.py bar.py
+Success: no issues found in 2 source files
+$ dmypy stop
+Daemon stopped
+[file foo.py]
+x: int = "a"
+[file bar.py]
+y = 1
+
 [case testDaemonSuggest]
 $ dmypy start --log-file log.txt -- --follow-imports=error --no-error-summary
 Daemon started

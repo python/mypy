@@ -561,9 +561,11 @@ class Server:
                 self.fine_grained_manager.manager.search_paths,
             )
 
-            # Find anything that has had its dependency list change
+            # Find anything that has had its dependency list change, or that
+            # the cache says has errors; those errors are not in manager.errors,
+            # so reprocess the modules to report them again.
             for state in self.fine_grained_manager.graph.values():
-                if not state.is_fresh():
+                if not state.is_fresh() or state.error_lines:
                     assert state.path is not None
                     changed.append((state.id, state.path))
 
