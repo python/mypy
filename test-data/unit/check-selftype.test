@@ -767,12 +767,11 @@ class SubP(P[T]):
 
 SubP('no')  # E: No overload variant of "SubP" matches argument type "str" \
             # N: Possible overload variants: \
-            # N:     def [T] SubP(use_str: Literal[True]) -> SubP[T] \
-            # N:     def [T] SubP(use_str: Literal[False]) -> SubP[T]
+            # N:     def [T] SubP(use_str: Literal[True]) -> SubP[str] \
+            # N:     def [T] SubP(use_str: Literal[False]) -> SubP[int]
 
-# This is a bit unfortunate: we don't have a way to map the overloaded __init__ to subtype.
-x = SubP(use_str=True)  # E: Need type annotation for "x"
-reveal_type(x)  # N: Revealed type is "__main__.SubP[Any]"
+x = SubP(use_str=True)
+reveal_type(x)  # N: Revealed type is "__main__.SubP[builtins.str]"
 y: SubP[str] = SubP(use_str=True)
 
 [file lib.pyi]
@@ -830,6 +829,27 @@ class P:
     def __init__(self: Bad, x: int) -> None: ...  # E: Name "Bad" is not defined
     @overload
     def __init__(self) -> None: ...
+
+[case testSelfTypeRestrictedMethodOverloadInitSubclass]
+# An explicit self type in an __init__ overload inherited from a generic base
+# class solves the type variables of the subclass being constructed. See #22395.
+from typing import Generic, Literal, TypeVar, overload
+
+_S = TypeVar("_S", contravariant=True)
+_G = TypeVar("_G", covariant=True)
+
+class Base(Generic[_S, _G]):
+    @overload
+    def __init__(self, *, null: Literal[False] = False) -> None: ...
+    @overload
+    def __init__(self: "Base[int | None, int | None]", *, null: Literal[True]) -> None: ...
+    def __init__(self, *, null: bool = False) -> None: ...
+
+class Sub(Base[_S, _G]): ...
+
+reveal_type(Base(null=True))  # N: Revealed type is "__main__.Base[builtins.int | None, builtins.int | None]"
+reveal_type(Sub(null=True))  # N: Revealed type is "__main__.Sub[builtins.int | None, builtins.int | None]"
+[builtins fixtures/bool.pyi]
 
 [case testSelfTypeNarrowBinding]
 from typing import TypeVar, List, Generic
