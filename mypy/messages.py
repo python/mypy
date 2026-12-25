@@ -955,8 +955,14 @@ class MessageBuilder:
         self, callee: CallableType, arg_type: TypedDictType, context: Context
     ) -> None:
         # Try to determine the name of the extra argument.
+        # *args and **kwargs names are not keyword parameters.
+        keyword_arg_names = {
+            name
+            for name, kind in zip(callee.arg_names, callee.arg_kinds)
+            if name is not None and not kind.is_star()
+        }
         for key in arg_type.items:
-            if key not in callee.arg_names:
+            if key not in keyword_arg_names:
                 msg = f'Extra argument "{key}" from **args' + for_function(callee)
                 break
         else:
