@@ -3693,6 +3693,7 @@ class TypeInfo(SymbolNode):
         "type_object_type",
         "default_depends",
         "typeddict_data",
+        "deferred_base_classes",
     )
 
     _fullname: str  # Fully qualified name
@@ -3867,6 +3868,12 @@ class TypeInfo(SymbolNode):
     # If defn is TypedDictType, stores information needed for delayed validation of inheritance.
     typeddict_data: TypedDictData | None
 
+    # Base classes that are member-expression variables whose types had not
+    # been inferred yet during semantic analysis. The type checker validates
+    # them once the types are known (see TypeChecker.check_deferred_base_classes).
+    # This is not serialized; it is only meaningful within a single build.
+    deferred_base_classes: list[tuple[Var, Expression]]
+
     FLAGS: Final = [
         "is_abstract",
         "is_enum",
@@ -3930,6 +3937,7 @@ class TypeInfo(SymbolNode):
         self.type_object_type = None
         self.default_depends = {}
         self.typeddict_data = None
+        self.deferred_base_classes = []
 
     def add_type_vars(self) -> None:
         self.has_type_var_tuple_type = False

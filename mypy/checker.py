@@ -2848,9 +2848,45 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         ):
             self.msg.incorrect__exit__return(defn)
 
+    def check_deferred_base_classes(self, defn: ClassDef) -> None:
+        """Validate member-expression base classes deferred from semantic analysis.
+
+        A base class that is a member-expression variable with an inferred
+        (not declared) type -- e.g. ``class Sub(person.characteristics)``
+        where the attribute type is inferred from an assignment in
+        ``__init__`` -- could not be validated during semantic analysis,
+        since the type is only inferred by the type checker. Such bases
+        were provisionally treated as ``Any``; now that the type is known,
+        accept it if it qualifies like an explicitly typed variable base
+        (see TypeAnalyser.analyze_unbound_type_without_type_info), and
+        otherwise report an error.
+        """
+        if not self.in_checked_function():
+            # Semantic analysis silently drops these errors in unchecked
+            # functions; do the same here to avoid new reports.
+            return
+        for var, base_expr in defn.info.deferred_base_classes:
+            if var.type is None:
+                continue
+            typ = get_proper_type(var.type)
+            if isinstance(typ, AnyType):
+                if self.options.disallow_subclassing_any:
+                    if isinstance(base_expr, MemberExpr):
+                        msg = f'Class cannot subclass "{base_expr.name}" (has type "Any")'
+                    else:
+                        msg = 'Class cannot subclass value of type "Any"'
+                    self.fail(msg, base_expr)
+                continue
+            if isinstance(typ, Instance) and typ.type.fullname == "builtins.type":
+                continue
+            if isinstance(typ, TypeType) and isinstance(get_proper_type(typ.item), AnyType):
+                continue
+            self.fail(f'Variable "{var.fullname}" is not valid as a type', base_expr)
+
     def visit_class_def(self, defn: ClassDef) -> None:
         """Type check a class definition."""
         typ = defn.info
+        self.check_deferred_base_classes(defn)
         for base in typ.mro[1:]:
             if base.is_final:
                 self.fail(message_registry.CANNOT_INHERIT_FROM_FINAL.format(base.name), defn)
