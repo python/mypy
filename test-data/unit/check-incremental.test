@@ -8329,7 +8329,7 @@ tmp/src/pkg/a.py:1: error: Incompatible types in assignment (expression has type
 [out3]
 tmp/src/pkg/a.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")
 
-[case testIncrementalMovedPackageUpdatesJsonOutputPath]
+[case testIncrementalMovedPackageUpdatesJsonOutputPath-posix]
 # flags: --config-file=tmp/mypy.ini --output json
 import pkg.a
 [file mypy.ini]
@@ -8351,3 +8351,26 @@ x: int = "a"
 {"file": "tmp/src/pkg/a.py", "line": 1, "column": 9, "end_line": 1, "end_column": 12, "message": "Incompatible types in assignment (expression has type \"str\", variable has type \"int\")", "hint": null, "code": "assignment", "severity": "error"}
 [out3]
 {"file": "tmp/src/pkg/a.py", "line": 1, "column": 9, "end_line": 1, "end_column": 12, "message": "Incompatible types in assignment (expression has type \"str\", variable has type \"int\")", "hint": null, "code": "assignment", "severity": "error"}
+
+[case testIncrementalMovedPackageUpdatesJsonOutputPathWindows-skip_path_normalization-windows]
+# flags: --config-file=tmp/mypy.ini --output json
+import pkg.a
+[file mypy.ini]
+\[mypy]
+mypy_path = tmp/src
+[file pkg/__init__.py]
+[file pkg/a.py]
+x: int = "a"
+[delete pkg/__init__.py.2]
+[delete pkg/a.py.2]
+[file src/pkg/__init__.py.2]
+[file src/pkg/a.py.2]
+x: int = "a"
+[rechecked]
+[stale]
+[out]
+{"file": "tmp\\pkg\\a.py", "line": 1, "column": 9, "end_line": 1, "end_column": 12, "message": "Incompatible types in assignment (expression has type \"str\", variable has type \"int\")", "hint": null, "code": "assignment", "severity": "error"}
+[out2]
+{"file": "tmp\\src\\pkg\\a.py", "line": 1, "column": 9, "end_line": 1, "end_column": 12, "message": "Incompatible types in assignment (expression has type \"str\", variable has type \"int\")", "hint": null, "code": "assignment", "severity": "error"}
+[out3]
+{"file": "tmp\\src\\pkg\\a.py", "line": 1, "column": 9, "end_line": 1, "end_column": 12, "message": "Incompatible types in assignment (expression has type \"str\", variable has type \"int\")", "hint": null, "code": "assignment", "severity": "error"}
