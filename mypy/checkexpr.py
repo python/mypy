@@ -5558,7 +5558,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         """Type check a tuple expression."""
         # Try to determine type context for type inference.
         type_context = get_proper_type(self.type_context[-1])
-        type_context_items = None
+        type_context_items: list[Type] | None = None
         if isinstance(type_context, UnionType):
             tuples_in_context = [
                 t
@@ -5568,10 +5568,26 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             ]
             if len(tuples_in_context) == 1:
                 type_context = tuples_in_context[0]
-            else:
-                # There are either no relevant tuples in the Union, or there is
-                # more than one.  Either way, we can't decide on a context.
-                pass
+            elif tuples_in_context and all(
+                isinstance(t, TupleType)
+                and len(t.items) == len(e.items)
+                and find_unpack_in_list(t.items) is None
+                for t in tuples_in_context
+            ):
+                # Several fixed-length tuples of the right size, for example
+                # tuple[Literal[200], A] | tuple[Literal[400], B]. Use the union
+                # of the candidate items at each position as the item context.
+                # A position where some candidate is Any gets an Any context,
+                # since a union like Any | Callable[[A, B], C] would make lambda
+                # inference fail where no context at all succeeds.
+                candidates = cast(list[TupleType], tuples_in_context)
+                type_context_items = []
+                for i in range(len(e.items)):
+                    options = [t.items[i] for t in candidates]
+                    if any(isinstance(get_proper_type(o), AnyType) for o in options):
+                        type_context_items.append(AnyType(TypeOfAny.special_form))
+                    else:
+                        type_context_items.append(make_simplified_union(options))
 
         if isinstance(type_context, TupleType) and self.tuple_context_matches(e, type_context):
             type_context_items = type_context.items

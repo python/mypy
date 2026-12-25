@@ -1776,7 +1776,7 @@ def consume_list(pairs: list[Pair]) -> None: ...
 
 consume([(Color.BLUE, Shape.TRIANGLE)])
 consume([(Color.RED, Shape.CIRCLE), (Color.BLUE, Shape.TRIANGLE)])
-consume([(Color.BLUE, Shape.CIRCLE)])  # E: List item 0 has incompatible type "tuple[Color, Shape]"; expected "tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]"
+consume([(Color.BLUE, Shape.CIRCLE)])  # E: List item 0 has incompatible type "tuple[Color, Literal[Shape.CIRCLE]]"; expected "tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]"
 consume_iterable({(Color.BLUE, Shape.TRIANGLE)})
 consume_list([(Color.BLUE, Shape.TRIANGLE)])
 

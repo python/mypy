@@ -1438,6 +1438,36 @@ def f() -> Union[int, Tuple[List[str]]]:
     return ([],)
 [builtins fixtures/tuple.pyi]
 
+[case testTupleWithUnionOfSameSizeTuplesContext]
+from typing import List, Literal, Tuple, TypedDict, Union
+
+class A(TypedDict):
+    x: int
+
+class B(A):
+    token: Union[str, None]
+
+def f(a: A) -> Union[Tuple[Literal[200], B], Tuple[Literal[400], str]]:
+    return 200, {**a, "token": None}
+
+def g() -> Union[Tuple[int, B], Tuple[str, str]]:
+    return 1, {"x": 1, "token": None}
+
+def h() -> Union[Tuple[int, List[str]], Tuple[str, str]]:
+    return 1, []
+
+def bad() -> Union[Tuple[Literal[200], B], Tuple[Literal[400], str]]:
+    return 300, {"x": 1, "token": None}  # E: Incompatible return value type (got "tuple[Literal[300], B]", expected "tuple[Literal[200], B] | tuple[Literal[400], str]")
+
+# A position where one candidate is Any must not get a union context that
+# breaks lambda inference.
+from typing import Any, Callable
+P = Union[Tuple[Callable[[Any], bool], Any, bool], Tuple[Callable[[Any], bool], Callable[[Any, int], Any], Literal["x"]]]
+def take(x: List[P]) -> None: ...
+take([(lambda t: True, lambda t: t, True)])
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
 [case testTupleWithVariableSizedTupleContext]
 from typing import List, Tuple
 def f() -> Tuple[List[str], ...]:
