@@ -7027,6 +7027,38 @@ class B(A):
     def f(self, *args, **kwargs) -> None: ...
 [builtins fixtures/tuple.pyi]
 
+[case testJoinOverloadedFunctionsWithoutSharedSignature]
+from typing import Any, TypeVar, overload
+
+T = TypeVar("T")
+
+@overload
+def left(x: T, y: int, /) -> T: ...
+@overload
+def left(x: str, /) -> str: ...
+def left(*args): ...
+
+@overload
+def right(x: int, y: T, /) -> T: ...
+@overload
+def right(x: int, /) -> int: ...
+def right(*args): ...
+
+def plain(x: Any, y: Any, /) -> Any: ...
+
+mixed = {"a": left, "b": plain}
+mixed["a"](1, 2)
+key: str
+ops = {"a": left, "b": right}
+reveal_type(ops[key](1, 2))  # N: Revealed type is "builtins.int"
+ops[key]("s", 2)  # E: No overload variant of "right" matches argument types "str", "int" \
+                  # N: Possible overload variants: \
+                  # N:     def [T] right(int, T, /) -> T \
+                  # N:     def right(int, /) -> int
+nested = {"b": (right, 0), "a": (left, 1)}
+reveal_type(nested[key][0](1, 2))  # N: Revealed type is "builtins.int"
+[builtins fixtures/args.pyi]
+
 [case testRespectPreciseOverloadFallbackIfPossible]
 from typing import overload, Any
 

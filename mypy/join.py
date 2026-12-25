@@ -450,7 +450,7 @@ class TypeJoinVisitor(TypeVisitor[ProperType]):
         #   join(Ov(C1, C2), C1) == C1
         #   join(Ov(C1, C2), Ov(C1, C2)) == Ov(C1, C2)
         #   join(Ov(C1, C2), Ov(C1, C3)) == C1
-        #   join(Ov(C2, C2), C3) == join of fallback types
+        #   join(Ov(C1, C2), C3) == Ov(C1, C2) | C3
         #
         # The presence of Any types makes things more interesting. The join is the
         # most general type we can get with respect to Any:
@@ -481,6 +481,10 @@ class TypeJoinVisitor(TypeVisitor[ProperType]):
                     return result[0]
                 else:
                     return Overloaded(result)
+            if t.fallback.type.fullname == s.fallback.type.fullname == "builtins.function":
+                # Even with no shared signature, there may be calls accepted by both functions
+                # Keep the overloads so we can check each function at the call site.
+                return UnionType.make_union([s, t])
             return join_types(t.fallback, s.fallback)
         elif isinstance(s, Instance) and s.type.is_protocol:
             call = unpack_callback_protocol(s)

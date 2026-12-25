@@ -974,7 +974,6 @@ class JoinSuite(Suite):
             return Overloaded(list(items))
 
         fx = self.fx
-        func = fx.function
         c1 = c(fx.a, fx.a)
         c2 = c(fx.b, fx.b)
         c3 = c(fx.c, fx.c)
@@ -983,7 +982,7 @@ class JoinSuite(Suite):
         self.assert_join(ov(c1, c2), ov(c1, c2), ov(c1, c2))
         self.assert_join(ov(c1, c2), ov(c1, c3), c1)
         self.assert_join(ov(c2, c1), ov(c3, c1), c1)
-        self.assert_join(ov(c1, c2), c3, func)
+        self.assert_join(ov(c1, c2), c3, UnionType([c3, ov(c1, c2)]))
 
     def test_overloaded_with_any(self) -> None:
         c = self.callable
