@@ -1,5 +1,7 @@
 # Builtins stubs used implicitly in program transformation test cases.
 
+import types
+
 class object:
     def __init__(self) -> None: pass
 

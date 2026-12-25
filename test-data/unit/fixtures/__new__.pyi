@@ -1,5 +1,7 @@
 # builtins stub with object.__new__
 
+import types
+
 from typing import Any
 
 class object:
@@ -16,5 +18,4 @@ class float: pass
 class int: pass
 class bool: pass
 class str: pass
-class function: pass
 class dict: pass

@@ -1,5 +1,7 @@
 # Builtins test fixture with a type alias 'bytes'
 
+import types
+
 from typing import Mapping, Iterable  # needed for `ArgumentInferContext`
 
 class object:
@@ -9,7 +11,6 @@ class type:
 
 class int: pass
 class str: pass
-class function: pass
 
 bytes = str
 
