@@ -2219,16 +2219,35 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             # in this case external context is almost everything we have.
             if not is_generic_instance(ctx) and not is_literal_type_like(ctx):
                 return callable.copy_modified(), []
+        # Type variables with defaults that appear in the parameters are inferred
+        # from call arguments (or use their default when omitted), not from the
+        # return type context. Type object calls still use context to infer type
+        # arguments explicitly.
+        skip_ids: set[TypeVarId] = set()
+        if not callable.is_type_obj():
+            param_tvar_ids = {tv.id for arg in callable.arg_types for tv in get_all_type_vars(arg)}
+            skip_ids = {
+                tv.id for tv in callable.variables if tv.has_default() and tv.id in param_tvar_ids
+            }
+        infer_vars = [tv for tv in callable.variables if tv.id not in skip_ids]
         args, constraints = infer_type_arguments(
-            callable.variables, ret_type, erased_ctx, skip_unsatisfied=True
+            infer_vars, ret_type, erased_ctx, skip_unsatisfied=True
         )
+        inferred = dict(zip((tv.id for tv in infer_vars), args))
         # Only substitute non-Uninhabited and non-erased types.
         new_args: list[Type | None] = []
-        for arg in args:
-            if has_ambiguous_uninhabited_component(arg) or has_erased_component(arg):
+        for tv in callable.variables:
+            arg = inferred.get(tv.id)
+            if (
+                arg is None
+                or has_ambiguous_uninhabited_component(arg)
+                or has_erased_component(arg)
+            ):
                 new_args.append(None)
             else:
                 new_args.append(arg)
+        if skip_ids:
+            constraints = [c for c in constraints if c.type_var not in skip_ids]
         # Don't show errors after we have only used the outer context for inference.
         # We will use argument context to infer more variables.
         return (
