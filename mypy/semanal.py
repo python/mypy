@@ -1502,17 +1502,13 @@ class SemanticAnalyzer(
         if some_overload_decorators:
             # Some of them were overloads, but not all.
             for idx in non_overload_indexes:
-                if self.is_stub_file:
-                    self.fail(
-                        "An implementation for an overloaded function "
-                        "is not allowed in a stub file",
-                        defn.items[idx],
-                    )
-                else:
-                    self.fail(
-                        "The implementation for an overloaded function must come last",
-                        defn.items[idx],
-                    )
+                if self.is_stub_file and idx == len(defn.items) - 1:
+                    # Stubs may include a trailing definition for a docstring. It is
+                    # removed below so it doesn't become part of the overload type.
+                    continue
+                self.fail(
+                    "The implementation for an overloaded function must come last", defn.items[idx]
+                )
         else:
             for idx in non_overload_indexes[1:]:
                 self.name_already_defined(defn.name, defn.items[idx], defn.items[0])

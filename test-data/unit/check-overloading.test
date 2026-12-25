@@ -1546,6 +1546,36 @@ b.f((0, 0))
 b.f((0, '')) # E: Argument 1 to "f" of "A" has incompatible type "tuple[int, str]"; expected "tuple[int, int]"
 [builtins fixtures/tuple.pyi]
 
+[case testStubOverloadWithTrailingDefinition]
+from foo import f
+
+reveal_type(f(0))  # N: Revealed type is "builtins.int"
+reveal_type(f(""))  # N: Revealed type is "builtins.str"
+f(None)  # E: No overload variant of "f" matches argument type "None" \
+         # N: Possible overload variants: \
+         # N:     def f(arg: int) -> int \
+         # N:     def f(arg: str) -> str
+[file foo.pyi]
+from typing import overload
+
+@overload
+def f(arg: int) -> int: ...
+@overload
+def f(arg: str) -> str: ...
+def f(arg: object) -> object:
+    """Return the argument unchanged."""
+
+[case testStubOverloadImplementationNotLast]
+from foo import f
+[file foo.pyi]
+from typing import overload
+
+@overload
+def f(arg: int) -> int: ...
+def f(arg: object) -> object: ...  # E: The implementation for an overloaded function must come last
+@overload
+def f(arg: str) -> str: ...
+
 [case testSingleOverloadStub]
 from foo import *
 [file foo.pyi]
@@ -1555,7 +1585,6 @@ def f(a: int) -> None: pass
 def f(a: int) -> None: pass
 [out]
 tmp/foo.pyi:2: error: Single overload definition, multiple required
-tmp/foo.pyi:4: error: An implementation for an overloaded function is not allowed in a stub file
 
 [case testSingleOverload2]
 from foo import *
