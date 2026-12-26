@@ -171,6 +171,12 @@ class StubgenUtilSuite(unittest.TestCase):
     def test_parse_signature_with_qualified_function(self) -> None:
         self.assert_parse_signature("ClassName.func(arg)", ("func", ["arg"], []))
 
+    def test_parse_signature_with_type_params(self) -> None:
+        self.assert_parse_signature("func[T](arg)", ("func", ["arg"], []))
+        self.assert_parse_signature("func[T, V](arg, arg2)", ("func", ["arg", "arg2"], []))
+        self.assert_parse_signature("func[T: list[int]](arg)", ("func", ["arg"], []))
+        self.assert_parse_signature("ClassName.func[T](arg)", ("func", ["arg"], []))
+
     def test_parse_signature_with_kw_only_arg(self) -> None:
         self.assert_parse_signature(
             "ClassName.func(arg, *, arg2=1)", ("func", ["arg", "*"], ["arg2"])
@@ -379,6 +385,93 @@ class StubgenUtilSuite(unittest.TestCase):
                 FunctionSig(
                     name="func", args=[ArgSig(name="x", type="str", default=True)], ret_type="Any"
                 )
+            ],
+        )
+
+    def test_infer_sig_from_docstring_type_params(self) -> None:
+        assert_equal(
+            infer_sig_from_docstring("\nfunc[T, V](x: T, y: V) -> T", "func"),
+            [
+                FunctionSig(
+                    name="func",
+                    args=[ArgSig(name="x", type="T"), ArgSig(name="y", type="V")],
+                    ret_type="T",
+                    type_args="[T, V]",
+                )
+            ],
+        )
+        assert_equal(
+            infer_sig_from_docstring("\nfunc[T: int](x: T) -> T", "func"),
+            [
+                FunctionSig(
+                    name="func",
+                    args=[ArgSig(name="x", type="T")],
+                    ret_type="T",
+                    type_args="[T: int]",
+                )
+            ],
+        )
+        assert_equal(
+            infer_sig_from_docstring("\nfunc[T = int](x: T) -> T", "func"),
+            [
+                FunctionSig(
+                    name="func",
+                    args=[ArgSig(name="x", type="T")],
+                    ret_type="T",
+                    type_args="[T = int]",
+                )
+            ],
+        )
+        assert_equal(
+            infer_sig_from_docstring("\nfunc[T: list[int]](x: T) -> T", "func"),
+            [
+                FunctionSig(
+                    name="func",
+                    args=[ArgSig(name="x", type="T")],
+                    ret_type="T",
+                    type_args="[T: list[int]]",
+                )
+            ],
+        )
+        assert_equal(
+            infer_sig_from_docstring("\nfunc[T: (int, str)](x: T) -> T", "func"),
+            [
+                FunctionSig(
+                    name="func",
+                    args=[ArgSig(name="x", type="T")],
+                    ret_type="T",
+                    type_args="[T: (int, str)]",
+                )
+            ],
+        )
+        assert_equal(
+            infer_sig_from_docstring("\nfunc[T, *Ts, **P](x: T) -> T", "func"),
+            [
+                FunctionSig(
+                    name="func",
+                    args=[ArgSig(name="x", type="T")],
+                    ret_type="T",
+                    type_args="[T, *Ts, **P]",
+                )
+            ],
+        )
+        # The type parameters are carried into the formatted stub signature.
+        sigs = infer_sig_from_docstring("\nfunc[T, V](x: T, y: V) -> T", "func")
+        assert sigs is not None
+        assert_equal(sigs[0].format_sig(), "def func[T, V](x: T, y: V) -> T: ...")
+        # Malformed type parameter lists do not produce a signature.
+        assert_equal(infer_sig_from_docstring("\nfunc[](x)", "func"), [])
+        assert_equal(infer_sig_from_docstring("\nfunc[1](x)", "func"), [])
+        assert_equal(infer_sig_from_docstring("\nfunc[T,,V](x)", "func"), [])
+        assert_equal(infer_sig_from_docstring("\nfunc[T] x", "func"), [])
+        # Type parameters do not leak into a following signature.
+        assert_equal(
+            infer_sig_from_docstring("\nfunc[T](x: T)\nfunc(x: int)", "func"),
+            [
+                FunctionSig(
+                    name="func", args=[ArgSig(name="x", type="T")], ret_type="Any", type_args="[T]"
+                ),
+                FunctionSig(name="func", args=[ArgSig(name="x", type="int")], ret_type="Any"),
             ],
         )
 
