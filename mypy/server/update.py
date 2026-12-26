@@ -238,6 +238,8 @@ class FineGrainedBuildManager:
         if not changed_modules:
             return self.previous_messages
 
+        self.manager.errors.reset()
+
         # Reset find_module's caches for the new build.
         self.manager.find_module_cache.clear()
 

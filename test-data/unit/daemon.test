@@ -922,3 +922,24 @@ Found 1 error in 1 file (checked 1 source file)
 [file test.py]
 from xml.etree.ElementTree import Element
 1 + 'a'
+
+[case testDaemonRemovedImportCrash]
+-- Regression test for https://github.com/python/mypy/issues/22683
+$ dmypy start
+Daemon started
+$ dmypy check .
+a.py:1: error: Name "Undefined" is not defined  [name-defined]
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ {python} -c "import time;time.sleep(1)"
+$ {python} -c "open('b.py','w').close()"
+$ dmypy check .
+a.py:1: error: Name "Undefined" is not defined  [name-defined]
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ dmypy stop
+Daemon stopped
+[file a.py]
+x: Undefined
+[file b.py]
+import platform
