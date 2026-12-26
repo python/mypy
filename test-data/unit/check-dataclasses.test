@@ -2222,6 +2222,47 @@ reveal_type(a2)  # N: Revealed type is "__main__.A"
 
 [builtins fixtures/tuple.pyi]
 
+[case testReplaceCustomInit]
+from dataclasses import dataclass, replace
+
+@dataclass
+class WrapsInt:
+    value: int
+
+    def __init__(self, value: int | str) -> None:
+        self.value = int(value)
+
+wraps_int = WrapsInt("3")
+reveal_type(replace(wraps_int, value="4"))  # N: Revealed type is "__main__.WrapsInt"
+replace(wraps_int, value=4)
+replace(wraps_int)
+replace(wraps_int, value=object())  # E: Argument "value" to "replace" of "WrapsInt" has incompatible type "object"; expected "int | str"
+
+[builtins fixtures/plugin_attrs.pyi]
+
+[case testReplaceOverloadedInit]
+from dataclasses import dataclass, InitVar, replace
+from typing import overload
+
+@dataclass
+class A:
+    value: int
+    offset: InitVar[int]
+
+    @overload
+    def __init__(self, value: int, *, offset: int) -> None: ...
+    @overload
+    def __init__(self, value: str, *, offset: int) -> None: ...
+    def __init__(self, value: int | str, *, offset: int) -> None:
+        self.value = int(value)
+
+a = A(1, offset=2)
+replace(a, value="3", offset=4)
+replace(a, value=3, offset=4)
+replace(a, value="3")  # E: Missing named argument "offset" for "replace" of "A"
+
+[builtins fixtures/plugin_attrs.pyi]
+
 [case testReplaceUnion]
 from typing import Generic, Union, TypeVar
 from dataclasses import dataclass, replace, InitVar
