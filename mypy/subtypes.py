@@ -32,6 +32,7 @@ from mypy.nodes import (
     FuncBase,
     FuncDef,
     OverloadedFuncDef,
+    RefExpr,
     TypeInfo,
     Var,
 )
@@ -767,6 +768,12 @@ class SubtypeVisitor(TypeVisitor[bool]):
                     instance_type, right, proper_subtype=self.proper_subtype, class_obj=True
                 ):
                     return True
+            if right.type.fullname == "types.FunctionType" and is_plain_function(left):
+                # A plain function (def/lambda) is a types.FunctionType at runtime.
+                return True
+            if right.type.fullname == "types.MethodType" and is_bound_method(left):
+                # A bound method is a types.MethodType at runtime.
+                return True
             return self._is_subtype(left.fallback, right)
         elif isinstance(right, TypeType):
             # This is unsound, we don't check the __init__ signature.
@@ -1053,6 +1060,14 @@ class SubtypeVisitor(TypeVisitor[bool]):
                         return True
                     if is_protocol_implementation(left.fallback, right, skip=["__call__"]):
                         return True
+            if right.type.fullname == "types.FunctionType" and all(
+                is_plain_function(item) for item in left.items
+            ):
+                return True
+            if right.type.fullname == "types.MethodType" and all(
+                is_bound_method(item) for item in left.items
+            ):
+                return True
             return self._is_subtype(left.fallback, right)
         elif isinstance(right, CallableType):
             for item in left.items:
@@ -1259,6 +1274,53 @@ def pop_on_exit(stack: list[tuple[T, T]], left: T, right: T) -> Generator[None]:
     stack.append((left, right))
     yield
     stack.pop()
+
+
+def _has_only_transparent_decorators(definition: Decorator) -> bool:
+    """Are all decorators ones that do not wrap the function in a new callable?
+
+    Semantic analysis removes special decorators such as @staticmethod,
+    @classmethod and @abstractmethod from the decorator list. @overload is
+    also transparent (an overloaded function is still a plain function at
+    runtime). Any remaining decorator may return an arbitrary callable, so
+    the runtime type of the result is unknown.
+    """
+    return all(
+        isinstance(d, RefExpr) and d.fullname in ("typing.overload", "typing_extensions.overload")
+        for d in definition.decorators
+    )
+
+
+def is_plain_function(t: CallableType) -> bool:
+    """Is this callable definitely a plain function (types.FunctionType) at runtime?
+
+    Only callables that originate from a function definition qualify: an
+    arbitrary Callable value may be a callable class instance instead, so it
+    must not be treated as a function. Bound methods are excluded, since they
+    are types.MethodType instances at runtime.
+    """
+    if t.fallback.type.fullname != "builtins.function" or t.is_bound or t.is_type_obj():
+        return False
+    if t.name == "<lambda>":
+        return True
+    definition = t.definition
+    if isinstance(definition, FuncDef):
+        return True
+    if isinstance(definition, Decorator):
+        return _has_only_transparent_decorators(definition)
+    return False
+
+
+def is_bound_method(t: CallableType) -> bool:
+    """Is this callable definitely a bound method (types.MethodType) at runtime?"""
+    if t.fallback.type.fullname != "builtins.function" or not t.is_bound or t.is_type_obj():
+        return False
+    definition = t.definition
+    if isinstance(definition, FuncDef):
+        return True
+    if isinstance(definition, Decorator):
+        return _has_only_transparent_decorators(definition)
+    return False
 
 
 def is_protocol_implementation(
