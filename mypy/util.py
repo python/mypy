@@ -614,6 +614,7 @@ class FancyFormatter:
     ) -> None:
         self.hide_error_codes = hide_error_codes
         self.hide_success = hide_success
+        self.colors: dict[str, str] = {}
 
         # Check if we are in a human-facing terminal on a supported platform.
         if sys.platform not in ("linux", "darwin", "win32", "emscripten"):
