@@ -3304,6 +3304,24 @@ foo(B())  # E: Argument 1 to "foo" has incompatible type "B"; expected "Template
           # N:     Meta: expected "type[__main__.Template.Meta]", got "type[__main__.B.Meta]"
 foo(C())  # OK
 
+[case testProtocolClassObjectCallableDoesNotAffectInstanceCheck]
+from typing import Protocol
+
+class C:
+    pass
+
+class MakesC(Protocol):
+    def __call__(self) -> C: ...
+
+def class_object(c: type[C]) -> None:
+    m: MakesC = c  # OK: calling the class returns a C
+
+def instance(c: C) -> None:
+    m: MakesC = c  # E: Incompatible types in assignment (expression has type "C", variable has type "MakesC") \
+                   # N: "C" is missing following "MakesC" protocol member: \
+                   # N:     __call__
+[builtins fixtures/tuple.pyi]
+
 [case testProtocolClassObjectAttribute]
 from typing import ClassVar, Protocol
 
