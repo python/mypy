@@ -1010,6 +1010,17 @@ class TypeAnalyser(SyntheticTypeVisitor[Type], TypeAnalyzerPluginInterface):
         if isinstance(sym.node, Var):
             typ = get_proper_type(sym.node.type)
             if isinstance(typ, AnyType):
+                if sym.node.is_suppressed_import and not self.options.logical_deps:
+                    # A missing import may be re-exported. Its original name can be
+                    # restored before the binding used by this annotation is updated.
+                    # Depend on that binding as well, just as for a type alias.
+                    prefix, _, attr = t.name.rpartition(".")
+                    if prefix:
+                        owner = self.lookup_qualified(prefix, t, suppress_errors=True)
+                        if owner and isinstance(owner.node, MypyFile):
+                            self.aliases_used.add(f"{owner.node.fullname}.{attr}")
+                    elif self.cur_mod_node.names.get(t.name) is sym:
+                        self.aliases_used.add(f"{self.cur_mod_node.fullname}.{t.name}")
                 return AnyType(
                     TypeOfAny.from_unimported_type, missing_import_name=typ.missing_import_name
                 )

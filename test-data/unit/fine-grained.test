@@ -10713,6 +10713,61 @@ class f: ...
 main:2: error: Incompatible types in assignment (expression has type "f", variable has type "int")
 main:4: error: Incompatible types in assignment (expression has type "f", variable has type "int")
 
+[case testRestoreReexportedClass]
+from shop import Order
+def pay(order: Order) -> str:
+    return order.total
+
+[file shop/__init__.py]
+from .api import Order
+[file shop/api/__init__.py]
+from .models import Order
+[file shop/api/models.py]
+class Order:
+    total: int
+[file shop/api/models.py.2]
+class Oder:
+    total: int
+[file shop/api/models.py.3]
+class Order:
+    total: int
+
+[out]
+main:3: error: Incompatible return value type (got "int", expected "str")
+==
+shop/api/__init__.py:1: error: Module "shop.api.models" has no attribute "Order"; maybe "Oder"?
+==
+main:3: error: Incompatible return value type (got "int", expected "str")
+
+[case testRestoreReexportedClassQualified]
+import shop as s
+def pay(order: s.Order) -> str:
+    return order.total
+
+[file shop/__init__.py]
+from .api import Order
+[file shop/api/__init__.py]
+from .models import Order
+[file shop/api/models.py]
+class Order:
+    total: str
+[file shop/api/models.py.2]
+class Oder:
+    total: str
+[file shop/api/models.py.3]
+class Order:
+    total: int
+[file shop/api/models.py.4]
+class Order:
+    total: str
+
+[out]
+==
+shop/api/__init__.py:1: error: Module "shop.api.models" has no attribute "Order"; maybe "Oder"?
+==
+main:3: error: Incompatible return value type (got "int", expected "str")
+==
+
 
 [case testDeprecatedAddKeepChangeAndRemoveFunctionDeprecation]
 # flags: --enable-error-code=deprecated
