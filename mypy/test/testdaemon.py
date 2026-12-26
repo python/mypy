@@ -8,6 +8,7 @@ This also includes some unit tests.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ import unittest
 import unittest.mock
 
 from mypy.build import ChangedSinceCache, build, load_trusted_cache
-from mypy.dmypy_server import filter_out_missing_top_level_packages
+from mypy.dmypy_server import Server, filter_out_missing_top_level_packages
 from mypy.fscache import FileSystemCache
 from mypy.modulefinder import BuildSource, SearchPaths
 from mypy.options import Options
@@ -198,3 +199,72 @@ class DaemonUtilitySuite(unittest.TestCase):
         if not path.endswith("/"):
             with open(fullpath, "w") as f:
                 f.write("# test file")
+
+
+class DaemonStubPackageSuite(unittest.TestCase):
+    """Installing or uninstalling a PEP 561 stub package while the daemon runs."""
+
+    def test_follow_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            old_cwd = os.getcwd()
+            os.chdir(td)
+            try:
+                site = os.path.join(td, "site-packages")
+                with unittest.mock.patch(
+                    "mypy.modulefinder.get_search_dirs", return_value=([], [site])
+                ):
+                    self.check_install_and_uninstall(site)
+            finally:
+                os.chdir(old_cwd)
+
+    def check_install_and_uninstall(self, site: str) -> None:
+        def write(path: str, text: str) -> None:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+
+        def install_stubs() -> None:
+            write(os.path.join(site, "foo-stubs", "__init__.pyi"), "x: str")
+            write(os.path.join(site, "foo-stubs", "sub.pyi"), "y: str")
+            write(os.path.join(site, "bar-stubs", "__init__.pyi"), "")
+
+        def uninstall_stubs() -> None:
+            shutil.rmtree(os.path.join(site, "foo-stubs"))
+            shutil.rmtree(os.path.join(site, "bar-stubs"))
+
+        # "foo" has inline types. "bar" doesn't, so it is only typed with stubs.
+        write(os.path.join(site, "foo", "py.typed"), "")
+        write(os.path.join(site, "foo", "__init__.py"), "x: int = 1")
+        write(os.path.join(site, "foo", "sub.py"), "y: int = 1")
+        write(os.path.join(site, "bar", "__init__.py"), "x = 1")
+        write("main.py", "import foo.sub\nimport bar\nfoo.x + 0\nfoo.sub.y + 0\n")
+
+        options = Options()
+        options.error_summary = False
+        server = Server(options, os.path.abspath("status"))
+
+        def check() -> list[str]:
+            res = server.cmd_check(["main.py"], False, False, 80)
+            assert not res["err"], res["err"]
+            return [
+                line.split("  [")[0] for line in str(res["out"]).splitlines() if ": error:" in line
+            ]
+
+        inline = [
+            'main.py:2: error: Skipping analyzing "bar": module is installed, but missing '
+            "library stubs or py.typed marker"
+        ]
+        stubbed = [
+            'main.py:3: error: Unsupported operand types for + ("str" and "int")',
+            'main.py:4: error: Unsupported operand types for + ("str" and "int")',
+        ]
+
+        assert check() == inline
+        install_stubs()
+        assert check() == stubbed
+        assert check() == stubbed
+        uninstall_stubs()
+        assert check() == inline
+        assert check() == inline
+        install_stubs()
+        assert check() == stubbed
