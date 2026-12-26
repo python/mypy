@@ -1543,6 +1543,15 @@ l.append(1)  # E: Expression type contains "Any" (has type "list[Any]")
 k = l[0]  # E: Expression type contains "Any" (has type "list[Any]")  # E: Expression has type "Any"
 [builtins fixtures/list.pyi]
 
+[case testDisallowAnyExprTupleFallback]
+# flags: --disallow-any-expr
+a: tuple[int, int]
+c = a[:]
+reveal_type(c)  # N: Revealed type is "tuple[builtins.int, builtins.int]"
+b = (1, 2) + (3, 4)
+reveal_type(b)  # N: Revealed type is "tuple[builtins.int, builtins.int, builtins.int, builtins.int]"
+[builtins fixtures/tuple.pyi]
+
 [case testDisallowAnyExprTypeVar]
 # flags: --disallow-any-expr
 from typing import TypeVar
