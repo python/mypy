@@ -366,3 +366,42 @@ def test_user_defined() -> None:
 [file userdefinedbool.py]
 class bool:
     pass
+
+[case testIsInstanceAnyReturn]
+# Regression test: isinstance(x, cls) with a variable cls used to return
+# the C int 1/0 from PyObject_IsInstance instead of a real bool when the
+# enclosing function's return type was Any (e.g. unannotated).
+from typing import Any
+
+def is_inst_var(x, cls):  # unannotated, implicit Any return
+    return isinstance(x, cls)
+
+def is_inst_var_any(x: Any, cls: Any) -> Any:
+    return isinstance(x, cls)
+
+def is_inst_tuple_lit(x):  # unannotated, literal-tuple classinfo
+    return isinstance(x, (int, str))
+
+def test_isinstance_variable_cls_returns_bool() -> None:
+    r = is_inst_var(1, int)
+    assert r is True
+    assert type(r) is bool
+    r = is_inst_var("a", int)
+    assert r is False
+    assert type(r) is bool
+
+def test_isinstance_any_return_returns_bool() -> None:
+    r = is_inst_var_any(1, int)
+    assert r is True
+    assert type(r) is bool
+    r = is_inst_var_any(1, str)
+    assert r is False
+    assert type(r) is bool
+
+def test_isinstance_tuple_literal_still_bool() -> None:
+    r = is_inst_tuple_lit(1)
+    assert r is True
+    assert type(r) is bool
+    r = is_inst_tuple_lit(1.5)
+    assert r is False
+    assert type(r) is bool
