@@ -355,7 +355,11 @@ class NodeReplaceVisitor(TraverserVisitor):
             if isinstance(node, TypeInfo) and isinstance(new, TypeInfo):
                 # Special case: special_alias is not exposed in symbol tables, but may appear
                 # in external types (e.g. named tuples), so we need to update it manually.
-                replace_object_state(new.special_alias, node.special_alias)
+                if new.special_alias and node.special_alias:
+                    replace_object_state(new.special_alias, node.special_alias)
+                else:
+                    # A base class changed what kind of type this is.
+                    new.special_alias = node.special_alias
             replace_object_state(new, node, skip_slots=_get_ignored_slots(new))
             return cast(SN, new)
         return node
