@@ -116,6 +116,9 @@ class TypedDictAnalyzer:
             is_closed = require_bool_literal_argument(
                 self.api, defn.keywords["closed"], "closed", False
             )
+            self.check_closed_argument_supported(
+                self.typeddict_base_fullname(defn), defn.keywords["closed"]
+            )
 
         if (
             len(defn.base_type_exprs) == 1
@@ -605,6 +608,8 @@ class TypedDictAnalyzer:
             # The caller should defer this until next iteration.
             return True, None, []
         typename, items, wrapped_types, total, closed, tvar_defs, ok = res
+        if "closed" in call.arg_names:
+            self.check_closed_argument_supported(fullname, call)
         if not ok:
             # Error. Construct dummy return value.
             info = self.build_typeddict_typeinfo(name, {}, set(), set(), False, call.line, None)
@@ -758,6 +763,38 @@ class TypedDictAnalyzer:
                 return None
             types.append(analyzed)
         return items, types, True
+
+    def typeddict_base_fullname(self, defn: ClassDef) -> str | None:
+        """Return the fullname of a direct TypedDict base class, if any."""
+        for base_expr in defn.base_type_exprs:
+            if isinstance(base_expr, CallExpr):
+                base_expr = base_expr.callee
+            if isinstance(base_expr, IndexExpr):
+                base_expr = base_expr.base
+            if isinstance(base_expr, RefExpr) and base_expr.fullname in TPDICT_NAMES:
+                return base_expr.fullname
+        return None
+
+    def check_closed_argument_supported(self, fullname: str | None, ctx: Context) -> None:
+        """Report an error if the "closed" argument is not supported at runtime.
+
+        The "closed" argument (PEP 728) is only supported by typing.TypedDict
+        on Python 3.15 and later; on older versions it raises TypeError when
+        the TypedDict is defined. typing_extensions.TypedDict backports the
+        argument to older Python versions, and stub files are typing-only, so
+        only report an error for typing.TypedDict in non-stub files targeting
+        an older Python version.
+        """
+        if (
+            fullname == "typing.TypedDict"
+            and self.options.python_version < (3, 15)
+            and not self.api.is_stub_file
+        ):
+            self.fail(
+                '"closed" argument is only supported in Python 3.15 and later',
+                ctx,
+                code=codes.VALID_TYPE,
+            )
 
     def fail_typeddict_arg(
         self, message: str, context: Context
