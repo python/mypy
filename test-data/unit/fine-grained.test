@@ -12006,3 +12006,25 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testTypedDictBaseClassBecomesImportable]
+# flags: --follow-imports=skip
+import child
+[file child.py]
+from base import Base
+
+class Child(Base):
+    c: int
+
+x = Child(a=0, c=1)
+[file base.py.2]
+from typing import TypedDict
+
+class Base(TypedDict):
+    a: int
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+[out]
+child.py:1: error: Cannot find implementation or library stub for module named "base"
+child.py:1: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports
+==

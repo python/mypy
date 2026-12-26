@@ -697,6 +697,10 @@ class Server:
         changed, new_files = self.find_reachable_changed_modules(
             sources, graph, seen, changed_paths
         )
+        blocker = fine_grained_manager.blocking_error
+        if blocker is not None and blocker[1] in changed_paths:
+            changed.append(blocker)
+            seen.add(blocker[0])
         # Same as in fine_grained_increment().
         self.add_explicitly_new(sources, changed)
         if explicit_export_types:
@@ -775,6 +779,9 @@ class Server:
 
         self.previous_sources = find_all_sources_in_build(graph)
         self.update_sources(self.previous_sources)
+
+        if fine_grained_manager.blocking_error is not None:
+            self.fswatcher.add_watched_paths([fine_grained_manager.blocking_error[1]])
 
         # Store current file state as side effect
         self.fswatcher.find_changed()

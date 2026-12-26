@@ -21,6 +21,7 @@ def f() -> None: pass
 
 [out]
 ==
+
 main.py:2: error: Missing positional argument "x" in call to "f"
 ==
 
@@ -846,3 +847,28 @@ class A: ...
 [typing fixtures/typing-typeddict.pyi]
 [out]
 ==
+
+[case testFollowImportsSyntaxErrorInNewlyImportedModule]
+# flags: --follow-imports=normal
+# cmd: mypy main.py
+
+[file main.py]
+x = 1
+
+[file geometry.py.2]
+def area(w: int, h: int -> int:
+    return w
+
+[file main.py.2]
+from geometry import area
+area(2, "3")
+
+[file geometry.py.3]
+def area(w: int, h: int) -> int:
+    return w
+
+[out]
+==
+geometry.py:1: error: Expected `)`, found `->`
+==
+main.py:2: error: Argument 2 to "area" has incompatible type "str"; expected "int"
