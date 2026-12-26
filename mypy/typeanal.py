@@ -2742,6 +2742,24 @@ class HasSelfType(BoolTypeQuery):
         return super().visit_unbound_type(t)
 
 
+def has_unbound_name(t: Type, names: set[str]) -> bool:
+    """Check if a type contains an unresolved reference to any given name at any depth."""
+    return t.accept(HasUnboundName(names))
+
+
+class HasUnboundName(BoolTypeQuery):
+    def __init__(self, names: set[str]) -> None:
+        super().__init__(ANY_STRATEGY)
+        self.names = names
+
+    def visit_type_var(self, t: TypeVarType) -> bool:
+        # Callable argument types can already be bound at this point.
+        return t.fullname in self.names
+
+    def visit_unbound_type(self, t: UnboundType) -> bool:
+        return t.name in self.names or super().visit_unbound_type(t)
+
+
 def unknown_unpack(t: Type) -> bool:
     """Check if a given type is an unpack of an unknown type.
 
@@ -2889,17 +2907,25 @@ class TypeVarDefaultTranslator(TrivialSyntheticTypeTranslator):
     """Type translate visitor that replaces UnboundTypes with in-scope TypeVars."""
 
     def __init__(
-        self, api: SemanticAnalyzerInterface, tvar_expr_name: str, context: Context
+        self,
+        api: SemanticAnalyzerInterface,
+        tvar_expr_name: str,
+        context: Context,
+        tvar_expr_fullname: str | None = None,
     ) -> None:
         super().__init__()
         self.api = api
         self.tvar_expr_name = tvar_expr_name
+        self.tvar_expr_fullname = tvar_expr_fullname
         self.context = context
 
     def visit_unbound_type(self, t: UnboundType) -> Type:
         sym = self.api.lookup_qualified(t.name, t, suppress_errors=True)
         if sym is not None:
-            if type_var := self.api.tvar_scope.get_binding(sym):
+            type_var = self.api.tvar_scope.get_binding(sym)
+            # A type variable whose default is itself must not resolve to its own binding,
+            # or the default would point back at the type variable forever.
+            if type_var is not None and type_var.fullname != self.tvar_expr_fullname:
                 return type_var
             if isinstance(sym.node, TypeVarLikeExpr):
                 self.api.fail(
