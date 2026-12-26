@@ -706,6 +706,22 @@ def apply(fn: Callable[Concatenate[int, ...], T], x: int) -> T: ...
 reveal_type(apply(lambda a: a, 1))  # N: Revealed type is "builtins.int"
 [builtins fixtures/tuple.pyi]
 
+[case testLambdaWithTypeVarTupleCallableContext]
+from typing import Callable
+from typing_extensions import TypeVarTuple, Unpack
+
+PosArgsT = TypeVarTuple("PosArgsT")
+
+def run_sync_soon(
+    fn: Callable[[Unpack[PosArgsT]], object], *args: Unpack[PosArgsT]
+) -> None: ...
+
+def test() -> None:
+    record = []
+    run_sync_soon(lambda j: record.append(j), 1)
+    reveal_type(record)  # N: Revealed type is "builtins.list[Any]"
+[builtins fixtures/list.pyi]
+
 [case testLambdaNoneInContext]
 # flags: --no-strict-optional
 from typing import Callable

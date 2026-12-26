@@ -5983,38 +5983,36 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             return callable_ctx, None
 
         if callable_ctx.arg_kinds != arg_kinds:
-            # The context may have a variadic suffix: for example `Callable[Concatenate[int, ...], R]`
-            # is `Callable[[int, *Any, **Any], R]`. Just like a named function, a lambda may then
-            # take only some of the positional arguments, so infer its argument types from the
-            # fixed positional prefix of the context (and from `*args` for extra lambda arguments).
-            fixed_kinds: list[ArgKind] = []
-            fixed_types: list[Type] = []
-            for kind, typ in zip(callable_ctx.arg_kinds, callable_ctx.arg_types):
-                if kind in (ARG_STAR, ARG_STAR2):
-                    break
-                fixed_kinds.append(kind)
-                fixed_types.append(typ)
-
-            star_types = [
-                typ
-                for kind, typ in zip(callable_ctx.arg_kinds, callable_ctx.arg_types)
-                if kind == ARG_STAR
-            ]
-            has_variadic_suffix = len(fixed_kinds) < len(callable_ctx.arg_kinds)
-            if (
-                not has_variadic_suffix
-                or any(kind != ARG_POS for kind in arg_kinds)
-                or fixed_kinds[: len(arg_kinds)] != arg_kinds[: len(fixed_kinds)]
-                or (len(arg_kinds) > len(fixed_kinds) and not star_types)
+            # The context may have an ellipsis suffix from `Concatenate[X, ...]`, which is
+            # represented as `Callable[[X, *Any, **Any], R]`. Just like a named function, a
+            # lambda may then take only the fixed positional prefix, so infer its argument types
+            # from that prefix (and from `*Any` for extra positional lambda arguments). Other
+            # variadic suffixes, such as `*tuple[str, ...]` or `Unpack[Ts]`, require the lambda
+            # to accept the same variadic argument and are left to inference.
+            num_fixed = 0
+            while (
+                num_fixed < len(callable_ctx.arg_kinds)
+                and callable_ctx.arg_kinds[num_fixed] == ARG_POS
             ):
+                num_fixed += 1
+            suffix_kinds = callable_ctx.arg_kinds[num_fixed:]
+            suffix_types = callable_ctx.arg_types[num_fixed:]
+            is_ellipsis_suffix = (
+                num_fixed > 0
+                and suffix_kinds == [ARG_STAR, ARG_STAR2]
+                and all(isinstance(get_proper_type(t), AnyType) for t in suffix_types)
+            )
+            if not is_ellipsis_suffix or any(kind != ARG_POS for kind in arg_kinds):
                 # Incompatible context; cannot use it to infer types.
                 self.chk.fail(message_registry.CANNOT_INFER_LAMBDA_TYPE, e)
                 return None, None
 
-            inferred_types = list(fixed_types[: len(arg_kinds)])
-            if len(arg_kinds) > len(fixed_kinds):
-                # Any additional positional parameters are covered by `*args`.
-                inferred_types.extend([star_types[0]] * (len(arg_kinds) - len(fixed_kinds)))
+            inferred_types = list(callable_ctx.arg_types[: min(len(arg_kinds), num_fixed)])
+            if len(arg_kinds) > num_fixed:
+                # Any additional positional parameters are covered by `*Any`.
+                inferred_types.extend(
+                    [callable_ctx.arg_types[num_fixed]] * (len(arg_kinds) - num_fixed)
+                )
             callable_ctx = callable_ctx.copy_modified(
                 arg_types=inferred_types, arg_kinds=arg_kinds, arg_names=e.arg_names.copy()
             )
