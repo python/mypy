@@ -12006,3 +12006,121 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testFrozenDataclassRechecksDependents]
+import a
+[file a.py]
+from dataclasses import dataclass
+
+@dataclass
+class Point:
+    x: int
+[file a.py.2]
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+[file b.py]
+from a import Point
+
+def move(p: Point) -> None:
+    p.x = 1
+[builtins fixtures/dataclasses.pyi]
+[out]
+==
+b.py:4: error: Property "x" defined in "Point" is read-only
+
+[case testFinalClassRechecksDependents]
+import a
+[file a.py]
+class C:
+    pass
+[file a.py.2]
+from typing import final
+
+@final
+class C:
+    pass
+[file b.py]
+from a import C
+
+class D(C):
+    pass
+[out]
+==
+b.py:3: error: Cannot inherit from final class "C"
+
+[case testClassVarRechecksDependents]
+import a
+[file a.py]
+class C:
+    x: int = 0
+[file a.py.2]
+from typing import ClassVar
+
+class C:
+    x: ClassVar[int] = 0
+[file b.py]
+from a import C
+
+c = C()
+c.x = 1
+[out]
+==
+b.py:4: error: Cannot assign to class variable "x" via instance
+
+[case testRuntimeCheckableRechecksDependents]
+import a
+[file a.py]
+from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class P(Protocol):
+    x: int
+[file a.py.2]
+from typing import Protocol
+
+class P(Protocol):
+    x: int
+[file b.py]
+from a import P
+
+def f(o: object) -> None:
+    if isinstance(o, P):
+        pass
+[builtins fixtures/tuple.pyi]
+[typing fixtures/typing-full.pyi]
+[out]
+==
+b.py:4: error: Only @runtime_checkable protocols can be used with instance and class checks
+
+[case testCachedPropertyRechecksDependents]
+import a
+[file functools.pyi]
+from typing import Any, Callable, TypeVar
+
+_T = TypeVar("_T")
+
+def cached_property(func: Callable[..., _T]) -> _T: ...
+[file a.py]
+from functools import cached_property
+
+class C:
+    @cached_property
+    def x(self) -> int:
+        return 1
+[file a.py.2]
+class C:
+    @property
+    def x(self) -> int:
+        return 1
+[file b.py]
+from a import C
+
+c = C()
+c.x = 1
+[builtins fixtures/property.pyi]
+[out]
+==
+b.py:4: error: Property "x" defined in "C" is read-only
