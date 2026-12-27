@@ -4374,8 +4374,16 @@ def dispatch(
         gc.enable()
         initial_gc_freeze_done = True
 
-    for id in graph:
-        manager.import_map[id] = graph[id].dependencies_set
+    for id, state in graph.items():
+        if manager.options.fine_grained_incremental:
+            # Indirect dependencies aren't imports and can change after type checking
+            manager.import_map[id] = {
+                dep
+                for dep in state.dependencies + state.suppressed
+                if state.priorities.get(dep) != PRI_INDIRECT
+            }
+        else:
+            manager.import_map[id] = state.dependencies_set
 
     t1 = time.time()
     manager.add_stats(

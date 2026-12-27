@@ -2261,3 +2261,21 @@ class C: ...
 [out]
 ==
 main.py:2: note: Revealed type is "a.c.C"
+
+[case testTransitiveSubmoduleImportRemovedAndRestored]
+import pkg
+import shared
+pkg.sub.x
+[file pkg/__init__.py]
+[file pkg/sub.py]
+x = 1
+[file shared.py]
+import pkg.sub
+[file shared.py.2]
+import pkg
+[file shared.py.3]
+import pkg.sub
+[out]
+==
+main:3: error: Module has no attribute "sub"
+==

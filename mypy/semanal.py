@@ -6974,15 +6974,15 @@ class SemanticAnalyzer(
             # in a codebase uses import numpy as np; np.foo.bar, then it is likely that
             # other modules use similar pattern as well. So we pre-compute transitive
             # dependencies for np, to avoid possible duplicate work in the future.
-            self.add_transitive_submodule_imports(base_id)
-        if self.cur_mod_id not in self.transitive_submodule_imports:
-            self.add_transitive_submodule_imports(self.cur_mod_id)
-        return id in self.transitive_submodule_imports[self.cur_mod_id]
+            self.get_transitive_submodule_imports(base_id)
+        return id in self.get_transitive_submodule_imports(self.cur_mod_id)
 
-    def add_transitive_submodule_imports(self, mod_id: str) -> None:
+    def get_transitive_submodule_imports(self, mod_id: str) -> set[str]:
+        if mod_id in self.transitive_submodule_imports:
+            return self.transitive_submodule_imports[mod_id]
         if mod_id not in self.import_map:
-            return
-        todo = self.import_map[mod_id]
+            return set()
+        todo = self.import_map[mod_id].copy()
         seen = {mod_id}
         result = {mod_id}
         while todo:
@@ -6998,6 +6998,19 @@ class SemanticAnalyzer(
             if dep in self.import_map:
                 todo |= self.import_map[dep]
         self.transitive_submodule_imports[mod_id] = result
+        return result
+
+    def update_imports(self, mod_id: str, imports: set[str] | None) -> set[str]:
+        """Return submodules that became visible or invisible through this module"""
+        if self.import_map.get(mod_id) == imports:
+            return set()
+        old = self.get_transitive_submodule_imports(mod_id)
+        self.transitive_submodule_imports.clear()
+        if imports is None:
+            del self.import_map[mod_id]
+            return old
+        self.import_map[mod_id] = imports
+        return old ^ self.get_transitive_submodule_imports(mod_id)
 
     def is_missing_module(self, module: str) -> bool:
         return module in self.missing_modules
