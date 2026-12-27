@@ -499,6 +499,26 @@ a/b.py:2: error: Incompatible return value type (got "str", expected "int")
 main:1: error: Cannot find implementation or library stub for module named "a.b"
 main:1: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports
 
+[case testDeleteModuleDefiningEnumUsedIndirectly-only_when_nocache]
+from mid import pick
+pick().value
+[file colors.py]
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+[file mid.py]
+from colors import Color
+
+def pick() -> Color:
+    return Color.RED
+[delete colors.py.2]
+[builtins fixtures/enum.pyi]
+[out]
+==
+mid.py:1: error: Cannot find implementation or library stub for module named "colors"
+mid.py:1: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports
+
 [case testModifyTwoFilesNoError1]
 import a
 [file a.py]
