@@ -731,6 +731,13 @@ class TypeOpsSuite(Suite):
         assert_equal(make_simplified_union(original), union)
         assert_equal(make_simplified_union(list(reversed(original))), union)
 
+    def test_type_object_callable_overlap_is_symmetric(self) -> None:
+        cls = self.fx.type_c
+        for ret, expected in [(self.fx.c, True), (self.fx.d, False)]:
+            factory = self.fx.callable(ret)
+            assert is_overlapping_types(cls, factory, overlap_for_overloads=True) == expected
+            assert is_overlapping_types(factory, cls, overlap_for_overloads=True) == expected
+
     def test_generic_callable_overlap_is_symmetric(self) -> None:
         any_type = AnyType(TypeOfAny.from_omitted_generics)
         outer_t = TypeVarType("T", "T", TypeVarId(1), [], self.fx.o, any_type)
