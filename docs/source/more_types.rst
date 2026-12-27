@@ -343,8 +343,9 @@ handle the different types in the implementation (e.g. by using
 ``if`` statements and :py:func:`isinstance <isinstance>` checks).
 
 Stub files do not require an implementation. You can include a trailing
-non-``@overload`` definition to hold a docstring. Mypy uses only the
-``@overload`` variants when type checking calls.
+non-``@overload`` definition to hold a docstring or apply ``@deprecated`` to
+all variants. Mypy uses only the ``@overload`` variants when type checking
+calls and does not check the trailing signature for consistency with them.
 
 .. note::
 

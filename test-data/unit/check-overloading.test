@@ -1562,8 +1562,8 @@ from typing import overload
 def f(arg: int) -> int: ...
 @overload
 def f(arg: str) -> str: ...
-def f(arg: object) -> object:
-    """Return the argument unchanged."""
+def f(arg: None) -> bytes:
+    """Describe the overloads."""
 
 [case testStubOverloadImplementationNotLast]
 from foo import f

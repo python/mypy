@@ -1044,9 +1044,10 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # Since the following is quadratic, we limit the size of the inner loop
             self.fail(message_registry.TOO_MANY_OVERLOADS, defn)
 
-        # Compute some info about the implementation (if it exists) for use below
+        # A trailing declaration in a stub can carry metadata, but does not
+        # describe a runtime implementation we can check for consistency.
         impl_type: CallableType | None = None
-        if defn.impl:
+        if defn.impl and not self.is_stub:
             if isinstance(defn.impl, FuncDef):
                 inner_type: Type | None = defn.impl.type
             elif isinstance(defn.impl, Decorator):
