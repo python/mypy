@@ -376,14 +376,15 @@ def is_overlapping_types(
         # A type guard forces the new type even if it doesn't overlap the old.
         return True
 
-    if seen_types is None:
-        seen_types = set()
-    elif (left, right) in seen_types:
+    if seen_types and (left, right) in seen_types:
         return True
     if is_recursive_pair(left, right):
+        if seen_types is None:
+            seen_types = set()
         seen_types.add((left, right))
 
-    left, right = get_proper_types((left, right))
+    left = get_proper_type(left)
+    right = get_proper_type(right)
 
     # We should never encounter this type.
     if isinstance(left, PartialType) or isinstance(right, PartialType):
@@ -465,7 +466,7 @@ def is_overlapping_types(
             right,
             ignore_promotions=ignore_promotions,
             overlap_for_overloads=overlap_for_overloads,
-            seen_types=seen_types.copy(),
+            seen_types=seen_types.copy() if seen_types else None,
         )
 
     if (
