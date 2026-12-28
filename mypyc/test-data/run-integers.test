@@ -33,6 +33,10 @@ print(count(5))
 # This tests integer math things that are either easier to test in Python than
 # in our C tests or are tested here because (for annoying reasons) we don't run
 # the C unit tests in our 32-bit CI.
+def add(x: int, y: int) -> int:
+    return x + y
+def subtract(x: int, y: int) -> int:
+    return x - y
 def multiply(x: int, y: int) -> int:
     return x * y
 
@@ -43,7 +47,9 @@ def remainder(x: int, y: int) -> str:
     return str(x % y)
 
 [file driver.py]
-from native import multiply, floor_div, remainder
+import math
+import sys
+from native import add, subtract, multiply, floor_div, remainder
 
 def test_multiply(x, y):
     assert multiply(x, y) == x * y
@@ -51,6 +57,18 @@ def test_floor_div(x, y):
     assert floor_div(x, y) == str(x // y)
 def test_remainder(x, y):
     assert remainder(x, y) == str(x % y)
+
+# Short integers range from -limit to limit - 1 on both 32- and 64-bit builds.
+limit = (sys.maxsize + 1) // 2
+# root * root overflows, but -root * root fits exactly.
+root = math.isqrt(limit)
+values = (-limit - 1, -limit, -limit + 1, -limit // 2, -root, -2, -1, 0, 1, 2,
+          root, limit // 2, limit - 2, limit - 1, limit)
+for x in values:
+    for y in values:
+        assert add(x, y) == x + y
+        assert subtract(x, y) == x - y
+        test_multiply(x, y)
 
 test_multiply(10**6, 10**6)
 test_multiply(2**15, 2**15-1)

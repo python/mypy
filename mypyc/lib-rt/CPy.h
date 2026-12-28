@@ -337,21 +337,6 @@ static inline bool CPyTagged_TooBigInt64(int64_t value) {
         && (value >= 0 || value < CPY_TAGGED_MIN);
 }
 
-static inline bool CPyTagged_IsAddOverflow(CPyTagged sum, CPyTagged left, CPyTagged right) {
-    // This check was copied from some of my old code I believe that it works :-)
-    return (Py_ssize_t)(sum ^ left) < 0 && (Py_ssize_t)(sum ^ right) < 0;
-}
-
-static inline bool CPyTagged_IsSubtractOverflow(CPyTagged diff, CPyTagged left, CPyTagged right) {
-    // This check was copied from some of my old code I believe that it works :-)
-    return (Py_ssize_t)(diff ^ left) < 0 && (Py_ssize_t)(diff ^ right) >= 0;
-}
-
-static inline bool CPyTagged_IsMultiplyOverflow(CPyTagged left, CPyTagged right) {
-    // This is conservative -- return false only in a small number of all non-overflow cases
-    return left >= (1U << (CPY_INT_BITS/2 - 1)) || right >= (1U << (CPY_INT_BITS/2 - 1));
-}
-
 static inline bool CPyTagged_MaybeFloorDivideFault(CPyTagged left, CPyTagged right) {
     return right == 0 || left == -((size_t)1 << (CPY_INT_BITS-1));
 }
@@ -643,34 +628,80 @@ static inline CPyTagged CPyTagged_Absolute(CPyTagged num) {
     return CPyTagged_Absolute_(num);
 }
 
+#ifdef __has_builtin
+#define CPY_HAVE_BUILTIN_OVERFLOW \
+    (__has_builtin(__builtin_add_overflow) && __has_builtin(__builtin_sub_overflow) \
+     && __has_builtin(__builtin_mul_overflow))
+#elif defined(__GNUC__) && __GNUC__ >= 5
+#define CPY_HAVE_BUILTIN_OVERFLOW 1
+#else
+#define CPY_HAVE_BUILTIN_OVERFLOW 0
+#endif
+
+// Shorts encode twice their value, so the checked operations below produce
+// an even result on success. Making this explicit helps Clang preserve the
+// branch weights on the overflow checks.
+static inline CPyTagged CPyTagged_AssumeShort(Py_ssize_t encoded) {
+    if (encoded & CPY_INT_TAG) {
+        Py_UNREACHABLE();
+    }
+    return (CPyTagged)encoded;
+}
+
 static inline CPyTagged CPyTagged_Add(CPyTagged left, CPyTagged right) {
-    // TODO: Use clang/gcc extension __builtin_saddll_overflow instead.
     if (likely(CPyTagged_CheckShort(left) && CPyTagged_CheckShort(right))) {
+#if CPY_HAVE_BUILTIN_OVERFLOW
+        Py_ssize_t sum;
+        if (likely(!__builtin_add_overflow((Py_ssize_t)left, (Py_ssize_t)right, &sum))) {
+            return CPyTagged_AssumeShort(sum);
+        }
+#else
         CPyTagged sum = left + right;
-        if (likely(!CPyTagged_IsAddOverflow(sum, left, right))) {
+        // On overflow, the wrapped sum differs in sign from both operands.
+        bool overflow = (Py_ssize_t)(sum ^ left) < 0 && (Py_ssize_t)(sum ^ right) < 0;
+        if (likely(!overflow)) {
             return sum;
         }
+#endif
     }
     return CPyTagged_Add_(left, right);
 }
 
 static inline CPyTagged CPyTagged_Subtract(CPyTagged left, CPyTagged right) {
-    // TODO: Use clang/gcc extension __builtin_saddll_overflow instead.
     if (likely(CPyTagged_CheckShort(left) && CPyTagged_CheckShort(right))) {
+#if CPY_HAVE_BUILTIN_OVERFLOW
+        Py_ssize_t diff;
+        if (likely(!__builtin_sub_overflow((Py_ssize_t)left, (Py_ssize_t)right, &diff))) {
+            return CPyTagged_AssumeShort(diff);
+        }
+#else
         CPyTagged diff = left - right;
-        if (likely(!CPyTagged_IsSubtractOverflow(diff, left, right))) {
+        // On overflow, the wrapped difference has right's sign and differs from left's.
+        bool overflow = (Py_ssize_t)(diff ^ left) < 0 && (Py_ssize_t)(diff ^ right) >= 0;
+        if (likely(!overflow)) {
             return diff;
         }
+#endif
     }
     return CPyTagged_Subtract_(left, right);
 }
 
 static inline CPyTagged CPyTagged_Multiply(CPyTagged left, CPyTagged right) {
-    // TODO: Consider using some clang/gcc extension to check for overflow
     if (CPyTagged_CheckShort(left) && CPyTagged_CheckShort(right)) {
-        if (!CPyTagged_IsMultiplyOverflow(left, right)) {
+#if CPY_HAVE_BUILTIN_OVERFLOW
+        // Decode one operand so the product is still doubled.
+        Py_ssize_t factor = CPyTagged_ShortAsSsize_t(right);
+        Py_ssize_t product;
+        if (likely(!__builtin_mul_overflow((Py_ssize_t)left, factor, &product))) {
+            return CPyTagged_AssumeShort(product);
+        }
+#else
+        // CPyTagged is unsigned, so this bound admits only small nonnegative operands.
+        const CPyTagged limit = (CPyTagged)1 << (CPY_INT_BITS / 2 - 1);
+        if (left < limit && right < limit) {
             return left * CPyTagged_ShortAsSsize_t(right);
         }
+#endif
     }
     return CPyTagged_Multiply_(left, right);
 }
