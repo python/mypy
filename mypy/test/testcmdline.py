@@ -12,11 +12,13 @@ import shlex
 import subprocess
 import sys
 import sysconfig
+import tempfile
 
 import mypy
 from mypy.test.config import test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
 from mypy.test.helpers import (
+    Suite,
     assert_string_arrays_equal,
     check_test_output_files,
     normalize_error_messages,
@@ -165,3 +167,32 @@ def parse_cwd(line: str) -> str | None:
 
 def normalize_devnull(line: str) -> str:
     return line.replace("/dev/null", os.devnull)
+
+
+class ParallelWorkerCmdlineSuite(Suite):
+    def test_parallel_worker_does_not_shadow_stdlib(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "random.py"), "w", encoding="utf-8") as f:
+                f.write("x: int = 1\n")
+            env = os.environ.copy()
+            existing = env.get("PYTHONPATH")
+            env["PYTHONPATH"] = os.path.dirname(os.path.abspath(mypy.__path__[0]))
+            if existing:
+                env["PYTHONPATH"] += os.pathsep + existing
+            cmd = [
+                sys.executable,
+                *(["-P"] if sys.version_info >= (3, 11) else []),
+                "-m",
+                "mypy",
+                "-n2",
+                ".",
+            ]
+            proc = subprocess.run(
+                cmd,
+                cwd=tmpdir,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+            assert "Success: no issues found" in proc.stdout

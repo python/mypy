@@ -285,6 +285,7 @@ class WorkerClient:
 
         command = [
             sys.executable,
+            *(["-P"] if sys.version_info >= (3, 11) else []),
             "-m",
             "mypy.build_worker",
             f"--status-file={status_file}",
