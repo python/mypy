@@ -131,21 +131,17 @@ def make_format_string(func_name: str | None, groups: dict[ArgKind, list[Runtime
     return format
 
 
-def stack_parse_function(
-    real_args: list[RuntimeArg], groups: dict[ArgKind, list[RuntimeArg]]
-) -> str:
+def stack_parse_function(groups: dict[ArgKind, list[RuntimeArg]]) -> str:
     """Return the CPyArg_ParseStackAndKeywords* variant to use for the given arguments."""
-    # Special case some common signatures
-    if not real_args:
-        # No args
-        return "CPyArg_ParseStackAndKeywordsNoArgs"
-    elif len(real_args) == 1 and len(groups[ARG_POS]) == 1:
-        # Single positional arg
-        return "CPyArg_ParseStackAndKeywordsOneArg"
-    elif len(real_args) == len(groups[ARG_POS]) + len(groups[ARG_OPT]):
-        # No keyword-only args, *args or **kwargs
-        return "CPyArg_ParseStackAndKeywordsSimple"
-    return "CPyArg_ParseStackAndKeywords"
+    if groups[ARG_NAMED] or groups[ARG_STAR] or groups[ARG_STAR2]:
+        return "CPyArg_ParseStackAndKeywords"
+
+    if not groups[ARG_OPT]:
+        if not groups[ARG_POS]:
+            return "CPyArg_ParseStackAndKeywordsNoArgs"
+        if len(groups[ARG_POS]) == 1:
+            return "CPyArg_ParseStackAndKeywordsOneArg"
+    return "CPyArg_ParseStackAndKeywordsSimple"
 
 
 def generate_wrapper_function(
@@ -196,7 +192,7 @@ def generate_wrapper_function(
         nargs = "nargs"
     emitter.emit_lines(
         "if (!{}(args, {}, kwnames, &parser{})) {{".format(
-            stack_parse_function(real_args, groups), nargs, "".join(", " + n for n in arg_ptrs)
+            stack_parse_function(groups), nargs, "".join(", " + n for n in arg_ptrs)
         ),
         "return NULL;",
         "}",
@@ -257,8 +253,7 @@ def generate_constructor_wrapper_function(
         )
     emitter.emit_lines(
         "if (!{}(args, PyVectorcall_NARGS(nargs), kwnames, &parser{})) {{".format(
-            stack_parse_function(real_args, groups),
-            "".join(f", &obj_{arg.name}" for arg in reordered_args),
+            stack_parse_function(groups), "".join(f", &obj_{arg.name}" for arg in reordered_args)
         ),
         "return NULL;",
         "}",
