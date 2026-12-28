@@ -1076,7 +1076,7 @@ read_i64_le(PyObject *module, PyObject *const *args, size_t nargs) {
     const unsigned char *data = parse_read_args(args, nargs, "read_i64_le", 8, &index);
     if (data == NULL)
         return NULL;
-    return PyLong_FromLongLong(CPyBytes_ReadI64LEUnsafe(data + index));
+    return PyLong_FromInt64(CPyBytes_ReadI64LEUnsafe(data + index));
 }
 
 static PyObject*
@@ -1085,7 +1085,7 @@ read_i64_be(PyObject *module, PyObject *const *args, size_t nargs) {
     const unsigned char *data = parse_read_args(args, nargs, "read_i64_be", 8, &index);
     if (data == NULL)
         return NULL;
-    return PyLong_FromLongLong(CPyBytes_ReadI64BEUnsafe(data + index));
+    return PyLong_FromInt64(CPyBytes_ReadI64BEUnsafe(data + index));
 }
 
 static PyObject*
@@ -1214,7 +1214,7 @@ read_u64_le(PyObject *module, PyObject *const *args, size_t nargs) {
     const unsigned char *data = parse_read_args(args, nargs, "read_u64_le", 8, &index);
     if (data == NULL)
         return NULL;
-    return PyLong_FromUnsignedLongLong((unsigned long long)(uint64_t)CPyBytes_ReadI64LEUnsafe(data + index));
+    return PyLong_FromUInt64((uint64_t)CPyBytes_ReadI64LEUnsafe(data + index));
 }
 
 static PyObject*
@@ -1223,7 +1223,7 @@ read_u64_be(PyObject *module, PyObject *const *args, size_t nargs) {
     const unsigned char *data = parse_read_args(args, nargs, "read_u64_be", 8, &index);
     if (data == NULL)
         return NULL;
-    return PyLong_FromUnsignedLongLong((unsigned long long)(uint64_t)CPyBytes_ReadI64BEUnsafe(data + index));
+    return PyLong_FromUInt64((uint64_t)CPyBytes_ReadI64BEUnsafe(data + index));
 }
 
 static PyObject*
