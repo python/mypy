@@ -6599,7 +6599,9 @@ class SemanticAnalyzer(
         if not self.in_async_comprehension_context():
             if not self.is_func_scope() or not self.function_stack:
                 # Top-level awaits may be supported by environments such as IPython.
-                self.fail('"await" outside function', expr, serious=True, code=codes.TOP_LEVEL_AWAIT)
+                self.fail(
+                    '"await" outside function', expr, serious=True, code=codes.TOP_LEVEL_AWAIT
+                )
             else:
                 self.fail(
                     '"await" outside coroutine ("async def")',
