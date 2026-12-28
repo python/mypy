@@ -846,3 +846,33 @@ class A: ...
 [typing fixtures/typing-typeddict.pyi]
 [out]
 ==
+
+[case testRenamedModuleReExportedFunctionWrongKeyword]
+# flags: --follow-imports=normal
+# cmd: mypy main.py utils.py readers.py
+# cmd2: mypy main.py utils.py loaders.py
+
+[file main.py]
+from utils import load
+
+load(file="a.txt")
+
+[file utils.py]
+from readers import load
+
+[file readers.py]
+def load(path: str) -> str:
+    return path
+
+[delete readers.py.2]
+
+[file loaders.py.2]
+def load(path: str) -> str:
+    return path
+
+[out]
+main.py:3: error: Unexpected keyword argument "file" for "load"
+main.py:3: note: "load" defined in "readers"
+==
+utils.py:1: error: Cannot find implementation or library stub for module named "readers"
+utils.py:1: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports
