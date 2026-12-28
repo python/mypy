@@ -13,10 +13,7 @@ import re
 import subprocess
 import sys
 from enum import Enum, unique
-from typing import Final, TypeAlias as _TypeAlias
-
-from pathspec import GitIgnoreSpec
-from pathspec.patterns.gitignore import GitIgnorePatternError
+from typing import TYPE_CHECKING, Final, TypeAlias as _TypeAlias
 
 from mypy import pyinfo
 from mypy.errors import CompileError
@@ -25,6 +22,9 @@ from mypy.nodes import MypyFile
 from mypy.options import Options
 from mypy.stubinfo import stub_distribution_name
 from mypy.util import os_path_join
+
+if TYPE_CHECKING:
+    from pathspec import GitIgnoreSpec
 
 
 # Paths to be searched in find_module().
@@ -725,6 +725,10 @@ def matches_gitignore(subpath: str, fscache: FileSystemCache, verbose: bool) -> 
 
 @functools.lru_cache
 def find_gitignores(dir: str) -> list[tuple[str, GitIgnoreSpec]]:
+    # Lazy import to speed up startup, since this is rarely needed
+    from pathspec import GitIgnoreSpec
+    from pathspec.patterns.gitignore import GitIgnorePatternError
+
     parent_dir = os.path.dirname(dir)
     if parent_dir == dir or os.path.exists(os.path.join(dir, ".git")):
         parent_gitignores = []

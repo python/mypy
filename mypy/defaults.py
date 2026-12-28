@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import platform
 import sys
 from typing import Final
 
@@ -54,7 +53,7 @@ MAX_AUTO_WORKERS: Final = 8
 
 # It looks like Windows & riscv64 are both slow with processes, causing test
 # flakiness even with our generous timeouts, so we set them higher.
-slow_fs = sys.platform == "win32" or platform.machine() == "riscv64"
+slow_fs = sys.platform == "win32" or os.uname().machine == "riscv64"
 
 WORKER_START_INTERVAL: Final = 0.03 if slow_fs else 0.01
 WORKER_START_TIMEOUT: Final = 10 if slow_fs else 3
