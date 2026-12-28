@@ -187,12 +187,6 @@ class ParallelWorkerCmdlineSuite(Suite):
                 "-n2",
                 ".",
             ]
-            proc = subprocess.run(
-                cmd,
-                cwd=tmpdir,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            proc = subprocess.run(cmd, cwd=tmpdir, env=env, capture_output=True, text=True)
             assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
             assert "Success: no issues found" in proc.stdout
