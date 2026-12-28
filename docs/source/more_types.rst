@@ -329,8 +329,8 @@ redundancy, it's possible to replace default values in overload definitions with
 Runtime behavior
 ----------------
 
-In a ``.py`` file, an overloaded function must consist of two or more overload
-*variants* followed by an *implementation*. The variants and the implementation
+An overloaded function must consist of two or more overload *variants*
+followed by an *implementation*. The variants and the implementations
 must be adjacent in the code: think of them as one indivisible unit.
 
 The variant bodies must all be empty; only the implementation is allowed
