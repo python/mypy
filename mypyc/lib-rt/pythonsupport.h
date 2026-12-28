@@ -268,35 +268,12 @@ CPyLong_AsSsize_tAndOverflow_(PyObject *vv, int *overflow);
 static inline Py_ssize_t
 CPyLong_AsSsize_tAndOverflow(PyObject *vv, int *overflow)
 {
-    /* This version by Tim Peters */
     PyLongObject *v = (PyLongObject *)vv;
-    Py_ssize_t res;
-    Py_ssize_t i;
-
-    *overflow = 0;
-
-    res = -1;
-    i = CPY_LONG_TAG(v);
-#if CPY_3_14_FEATURES
-    // Cached small ints have this bit set. Only the sign and size matter.
-    i &= ~CPY_IMMORTALITY_BIT_MASK;
-#endif
-
-    // TODO: Combine zero and non-zero cases below?
-    if (likely(i == (1 << CPY_NON_SIZE_BITS))) {
-        res = CPY_LONG_DIGIT(v, 0);
-    } else if (likely(i == CPY_SIGN_ZERO)) {
-        res = 0;
-    } else if (i == ((1 << CPY_NON_SIZE_BITS) | CPY_SIGN_NEGATIVE)) {
-        res = -(sdigit)CPY_LONG_DIGIT(v, 0);
-    } else {
-        // Slow path is moved to a non-inline helper function to
-        // limit size of generated code
-        int overflow_local;
-        res = CPyLong_AsSsize_tAndOverflow_(vv, &overflow_local);
-        *overflow = overflow_local;
+    if (likely(PyUnstable_Long_IsCompact(v))) {
+        *overflow = 0;
+        return PyUnstable_Long_CompactValue(v);
     }
-    return res;
+    return CPyLong_AsSsize_tAndOverflow_(vv, overflow);
 }
 
 #else

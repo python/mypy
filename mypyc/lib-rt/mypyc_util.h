@@ -178,10 +178,8 @@ static inline int CPyTagged_IsNegative(CPyTagged x) {
 
 // Same as macros in CPython internal/pycore_long.h, but with a CPY_ prefix
 #define CPY_NON_SIZE_BITS 3
-#define CPY_SIGN_ZERO 1
 #define CPY_SIGN_NEGATIVE 2
 #define CPY_SIGN_MASK 3
-#define CPY_IMMORTALITY_BIT_MASK (1 << 2)
 
 #define CPY_LONG_DIGIT(o, n) ((o)->long_value.ob_digit[n])
 

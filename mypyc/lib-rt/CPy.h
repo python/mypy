@@ -435,17 +435,12 @@ static inline int64_t CPyLong_AsInt64(PyObject *o) {
 
 static inline int32_t CPyLong_AsInt32(PyObject *o) {
     if (likely(PyLong_Check(o))) {
-    #if CPY_3_12_FEATURES
         PyLongObject *lobj = (PyLongObject *)o;
-        size_t tag = CPY_LONG_TAG(lobj);
-        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
-            // Fast path
-            return CPY_LONG_DIGIT(lobj, 0);
-        } else if (likely(tag == CPY_SIGN_ZERO)) {
-            return 0;
+    #if CPY_3_12_FEATURES
+        if (likely(PyUnstable_Long_IsCompact(lobj))) {
+            return PyUnstable_Long_CompactValue(lobj);
         }
     #else
-        PyLongObject *lobj = (PyLongObject *)o;
         Py_ssize_t size = lobj->ob_base.ob_size;
         if (likely(size == 1)) {
             // Fast path
@@ -461,19 +456,15 @@ static inline int32_t CPyLong_AsInt32(PyObject *o) {
 
 static inline int16_t CPyLong_AsInt16(PyObject *o) {
     if (likely(PyLong_Check(o))) {
-    #if CPY_3_12_FEATURES
         PyLongObject *lobj = (PyLongObject *)o;
-        size_t tag = CPY_LONG_TAG(lobj);
-        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
-            // Fast path
-            digit x = CPY_LONG_DIGIT(lobj, 0);
-            if (x < 0x8000)
+    #if CPY_3_12_FEATURES
+        if (likely(PyUnstable_Long_IsCompact(lobj))) {
+            Py_ssize_t x = PyUnstable_Long_CompactValue(lobj);
+            if (x >= INT16_MIN && x <= INT16_MAX) {
                 return x;
-        } else if (likely(tag == CPY_SIGN_ZERO)) {
-            return 0;
+            }
         }
     #else
-        PyLongObject *lobj = (PyLongObject *)o;
         Py_ssize_t size = lobj->ob_base.ob_size;
         if (likely(size == 1)) {
             // Fast path
@@ -491,18 +482,15 @@ static inline int16_t CPyLong_AsInt16(PyObject *o) {
 
 static inline int8_t CPyLong_AsInt8(PyObject *o) {
     if (likely(PyLong_Check(o))) {
-    #if CPY_3_12_FEATURES
         PyLongObject *lobj = (PyLongObject *)o;
-        size_t tag = CPY_LONG_TAG(lobj);
-        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
-            digit x = CPY_LONG_DIGIT(lobj, 0);
-            if (x < 0x80)
+    #if CPY_3_12_FEATURES
+        if (likely(PyUnstable_Long_IsCompact(lobj))) {
+            Py_ssize_t x = PyUnstable_Long_CompactValue(lobj);
+            if (x >= INT8_MIN && x <= INT8_MAX) {
                 return x;
-        } else if (likely(tag == CPY_SIGN_ZERO)) {
-            return 0;
+            }
         }
     #else
-        PyLongObject *lobj = (PyLongObject *)o;
         Py_ssize_t size = lobj->ob_base.ob_size;
         if (likely(size == 1)) {
             digit x = lobj->ob_digit[0];
@@ -518,17 +506,15 @@ static inline int8_t CPyLong_AsInt8(PyObject *o) {
 
 static inline uint32_t CPyLong_AsUInt32(PyObject *o) {
     if (likely(PyLong_Check(o))) {
-    #if CPY_3_12_FEATURES
         PyLongObject *lobj = (PyLongObject *)o;
-        size_t tag = CPY_LONG_TAG(lobj);
-        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
-            // Fast path
-            return CPY_LONG_DIGIT(lobj, 0);
-        } else if (likely(tag == CPY_SIGN_ZERO)) {
-            return 0;
+    #if CPY_3_12_FEATURES
+        if (likely(PyUnstable_Long_IsCompact(lobj))) {
+            Py_ssize_t x = PyUnstable_Long_CompactValue(lobj);
+            if (x >= 0) {
+                return x;
+            }
         }
     #else
-        PyLongObject *lobj = (PyLongObject *)o;
         Py_ssize_t size = lobj->ob_base.ob_size;
         if (likely(size == 1)) {
             // Fast path
@@ -544,16 +530,15 @@ static inline uint32_t CPyLong_AsUInt32(PyObject *o) {
 
 static inline uint64_t CPyLong_AsUInt64(PyObject *o) {
     if (likely(PyLong_Check(o))) {
-    #if CPY_3_12_FEATURES
         PyLongObject *lobj = (PyLongObject *)o;
-        size_t tag = CPY_LONG_TAG(lobj);
-        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
-            return CPY_LONG_DIGIT(lobj, 0);
-        } else if (likely(tag == CPY_SIGN_ZERO)) {
-            return 0;
+    #if CPY_3_12_FEATURES
+        if (likely(PyUnstable_Long_IsCompact(lobj))) {
+            Py_ssize_t x = PyUnstable_Long_CompactValue(lobj);
+            if (x >= 0) {
+                return x;
+            }
         }
     #else
-        PyLongObject *lobj = (PyLongObject *)o;
         Py_ssize_t size = lobj->ob_base.ob_size;
         if (likely(size == 1)) {
             return lobj->ob_digit[0];
@@ -567,19 +552,15 @@ static inline uint64_t CPyLong_AsUInt64(PyObject *o) {
 
 static inline uint16_t CPyLong_AsUInt16(PyObject *o) {
     if (likely(PyLong_Check(o))) {
-    #if CPY_3_12_FEATURES
         PyLongObject *lobj = (PyLongObject *)o;
-        size_t tag = CPY_LONG_TAG(lobj);
-        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
-            // Fast path
-            digit x = CPY_LONG_DIGIT(lobj, 0);
-            if (x < 65536)
+    #if CPY_3_12_FEATURES
+        if (likely(PyUnstable_Long_IsCompact(lobj))) {
+            Py_ssize_t x = PyUnstable_Long_CompactValue(lobj);
+            if (x >= 0 && x <= UINT16_MAX) {
                 return x;
-        } else if (likely(tag == CPY_SIGN_ZERO)) {
-            return 0;
+            }
         }
     #else
-        PyLongObject *lobj = (PyLongObject *)o;
         Py_ssize_t size = lobj->ob_base.ob_size;
         if (likely(size == 1)) {
             // Fast path
@@ -597,19 +578,15 @@ static inline uint16_t CPyLong_AsUInt16(PyObject *o) {
 
 static inline uint8_t CPyLong_AsUInt8(PyObject *o) {
     if (likely(PyLong_Check(o))) {
-    #if CPY_3_12_FEATURES
         PyLongObject *lobj = (PyLongObject *)o;
-        size_t tag = CPY_LONG_TAG(lobj);
-        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
-            // Fast path
-            digit x = CPY_LONG_DIGIT(lobj, 0);
-            if (x < 256)
+    #if CPY_3_12_FEATURES
+        if (likely(PyUnstable_Long_IsCompact(lobj))) {
+            Py_ssize_t x = PyUnstable_Long_CompactValue(lobj);
+            if (x >= 0 && x <= UINT8_MAX) {
                 return x;
-        } else if (likely(tag == CPY_SIGN_ZERO)) {
-            return 0;
+            }
         }
     #else
-        PyLongObject *lobj = (PyLongObject *)o;
         Py_ssize_t size = lobj->ob_base.ob_size;
         if (likely(size == 1)) {
             // Fast path
