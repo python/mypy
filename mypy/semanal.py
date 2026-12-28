@@ -1335,8 +1335,7 @@ class SemanticAnalyzer(
             types = [typ]
         else:
             # This is a normal overload. Find the item signatures, the
-            # implementation (if outside a stub), and any missing @overload
-            # decorators.
+            # implementation (if present), and any missing @overload decorators.
             types, impl, non_overload_indexes = self.analyze_overload_sigs_and_impl(defn)
             defn.impl = impl
             if non_overload_indexes:
@@ -1465,8 +1464,7 @@ class SemanticAnalyzer(
                 assert isinstance(callable, CallableType)
                 callable.definition = item
                 if not any(refers_to_fullname(dec, OVERLOAD_NAMES) for dec in item.decorators):
-                    if i == len(defn.items) - 1 and not self.is_stub_file:
-                        # Last item outside a stub is impl
+                    if i == len(defn.items) - 1:
                         impl = item
                     else:
                         # Oops it wasn't an overload after all. A clear error
@@ -1482,7 +1480,7 @@ class SemanticAnalyzer(
                 # becomes an explicit override.
                 defn.is_explicit_override |= item.func.is_explicit_override
             elif isinstance(item, FuncDef):
-                if i == len(defn.items) - 1 and not self.is_stub_file:
+                if i == len(defn.items) - 1:
                     impl = item
                 else:
                     non_overload_indexes.append(i)
@@ -1501,17 +1499,9 @@ class SemanticAnalyzer(
         if some_overload_decorators:
             # Some of them were overloads, but not all.
             for idx in non_overload_indexes:
-                if self.is_stub_file:
-                    self.fail(
-                        "An implementation for an overloaded function "
-                        "is not allowed in a stub file",
-                        defn.items[idx],
-                    )
-                else:
-                    self.fail(
-                        "The implementation for an overloaded function must come last",
-                        defn.items[idx],
-                    )
+                self.fail(
+                    "The implementation for an overloaded function must come last", defn.items[idx]
+                )
         else:
             for idx in non_overload_indexes[1:]:
                 self.name_already_defined(defn.name, defn.items[idx], defn.items[0])
