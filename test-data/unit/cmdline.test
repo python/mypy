@@ -667,14 +667,6 @@ fail
 a/b.py:1: error: Name "fail" is not defined
 c.py:1: error: Name "fail" is not defined
 
-[case testIniFilesCmdlineOverridesConfig]
-# cmd: mypy override.py
-[file mypy.ini]
-\[mypy]
-files = config.py
-[out]
-override.py: error: Cannot read file: No such file or directory
-== Return code: 2
 
 [case testErrorSummaryOnSuccess]
 # cmd: mypy --error-summary good.py

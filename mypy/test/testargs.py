@@ -115,6 +115,17 @@ class ArgSuite(Suite):
         assert env_options.num_workers == 7
         assert cli_options.num_workers == 4
 
+    def test_command_line_files_override_config_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = Path(temp_dir) / "mypy.ini"
+            config.write_text("[mypy]\nfiles = config.py\n", encoding="utf-8")
+
+            config_sources, _ = process_options(["--config-file", str(config)])
+            cli_sources, _ = process_options(["--config-file", str(config), "override.py"])
+
+        assert [source.path for source in config_sources] == ["config.py"]
+        assert [source.path for source in cli_sources] == ["override.py"]
+
     def test_parallel_mode_warns_when_incremental_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as cache_dir:
             stdout = StringIO()
