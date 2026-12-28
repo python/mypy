@@ -139,8 +139,7 @@ update_bases(PyObject *bases)
                 Py_INCREF(base);
             }
         }
-        j = PyList_GET_SIZE(new_bases);
-        if (PyList_SetSlice(new_bases, j, j, new_base) < 0) {
+        if (PyList_Extend(new_bases, new_base) < 0) {
             Py_DECREF(new_base);
             goto error;
         }
