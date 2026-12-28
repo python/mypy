@@ -441,7 +441,7 @@ class TestFunctionEmitterVisitor(unittest.TestCase):
         )
 
     def test_box_i64(self) -> None:
-        self.assert_emit(Box(self.i64), """cpy_r_r0 = PyLong_FromLongLong(cpy_r_i64);""")
+        self.assert_emit(Box(self.i64), """cpy_r_r0 = PyLong_FromInt64(cpy_r_i64);""")
 
     def test_unbox_i64(self) -> None:
         self.assert_emit(

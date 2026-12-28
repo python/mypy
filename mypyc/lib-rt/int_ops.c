@@ -52,7 +52,7 @@ CPyTagged CPyTagged_FromVoidPtr(void *ptr) {
 
 CPyTagged CPyTagged_FromInt64(int64_t value) {
     if (unlikely(CPyTagged_TooBigInt64(value))) {
-        PyObject *object = PyLong_FromLongLong(value);
+        PyObject *object = PyLong_FromInt64(value);
         return ((CPyTagged)object) | CPY_INT_TAG;
     } else {
         return value << 1;
@@ -61,7 +61,7 @@ CPyTagged CPyTagged_FromInt64(int64_t value) {
 
 CPyTagged CPyTagged_FromUInt64(uint64_t value) {
     if (unlikely(value > CPY_TAGGED_MAX)) {
-        PyObject *object = PyLong_FromUnsignedLongLong(value);
+        PyObject *object = PyLong_FromUInt64(value);
         return ((CPyTagged)object) | CPY_INT_TAG;
     } else {
         return ((CPyTagged)value) << 1;
