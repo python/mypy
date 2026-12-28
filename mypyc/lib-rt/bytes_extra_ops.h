@@ -5,6 +5,21 @@
 #include <stdint.h>
 #include "CPy.h"
 
+static inline PyObject *CPyBytes_FromBytesLike(PyObject *obj) {
+    if (PyBytes_CheckExact(obj)) {
+        return Py_NewRef(obj);
+    }
+    if (PyByteArray_CheckExact(obj)) {
+        PyObject *result;
+        Py_BEGIN_CRITICAL_SECTION(obj);
+        result = PyBytes_FromStringAndSize(PyByteArray_AS_STRING(obj), PyByteArray_GET_SIZE(obj));
+        Py_END_CRITICAL_SECTION();
+        return result;
+    }
+    // A subclass can define __bytes__.
+    return PyObject_CallOneArg((PyObject *)&PyBytes_Type, obj);
+}
+
 // Optimized bytes translate operation
 PyObject *CPyBytes_Translate(PyObject *bytes, PyObject *table);
 
