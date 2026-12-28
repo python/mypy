@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "mypyc_util.h"
+#include "pythoncapi_compat.h"
 
 // ABI version -- only an exact match is compatible. This will only be changed in
 // very exceptional cases (likely never) due to strict backward compatibility
@@ -825,7 +826,7 @@ static inline int VecI64_Check(PyObject *o) {
 }
 
 static inline PyObject *VecI64_BoxItem(int64_t x) {
-    return PyLong_FromLongLong(x);
+    return PyLong_FromInt64(x);
 }
 
 static inline int64_t VecI64_UnboxItem(PyObject *o) {
@@ -948,7 +949,7 @@ static inline int VecU64_Check(PyObject *o) {
 }
 
 static inline PyObject *VecU64_BoxItem(uint64_t x) {
-    return PyLong_FromUnsignedLongLong(x);
+    return PyLong_FromUInt64(x);
 }
 
 static inline uint64_t VecU64_UnboxItem(PyObject *o) {
