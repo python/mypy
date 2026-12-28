@@ -222,8 +222,8 @@ class SolveSuite(Suite):
                 self.subc(self.fx.s, self.fx.a),
             ],
             {(self.fx.t.id, self.fx.s.id)},
-            {self.fx.t.id: {self.fx.b}, self.fx.s.id: {self.fx.b}},
-            {self.fx.t.id: {self.fx.a}, self.fx.s.id: {self.fx.a}},
+            {self.fx.t.id: {self.fx.b: None}, self.fx.s.id: {self.fx.b: None}},
+            {self.fx.t.id: {self.fx.a: None}, self.fx.s.id: {self.fx.a: None}},
         )
 
     def test_reverse_chain_closure(self) -> None:
@@ -235,8 +235,8 @@ class SolveSuite(Suite):
                 self.supc(self.fx.s, self.fx.b),
             ],
             {(self.fx.t.id, self.fx.s.id)},
-            {self.fx.t.id: set(), self.fx.s.id: {self.fx.b}},
-            {self.fx.t.id: {self.fx.a}, self.fx.s.id: set()},
+            {self.fx.t.id: {}, self.fx.s.id: {self.fx.b: None}},
+            {self.fx.t.id: {self.fx.a: None}, self.fx.s.id: {}},
         )
 
     def test_secondary_constraint_closure(self) -> None:
@@ -244,8 +244,8 @@ class SolveSuite(Suite):
             [self.fx.t.id, self.fx.s.id],
             [self.supc(self.fx.s, self.fx.gt), self.subc(self.fx.s, self.fx.ga)],
             set(),
-            {self.fx.t.id: set(), self.fx.s.id: {self.fx.gt}},
-            {self.fx.t.id: {self.fx.a}, self.fx.s.id: {self.fx.ga}},
+            {self.fx.t.id: {}, self.fx.s.id: {self.fx.gt: None}},
+            {self.fx.t.id: {self.fx.a: None}, self.fx.s.id: {self.fx.ga: None}},
         )
 
     def assert_solve(

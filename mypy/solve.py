@@ -34,7 +34,8 @@ from mypy.types import (
 )
 from mypy.typestate import type_state
 
-Bounds: _TypeAlias = "dict[TypeVarId, set[Type]]"
+# Bounds is morally a dict[TypeVarId, set[Type]], we just use dict as an ordered set
+Bounds: _TypeAlias = "dict[TypeVarId, dict[Type, None]]"
 Graph: _TypeAlias = "set[tuple[TypeVarId, TypeVarId]]"
 Solutions: _TypeAlias = "dict[TypeVarId, Type | None]"
 
@@ -168,9 +169,9 @@ def solve_with_dependent(
     # as valid solutions.
     for l, u in graph:
         if l in free_vars:
-            lowers[u].add(free_solutions[l])
+            lowers[u][free_solutions[l]] = None
         if u in free_vars:
-            uppers[l].add(free_solutions[u])
+            uppers[l][free_solutions[u]] = None
 
     # Flatten the SCCs that are independent, we can solve them together,
     # since we don't need to update any targets in between.
@@ -231,10 +232,10 @@ def solve_iteratively(
             if l == u:
                 continue
             if l == solvable_tv:
-                lowers[u].add(result)
+                lowers[u][result] = None
                 graph.remove((l, u))
             if u == solvable_tv:
-                uppers[l].add(result)
+                uppers[l][result] = None
                 graph.remove((l, u))
 
     # We can update uppers/lowers only once after solving the whole SCC,
@@ -242,9 +243,9 @@ def solve_iteratively(
     # (and we would reject such SCC as non-linear and therefore not solvable).
     subs = {tv: s for (tv, s) in solutions.items() if s is not None}
     for tv in lowers:
-        lowers[tv] = {expand_type(lt, subs) for lt in lowers[tv]}
+        lowers[tv] = {expand_type(lt, subs): None for lt in lowers[tv]}
     for tv in uppers:
-        uppers[tv] = {expand_type(ut, subs) for ut in uppers[tv]}
+        uppers[tv] = {expand_type(ut, subs): None for ut in uppers[tv]}
     return solutions
 
 
@@ -425,13 +426,14 @@ def transitive_closure(
       * {} <: U <: {int}
       * {T <: S, S <: U, T <: U}
     """
-    uppers: Bounds = defaultdict(set)
-    lowers: Bounds = defaultdict(set)
+    uppers: Bounds = defaultdict(dict)
+    lowers: Bounds = defaultdict(dict)
     graph: Graph = {(tv, tv) for tv in tvars}
 
-    remaining = set(constraints)
+    # Morally a set, use a dict for deterministic order
+    remaining = dict.fromkeys(constraints)
     while remaining:
-        c = remaining.pop()
+        c, _ = remaining.popitem()
         # Note that ParamSpec constraint P <: Q may be considered linear only if Q has no prefix,
         # for cases like P <: Concatenate[T, Q] we should consider this non-linear and put {P} and
         # {T, Q} into separate SCCs. Similarly, Ts <: Tuple[*Us] considered linear, while
@@ -462,7 +464,7 @@ def transitive_closure(
                 continue
             for l in tvars:
                 if (l, c.type_var) in graph:
-                    uppers[l].add(c.target)
+                    uppers[l][c.target] = None
             for lt in lowers[c.type_var]:
                 add_secondary_constraints(remaining, lt, c.target)
         else:
@@ -471,13 +473,13 @@ def transitive_closure(
                 continue
             for u in tvars:
                 if (c.type_var, u) in graph:
-                    lowers[u].add(c.target)
+                    lowers[u][c.target] = None
             for ut in uppers[c.type_var]:
                 add_secondary_constraints(remaining, c.target, ut)
     return graph, lowers, uppers
 
 
-def add_secondary_constraints(cs: set[Constraint], lower: Type, upper: Type) -> None:
+def add_secondary_constraints(cs: dict[Constraint, None], lower: Type, upper: Type) -> None:
     """Add secondary constraints inferred between lower and upper (in place)."""
     if isinstance(get_proper_type(upper), UnionType) and isinstance(
         get_proper_type(lower), UnionType
@@ -487,8 +489,8 @@ def add_secondary_constraints(cs: set[Constraint], lower: Type, upper: Type) -> 
         # To avoid this, just skip them for now.
         return
     # TODO: what if secondary constraints result in inference against polymorphic actual?
-    cs.update(set(infer_constraints(lower, upper, SUBTYPE_OF)))
-    cs.update(set(infer_constraints(upper, lower, SUPERTYPE_OF)))
+    cs.update(dict.fromkeys(infer_constraints(lower, upper, SUBTYPE_OF)))
+    cs.update(dict.fromkeys(infer_constraints(upper, lower, SUPERTYPE_OF)))
 
 
 def compute_dependencies(
