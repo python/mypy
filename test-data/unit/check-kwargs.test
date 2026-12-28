@@ -622,3 +622,4 @@ f(**td)
 def g(*args: str) -> None: ...
 g(**td)  # E: Too many arguments for "g"
 [builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
