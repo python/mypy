@@ -122,6 +122,7 @@ from collections.abc import Callable, Sequence
 from typing import Final, NamedTuple, TypeAlias as _TypeAlias
 
 from mypy.build import (
+    CORE_BUILTIN_MODULES,
     DEBUG_FINE_GRAINED,
     FAKE_ROOT_MODULE,
     BuildManager,
@@ -235,10 +236,11 @@ class FineGrainedBuildManager:
         removed_set = {module for module, _ in removed_modules}
         self.changed_modules = changed_modules
 
-        if not changed_modules:
+        if not changed_modules and not self.blocking_error:
             return self.previous_messages
 
-        # Reset find_module's caches for the new build.
+        # Reset find_module's caches for the new build, and pick up updated search paths.
+        self.manager.find_module_cache.search_paths = self.manager.search_paths
         self.manager.find_module_cache.clear()
 
         self.triggered = []
@@ -261,6 +263,23 @@ class FineGrainedBuildManager:
             changed_modules = dedupe_modules([self.blocking_error] + changed_modules)
             blocking_error = self.blocking_error[0]
             self.blocking_error = None
+
+        # Reject user-defined modules that shadow core builtin modules (e.g. types.py)
+        # before they can overwrite the typeshed modules in the live daemon graph.
+        shadowed = self.manager.find_shadowed_core_module()
+        if shadowed is not None:
+            self.manager.errors.reset()
+            try:
+                self.manager.report_shadowed_core_module(*shadowed)
+            except CompileError as err:
+                self.manager.errors.reset()
+                self.blocking_error = shadowed
+                self.stale = changed_modules
+                messages = sort_messages_preserving_file_order(
+                    err.messages, self.previous_messages
+                )
+                self.previous_messages = messages.copy()
+                return messages
 
         while True:
             result = self.update_one(
@@ -408,6 +427,7 @@ class FineGrainedBuildManager:
         if (
             is_stdlib_file(self.manager.options.abs_custom_typeshed_dir, path)
             or module in SENSITIVE_INTERNAL_MODULES
+            or (not self.manager.options.use_builtins_fixtures and module in CORE_BUILTIN_MODULES)
         ):
             return [], (module, path), None
 

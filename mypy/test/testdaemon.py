@@ -83,7 +83,7 @@ def run_cmd(input: str) -> tuple[int, str]:
     if input[1:].startswith("mypy run --") and "--show-error-codes" not in input:
         input += " --hide-error-codes"
     if input.startswith("dmypy "):
-        input = sys.executable + " -m mypy." + input
+        input = sys.executable + " -P -m mypy." + input
     if input.startswith("mypy "):
         input = sys.executable + " -m" + input
     env = os.environ.copy()
