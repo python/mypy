@@ -831,6 +831,10 @@ class Server:
                 state = graph[nxt.module]
                 ancestors = state.ancestors or []
                 for dep in state.dependencies + ancestors:
+                    # Only follow actual imports. Indirect dependencies may be stale,
+                    # and should not keep modules in the graph alive.
+                    if state.priorities.get(dep) == mypy.build.PRI_INDIRECT:
+                        continue
                     if dep not in seen:
                         seen.add(dep)
                         worklist.append(BuildSource(graph[dep].path, graph[dep].id, followed=True))
@@ -1157,7 +1161,14 @@ def fix_module_deps(graph: mypy.build.Graph) -> None:
     for state in graph.values():
         new_suppressed = []
         new_dependencies = []
-        for dep in state.dependencies + state.suppressed:
+        for dep in state.dependencies:
+            if dep in graph:
+                new_dependencies.append(dep)
+            elif state.priorities.get(dep) != mypy.build.PRI_INDIRECT:
+                # Only actual imports can become suppressed. Indirect dependencies are
+                # stale if the module is no longer in the graph, so drop them.
+                new_suppressed.append(dep)
+        for dep in state.suppressed:
             if dep in graph:
                 new_dependencies.append(dep)
             else:
