@@ -180,6 +180,7 @@ class Server:
         self.options_snapshot = options.snapshot()
         self.timeout = timeout
         self.fine_grained_manager: FineGrainedBuildManager | None = None
+        self._pending_changed_paths: set[str] = set()
 
         if os.path.isfile(status_file):
             os.unlink(status_file)
@@ -683,6 +684,9 @@ class Server:
         self.update_sources(sources, trusted)
         if changed_paths is None:
             changed_paths = self.fswatcher.find_changed()
+        if self._pending_changed_paths:
+            changed_paths = changed_paths | self._pending_changed_paths
+            self._pending_changed_paths.clear()
         manager.search_paths = compute_search_paths(sources, manager.options, manager.data_dir)
 
         t1 = time.time()
@@ -704,16 +708,17 @@ class Server:
             add_all_sources_to_changed(sources, changed)
         sources.extend(new_files)
 
-        # A new root with a blocking error never entered the graph. Include it
-        # in the next batch of changes, or report its removal explicitly.
+        # A new root with a blocking error never entered the graph, so the
+        # graph-based cleanup below can't detect its removal.
         removed = []
         blocker = fine_grained_manager.blocking_error
-        if blocker is not None and blocker[0] not in graph:
-            if blocker[0] in seen:
-                if changed and blocker not in changed:
-                    changed.append(blocker)
-            elif any(source.module == blocker[0] for source in self.previous_sources):
-                removed.append(blocker)
+        if (
+            blocker is not None
+            and blocker[0] not in graph
+            and blocker[0] not in seen
+            and any(source.module == blocker[0] for source in self.previous_sources)
+        ):
+            removed.append(blocker)
 
         # Process changes directly reachable from roots.
         messages = fine_grained_manager.update(changed, removed, followed=True)
@@ -721,6 +726,10 @@ class Server:
         # as unreachable. Keep the requested sources for the next recheck.
         blocker = fine_grained_manager.blocking_error
         if blocker is not None and blocker[0] in seen and blocker[0] not in graph:
+            # The watcher already consumed changes to dependencies we haven't
+            # visited yet. Replay them along with the root on the next check.
+            self._pending_changed_paths.update(changed_paths)
+            self._pending_changed_paths.add(blocker[1])
             self.previous_sources = sources
             return messages
 

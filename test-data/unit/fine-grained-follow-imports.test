@@ -706,6 +706,35 @@ new.py:1: error: Expected an expression
 ==
 main.py:1: error: "int" not callable
 
+[case testFollowImportsNewBlockerAndChangedDependency]
+# flags: --follow-imports=normal
+# cmd: mypy main.py
+# cmd2: mypy main.py new.py
+# cmd3: mypy main.py new.py
+
+[file main.py]
+import dep
+x = 1
+[file dep.py]
+x = 1
+
+[file main.py.2]
+import dep
+x = 12
+[file dep.py.2]
+1()
+[file new.py.2]
+def f(x: int) ->
+
+[file new.py.3]
+def f(x: int) -> None: pass
+
+[out]
+==
+new.py:1: error: Expected an expression
+==
+dep.py:1: error: "int" not callable
+
 [case testFollowImportsNewBlockerAndUnsuppressedImport]
 # flags: --follow-imports=normal
 # cmd: mypy main.py
