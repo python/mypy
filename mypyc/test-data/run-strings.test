@@ -1259,7 +1259,8 @@ def test_encode() -> None:
         u.encode('ascii')
     with assertRaises(LookupError):
         u.encode('aaa')
-    assert u.encode('utf-8', 'aaaaaa') == b'\xea\x80\x80abcd\xde\xb4'
+    with assertRaises(LookupError):
+        u.encode('ascii', 'aaaaaa')
     assert u.encode('ascii', 'ignore') == b'abcd'
     assert u.encode('ASCII', 'ignore') == b'abcd'
     assert u.encode('ascii', 'replace') == b'?abcd?'

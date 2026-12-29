@@ -39,6 +39,7 @@ from mypy.types import (
     ELLIPSIS_TYPE_NAMES,
     NOT_IMPLEMENTED_TYPE_NAMES,
     SENTINEL_TYPE_NAMES,
+    TYPED_NAMEDTUPLE_NAMES,
     AnyType,
     CallableType,
     ExtraAttrs,
@@ -682,6 +683,56 @@ def is_simple_literal(t: ProperType) -> bool:
     return False
 
 
+def trivially_disjoint(left: Type, right: Type, *, narrowing: bool) -> bool:
+    """Can we skip comparing two union items? False means we need the full check.
+
+    Simplification ignores promotions. Narrowing also accepts a promotion
+    from the narrowed (right) item to the declared (left) item.
+    """
+    # Only handle direct instances and None. In particular, don't expand aliases.
+    if type(left) is NoneType:
+        left, right = right, left
+    if type(left) is not Instance:
+        return False
+    linfo = left.type
+    if type(right) is NoneType:
+        return (
+            state.strict_optional and not linfo.is_protocol and linfo.fullname != "builtins.object"
+        )
+    if type(right) is not Instance:
+        return False
+    rinfo = right.type
+    # SubtypeVisitor.visit_instance can match protocols, object and NamedTuple
+    # even when the target isn't in the MRO. Recursive subtyping can also
+    # temporarily assume a relationship between otherwise unrelated types.
+    if (
+        linfo is rinfo
+        or linfo.is_protocol
+        or rinfo.is_protocol
+        or linfo.fullname in TYPED_NAMEDTUPLE_NAMES
+        or rinfo.fullname in TYPED_NAMEDTUPLE_NAMES
+        or linfo.fullname == "builtins.object"
+        or rinfo.fullname == "builtins.object"
+        or type_state.get_assumptions(is_proper=not narrowing)
+    ):
+        return False
+    if narrowing:
+        # Alternate promotions can affect overlap on the declared side and
+        # subtyping on the narrowed side. Leave both to the full checks.
+        if (
+            linfo.fallback_to_any
+            or rinfo.fallback_to_any
+            or linfo.alt_promote is not None
+            or rinfo.alt_promote is not None
+        ):
+            return False
+        # Ordinary promotions matter only from the narrowed type to the declared type.
+        for base in rinfo.mro:
+            if base._promote:
+                return False
+    return not (linfo.has_base(rinfo.fullname) or rinfo.has_base(linfo.fullname))
+
+
 def make_simplified_union(
     items: Sequence[Type],
     line: int = -1,
@@ -714,6 +765,18 @@ def make_simplified_union(
     back into a sum type. Set it to False when called by try_expanding_sum_type_
     to_union().
     """
+    # Common cases that don't require flattening or either simplification pass.
+    if len(items) == 1:
+        item = items[0]
+        if isinstance(item, ProperType) and not isinstance(item, UnionType):
+            return item
+    elif len(items) == 2:
+        left, right = items[0], items[1]
+        if left is right and type(left) is Instance:
+            return left
+        if trivially_disjoint(left, right, narrowing=False):
+            return UnionType([left, right], line, column)
+
     # Step 1: expand all nested unions
     items = flatten_nested_unions(items, handle_recursive=handle_recursive)
 
@@ -809,6 +872,8 @@ def _remove_redundant_union_items(items: list[Type], keep_erased: bool) -> list[
             else:
                 # If not, check if we've seen a supertype of this type
                 for j, tj in enumerate(new_items):
+                    if trivially_disjoint(ti, tj, narrowing=False):
+                        continue
                     proper_tj = get_proper_type(tj)
                     # If tj is an Instance with a last_known_value, do not remove proper_ti
                     # (unless it's an instance with the same last_known_value)
