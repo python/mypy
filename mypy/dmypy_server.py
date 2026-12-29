@@ -704,8 +704,25 @@ class Server:
             add_all_sources_to_changed(sources, changed)
         sources.extend(new_files)
 
+        # A new root with a blocking error never entered the graph. Include it
+        # in the next batch of changes, or report its removal explicitly.
+        removed = []
+        blocker = fine_grained_manager.blocking_error
+        if blocker is not None and blocker[0] not in graph:
+            if blocker[0] in seen:
+                if changed and blocker not in changed:
+                    changed.append(blocker)
+            elif any(source.module == blocker[0] for source in self.previous_sources):
+                removed.append(blocker)
+
         # Process changes directly reachable from roots.
-        messages = fine_grained_manager.update(changed, [], followed=True)
+        messages = fine_grained_manager.update(changed, removed, followed=True)
+        # Later updates for unrelated modules would treat a new root's blocker
+        # as unreachable. Keep the requested sources for the next recheck.
+        blocker = fine_grained_manager.blocking_error
+        if blocker is not None and blocker[0] in seen and blocker[0] not in graph:
+            self.previous_sources = sources
+            return messages
 
         # Follow deps from changed modules (still within graph).
         worklist = changed.copy()
