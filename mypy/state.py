@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Final
 
@@ -16,7 +16,7 @@ class StrictOptionalState:
         self.strict_optional = strict_optional
 
     @contextmanager
-    def strict_optional_set(self, value: bool) -> Iterator[None]:
+    def strict_optional_set(self, value: bool) -> Generator[None]:
         saved = self.strict_optional
         self.strict_optional = value
         try:

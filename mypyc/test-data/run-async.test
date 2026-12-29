@@ -485,8 +485,10 @@ async def sleep(t: float) -> None: ...
 import asyncio
 import gc
 import platform
+import sys
+from typing import Any, cast
 
-from testutil import is_gil_disabled
+from testutil import assertRaises, is_gil_disabled
 
 def immediate_deallocation_checks_are_reliable() -> bool:
     # Free-threaded builds can defer deallocation, so weakref liveness is not deterministic.
@@ -696,6 +698,28 @@ async def test_completed_mixed_coroutine_releases_environment() -> None:
     c = {4}
     assert await coro == 1
     assert ref() is None
+
+async def iterate(x: Any) -> int:
+    n = 0
+    async for y in x:
+        n += 1
+    return n
+
+async def comprehension(x: Any) -> list[Any]:
+    return [y async for y in x]
+
+def test_async_for_over_sync_iterator() -> None:
+    getrefcount = getattr(sys, "getrefcount")
+    it = iter([1, 2])
+    rc = getrefcount(it)
+    msg = "'async for' requires an object with __aiter__ method, got list_iterator"
+    for i in range(10):
+        with assertRaises(TypeError, msg):
+            cast(Any, iterate(it)).send(None)
+        with assertRaises(TypeError, msg):
+            cast(Any, comprehension(it)).send(None)
+    assert getrefcount(it) == rc
+    assert list(it) == [1, 2]
 
 [file asyncio/__init__.pyi]
 async def sleep(t: float) -> None: ...
@@ -918,6 +942,36 @@ async def async_def_contains_decorated_async_def(n: int) -> int:
 
 async def test_async_def_contains_decorated_async_def() -> None:
     assert await async_def_contains_decorated_async_def(7) == 10
+
+async def conditional_nested_async(flag: int) -> str:
+    if flag < 0:
+        async def inner() -> str:
+            return "first"
+    elif flag > 0:
+        async def inner() -> str:
+            return "second"
+    else:
+        async def inner() -> str:
+            return "third"
+    return await inner()
+
+async def test_conditional_nested_async_defs_with_same_name() -> None:
+    assert await conditional_nested_async(-1) == "first"
+    assert await conditional_nested_async(1) == "second"
+    assert await conditional_nested_async(0) == "third"
+
+def conditional_nested_generator(flag: bool) -> list[int]:
+    if flag:
+        def gen() -> Iterator[int]:
+            yield 1
+    else:
+        def gen() -> Iterator[int]:
+            yield 2
+    return list(gen())
+
+def test_conditional_nested_generators_with_same_name() -> None:
+    assert conditional_nested_generator(True) == [1]
+    assert conditional_nested_generator(False) == [2]
 
 [file asyncio/__init__.pyi]
 def run(x: object) -> object: ...
@@ -2162,6 +2216,98 @@ from typing import Any, Generator
 
 def run(x: object) -> object: ...
 
+[case testNestedCoroutineLazyFunctionWrapper]
+import asyncio
+import inspect
+from typing import Any
+
+def make(n: int) -> Any:
+    async def inner(x: int = 5) -> int:
+        return x + n
+
+    return inner
+
+def test_set_name_first() -> None:
+    f = make(1)
+    # The first introspection access is a setter.
+    f.__name__ = "renamed"
+    assert f.__name__ == "renamed"
+    assert inspect.iscoroutinefunction(f)
+    assert asyncio.run(f()) == 6
+
+def test_instances_are_independent() -> None:
+    a = make(1)
+    b = make(2)
+    assert asyncio.run(a(1)) == 2
+    a.__name__ = "a"
+    assert b.__name__ == "inner"
+    assert a.__name__ == "a"
+    assert asyncio.run(b(1)) == 3
+
+def test_freed_instance_reuse() -> None:
+    for i in range(5):
+        f = make(i)
+        assert f.__name__ == "inner"
+        f.__name__ = f"name{i}"
+        assert f.__code__ is not None
+        del f
+        # Never introspected, so the wrapper is never created.
+        g = make(i)
+        assert asyncio.run(g(0)) == i
+        del g
+
+[file asyncio/__init__.pyi]
+def run(x: object) -> object: ...
+
+[case testNestedCoroutineConcurrentFirstIntrospection]
+from typing import Any
+
+def make() -> Any:
+    async def inner() -> None:
+        pass
+
+    return inner
+
+[file driver.py]
+import gc
+import threading
+
+from native import make
+
+workers = 16
+rounds = 300
+start = threading.Barrier(workers + 1)
+done = threading.Barrier(workers + 1)
+current = [None]
+
+def worker():
+    for _ in range(rounds):
+        start.wait()
+        f = current[0]
+        assert f.__name__ == "inner"
+        done.wait()
+
+threads = [threading.Thread(target=worker) for _ in range(workers)]
+for thread in threads:
+    thread.start()
+
+f = make()
+assert f.__name__ == "inner"
+wrapper_type = type(f.__cpyfunction__)
+del f
+gc.collect()
+before = sum(type(obj) is wrapper_type for obj in gc.get_objects())
+for _ in range(rounds):
+    current[0] = make()
+    start.wait()
+    done.wait()
+    current[0] = None
+for thread in threads:
+    thread.join()
+gc.collect()
+after = sum(type(obj) is wrapper_type for obj in gc.get_objects())
+assert after == before, (before, after)
+
 [case testCPyFunctionVariableNameConflict]
 class C:
     async def operation(self) -> int:
@@ -2617,6 +2763,87 @@ def test_close_suspended_native_child() -> None:
     coro.send(None)
     coro.close()
 
+async def throw_child(explicit: bool) -> None:
+    try:
+        await Suspend(1)
+    except ValueError as exc:
+        if explicit:
+            raise exc
+        raise
+
+async def throw_parent(explicit: bool) -> None:
+    await throw_child(explicit)
+
+def traceback_frames(tb: Any) -> list[str]:
+    result = []
+    while tb is not None:
+        result.append(tb.tb_frame.f_code.co_name)
+        tb = tb.tb_next
+    return result
+
+def throw_origin() -> None:
+    raise ValueError('injected')
+
+def check_throw_traceback(nested: bool, explicit: bool, kind: str) -> None:
+    error: Any
+    try:
+        throw_origin()
+    except ValueError as exc:
+        error = exc
+    if kind == 'fresh':
+        error = ValueError('fresh')
+    original = traceback_frames(error.__traceback__)
+    coro = (throw_parent if nested else throw_child)(explicit)
+    assert coro.send(None) == 0
+    with assertRaises(ValueError):
+        if kind == 'triple':
+            coro.throw(type(error), error, error.__traceback__)
+        else:
+            coro.throw(error)
+    expected = ['throw_parent'] if nested else []
+    if explicit:
+        expected += ['throw_child']
+    expected += ['throw_child', '__await__'] + original
+    # Skip assertRaises and this helper's throw() call.
+    actual = traceback_frames(error.__traceback__)[2:]
+    assert actual == expected, (nested, explicit, kind, actual, expected)
+
+def test_throw_fresh_reraise() -> None:
+    check_throw_traceback(False, False, 'fresh')
+
+def test_throw_existing_reraise() -> None:
+    check_throw_traceback(False, False, 'existing')
+
+def test_throw_triple_reraise() -> None:
+    check_throw_traceback(False, False, 'triple')
+
+def test_throw_fresh_raise_exc() -> None:
+    check_throw_traceback(False, True, 'fresh')
+
+def test_throw_existing_raise_exc() -> None:
+    check_throw_traceback(False, True, 'existing')
+
+def test_throw_triple_raise_exc() -> None:
+    check_throw_traceback(False, True, 'triple')
+
+def test_throw_nested_fresh_reraise() -> None:
+    check_throw_traceback(True, False, 'fresh')
+
+def test_throw_nested_existing_reraise() -> None:
+    check_throw_traceback(True, False, 'existing')
+
+def test_throw_nested_triple_reraise() -> None:
+    check_throw_traceback(True, False, 'triple')
+
+def test_throw_nested_fresh_raise_exc() -> None:
+    check_throw_traceback(True, True, 'fresh')
+
+def test_throw_nested_existing_raise_exc() -> None:
+    check_throw_traceback(True, True, 'existing')
+
+def test_throw_nested_triple_raise_exc() -> None:
+    check_throw_traceback(True, True, 'triple')
+
 [typing fixtures/typing-full.pyi]
 
 [case testRunAsyncNativeCoroutineDrivenByInterpretedCode]
@@ -2728,5 +2955,97 @@ assert pyiter_send(coro, 3) == (PYGEN_RETURN, 8)
 # PYGEN_ERROR leaves the body exception pending, so ctypes propagates it.
 with assertRaises(MyError):
     pyiter_send(fails(), None)
+
+[typing fixtures/typing-full.pyi]
+
+[case testCallUnboundAsyncMethodWithoutSelf]
+class C:
+    async def m(self) -> int:
+        return 1
+
+    @classmethod
+    async def c(cls) -> str:
+        return cls.__name__
+
+    @staticmethod
+    async def s() -> int:
+        return 2
+
+[file driver.py]
+from typing import Any
+from native import C
+from testutil import assertRaises
+
+def run(coro: Any) -> Any:
+    try:
+        coro.send(None)
+    except StopIteration as e:
+        return e.value
+    assert False
+
+assert run(C().m()) == 1
+assert run(C.m(C())) == 1
+assert run(C.c()) == "C"
+assert run(C().c()) == "C"
+assert run(C.s()) == 2
+
+# Calling the underlying function without self (or cls) used to read out of bounds.
+with assertRaises(TypeError, "unbound method C.m() needs an argument"):
+    C.m()
+with assertRaises(TypeError, "unbound method C.m() needs an argument"):
+    C.__dict__["m"]()
+with assertRaises(TypeError, "unbound method C.m() needs an argument"):
+    C.__dict__["m"].__call__()
+with assertRaises(TypeError, "unbound method C.c() needs an argument"):
+    C.__dict__["c"]()
+with assertRaises(TypeError, "unbound method C.c() needs an argument"):
+    C.__dict__["c"].__call__()
+assert run(C.__dict__["m"](C())) == 1
+assert run(C.__dict__["c"](C)) == "C"
+
+[case testRunAsyncListComprehensionWithAwait_librt]
+import asyncio
+from typing import List
+
+from mypy_extensions import i64
+from librt.vecs import vec
+
+async def ident(x: str) -> str:
+    await asyncio.sleep(0)
+    return x
+
+async def ident_int(x: int) -> int:
+    await asyncio.sleep(0)
+    return x
+
+async def grow(a: List[str], x: str) -> str:
+    await asyncio.sleep(0)
+    if len(a) < 4:
+        a.append(x + "!")
+    return x
+
+async def shrink(a: List[str], x: str) -> str:
+    await asyncio.sleep(0)
+    a.pop()
+    return x
+
+async def test_list() -> None:
+    a = ["a", "b"]
+    assert [await ident(x) for x in a] == ["a", "b"]
+    assert [await grow(a, x) for x in a] == ["a", "b", "a!", "b!"]
+    a = ["a", "b", "c", "d"]
+    assert [await shrink(a, x) for x in a] == ["a", "b"]
+
+async def test_vec() -> None:
+    a = ["a", "b"]
+    assert vec[str]([await ident(x) for x in a]) == vec[str](["a", "b"])
+    assert vec[str]([await grow(a, x) for x in a]) == vec[str](["a", "b", "a!", "b!"])
+    a = ["a", "b", "c", "d"]
+    assert vec[str]([await shrink(a, x) for x in a]) == vec[str](["a", "b"])
+    n = [1, 2, 3]
+    assert vec[i64]([await ident_int(x) for x in n]) == vec[i64]([1, 2, 3])
+
+[file asyncio/__init__.pyi]
+async def sleep(delay: float) -> None: ...
 
 [typing fixtures/typing-full.pyi]

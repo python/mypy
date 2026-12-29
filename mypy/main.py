@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from gettext import gettext
 from io import TextIOWrapper
 from typing import IO, TYPE_CHECKING, Any, Final, NoReturn, TextIO
@@ -1231,6 +1231,7 @@ def define_options(
 
     misc_group = parser.add_argument_group(title="Miscellaneous")
     misc_group.add_argument("--quickstart-file", help=argparse.SUPPRESS)
+    misc_group.add_argument("--changed-since-cache-file", help=argparse.SUPPRESS)
     misc_group.add_argument(
         "--junit-xml",
         metavar="JUNIT_XML_OUTPUT_FILE",
@@ -1436,6 +1437,7 @@ def process_options(
     program: str = "mypy",
     header: str = HEADER,
     mypyc: bool = False,
+    known_modules: Mapping[str, str] | None = None,
 ) -> tuple[list[BuildSource], Options]:
     """Parse command line arguments.
 
@@ -1641,7 +1643,9 @@ def process_options(
         targets = [BuildSource(None, None, "\n".join(special_opts.command))]
     else:
         try:
-            targets = create_source_list(special_opts.files, options, fscache)
+            targets = create_source_list(
+                special_opts.files, options, fscache, known_modules=known_modules
+            )
         # Variable named e2 instead of e to work around mypyc bug #620
         # which causes issues when using the same variable to catch
         # exceptions of different types.
@@ -1719,6 +1723,9 @@ def maybe_write_junit_xml(
     options: Options,
 ) -> None:
     if options.junit_xml:
+        if options.bazel:
+            # Elapsed time would make the output non-reproducible.
+            td = 0.0
         py_version = f"{options.python_version[0]}_{options.python_version[1]}"
         if options.junit_format == "global":
             util.write_junit_xml(

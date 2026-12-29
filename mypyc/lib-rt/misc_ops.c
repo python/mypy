@@ -64,13 +64,11 @@ PyObject *CPyIter_Send(PyObject *iter, PyObject *val, PyObject **stop_iter_value
 // Signals an error (2) if the an exception should be propagated.
 int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
 {
-    PyObject *exc_type = (PyObject *)Py_TYPE(CPy_ExcState()->exc_value);
-    PyObject *type, *value, *traceback;
     PyObject *_m;
     PyObject *res;
     *outp = NULL;
 
-    if (PyErr_GivenExceptionMatches(exc_type, PyExc_GeneratorExit)) {
+    if (CPy_ExceptionMatches(PyExc_GeneratorExit)) {
         _m = PyObject_GetAttr(iter, mypyc_interned_str.close_);
         if (_m) {
             res = PyObject_CallNoArgs(_m);
@@ -86,11 +84,11 @@ int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
     } else {
         _m = PyObject_GetAttr(iter, mypyc_interned_str.throw_);
         if (_m) {
-            _CPy_GetExcInfo(&type, &value, &traceback);
-            res = PyObject_CallFunctionObjArgs(_m, type, value, traceback, NULL);
-            Py_DECREF(type);
+            // The exception already carries its traceback. The three-argument
+            // form of throw() is deprecated since Python 3.12.
+            PyObject *value = CPy_GetExcValue();
+            res = PyObject_CallOneArg(_m, value);
             Py_DECREF(value);
-            Py_DECREF(traceback);
             Py_DECREF(_m);
             if (res) {
                 *outp = res;
@@ -122,15 +120,20 @@ PyObject *CPy_FetchStopIterationValue(void)
     return val;
 }
 
-static bool _CPy_IsSafeMetaClass(PyTypeObject *metaclass) {
+static int _CPy_IsSafeMetaClass(PyTypeObject *metaclass) {
     // mypyc classes can't work with metaclasses in
     // general. Through some various nasty hacks we *do*
     // manage to work with TypingMeta and its friends.
     if (metaclass == &PyType_Type)
         return true;
-    PyObject *module = PyObject_GetAttr((PyObject *)metaclass, mypyc_interned_str.__module__);
-    if (!module) {
-        PyErr_Clear();
+    PyObject *module;
+    int found = PyObject_GetOptionalAttr((PyObject *)metaclass,
+                                        mypyc_interned_str.__module__, &module);
+    if (found <= 0) {
+        return found;
+    }
+    if (!PyUnicode_Check(module)) {
+        Py_DECREF(module);
         return false;
     }
 
@@ -149,6 +152,15 @@ static bool _CPy_IsSafeMetaClass(PyTypeObject *metaclass) {
     }
     Py_DECREF(module);
     return matches;
+}
+
+// Resolve __mro_entries__ in base class expressions, returning an owned reference.
+PyObject *CPyType_ResolveBases(PyObject *bases) {
+    PyObject *resolved = update_bases(bases);
+    if (resolved == bases) {
+        Py_INCREF(resolved);
+    }
+    return resolved;
 }
 
 #if CPY_3_13_FEATURES
@@ -221,6 +233,8 @@ PyObject *CPyType_FromTemplate(PyObject *template,
 
     if (orig_bases) {
         bases = update_bases(orig_bases);
+        if (bases == NULL)
+            goto error;
         // update_bases doesn't increment the refcount if nothing changes,
         // so we do it to make sure we have distinct "references" to both
         if (bases == orig_bases)
@@ -233,7 +247,11 @@ PyObject *CPyType_FromTemplate(PyObject *template,
         if (!metaclass)
             goto error;
 
-        if (!_CPy_IsSafeMetaClass(metaclass)) {
+        int is_safe = _CPy_IsSafeMetaClass(metaclass);
+        if (is_safe < 0) {
+            goto error;
+        }
+        if (!is_safe) {
             PyErr_SetString(PyExc_TypeError, "mypyc classes can't have a metaclass");
             goto error;
         }
@@ -243,17 +261,6 @@ PyObject *CPyType_FromTemplate(PyObject *template,
     if (!name)
         goto error;
 
-    if (template_->tp_doc) {
-        // cpython expects tp_doc to be heap-allocated so convert it here to
-        // avoid segfaults on deallocation.
-        Py_ssize_t size = strlen(template_->tp_doc) + 1;
-        char *doc = (char *)PyMem_Malloc(size);
-        if (!doc)
-            goto error;
-        memcpy(doc, template_->tp_doc, size);
-        template_->tp_doc = doc;
-    }
-
     // Allocate the type and then copy the main stuff in.
     t = (PyHeapTypeObject*)PyType_GenericAlloc(&PyType_Type, 0);
     if (!t)
@@ -261,6 +268,21 @@ PyObject *CPyType_FromTemplate(PyObject *template,
     memcpy((char *)t + sizeof(PyVarObject),
            (char *)template_ + sizeof(PyVarObject),
            sizeof(PyTypeObject) - sizeof(PyVarObject));
+
+    t->ht_type.tp_doc = NULL;
+    // Unlike the tp_doc slots of most other object, a heap type's tp_doc
+    // must be heap allocated.
+    if (template_->tp_doc) {
+        // Silently truncate the docstring if it contains a null byte
+        size_t size = strlen(template_->tp_doc) + 1;
+        char *doc = (char *)PyMem_Malloc(size);
+        if (doc == NULL) {
+            PyErr_NoMemory();
+            goto error;
+        }
+        memcpy(doc, template_->tp_doc, size);
+        t->ht_type.tp_doc = doc;
+    }
 
     if (bases != orig_bases) {
         if (PyObject_SetAttr((PyObject *)t, mypyc_interned_str.__orig_bases__, orig_bases) < 0)
@@ -287,6 +309,19 @@ PyObject *CPyType_FromTemplate(PyObject *template,
 
     assert(t->ht_type.tp_base != NULL);
 
+    // Instances must be large enough to hold the fields of the base class, or the
+    // base class would write past the end of the object. PyType_Ready doesn't check
+    // this, so we do it here to catch unsupported builtin base classes. Traits are
+    // skipped, since they are never instantiated and may use sizeof(PyObject) as a
+    // placeholder size.
+    if (t->ht_type.tp_basicsize < t->ht_type.tp_base->tp_basicsize
+            && t->ht_type.tp_basicsize != sizeof(PyObject)) {
+        PyErr_Format(PyExc_TypeError,
+                     "mypyc: instance layout of '%s' is too small for base class '%s'",
+                     template_->tp_name, t->ht_type.tp_base->tp_name);
+        goto error;
+    }
+
     // XXX: This is a terrible hack to work around a cpython check on
     // the mro. It was needed for mypy.stats. I need to investigate
     // what is actually going on here.
@@ -306,8 +341,11 @@ PyObject *CPyType_FromTemplate(PyObject *template,
 
     // Reject anything that would give us a nontrivial __slots__,
     // because the layout will conflict
-    slots = PyObject_GetAttr((PyObject *)t, mypyc_interned_str.__slots__);
-    if (slots) {
+    int has_slots = PyObject_GetOptionalAttr((PyObject *)t, mypyc_interned_str.__slots__, &slots);
+    if (has_slots < 0) {
+        goto error;
+    }
+    if (has_slots) {
         // don't fail on an empty __slots__
         int is_true = PyObject_IsTrue(slots);
         Py_DECREF(slots);
@@ -315,29 +353,12 @@ PyObject *CPyType_FromTemplate(PyObject *template,
             PyErr_SetString(PyExc_TypeError, "mypyc classes can't have __slots__");
         if (is_true != 0)
             goto error;
-    } else {
-        PyErr_Clear();
     }
 
     if (PyObject_SetAttr((PyObject *)t, mypyc_interned_str.__module__, modname) < 0)
         goto error;
 
     Py_XDECREF(dummy_class);
-
-    // Unlike the tp_doc slots of most other object, a heap type's tp_doc
-    // must be heap allocated.
-    if (template_->tp_doc) {
-        // Silently truncate the docstring if it contains a null byte
-        Py_ssize_t size = strlen(template_->tp_doc) + 1;
-        char *tp_doc = (char *)PyMem_Malloc(size);
-        if (tp_doc == NULL) {
-            PyErr_NoMemory();
-            goto error;
-        }
-
-        memcpy(tp_doc, template_->tp_doc, size);
-        t->ht_type.tp_doc = tp_doc;
-    }
 
 #if PY_MINOR_VERSION == 11
     // This is a hack. Python 3.11 doesn't include good public APIs to work with managed
@@ -421,7 +442,8 @@ CPyDataclass_SleightOfHand(PyObject *dataclass_dec, PyObject *tp,
     PyObject *key;
     while (PyDict_Next(annotations, &pos, &key, NULL)) {
         // Check and delete key. Key may be absent from tp for InitVar variables.
-        if (PyObject_HasAttr(tp, key) == 1 && PyObject_DelAttr(tp, key) != 0) {
+        int has_attr = PyObject_HasAttrWithError(tp, key);
+        if (has_attr < 0 || (has_attr && PyObject_DelAttr(tp, key) != 0)) {
             goto fail;
         }
     }
@@ -448,10 +470,13 @@ CPyDataclass_SleightOfHand(PyObject *dataclass_dec, PyObject *tp,
             PyObject *value = NULL;
             int rv = PyObject_GetOptionalAttrString(res, *key_iter, &value);
             if (rv == 1) {
-                PyObject_SetAttrString(tp, *key_iter, value);
+                int status = PyObject_SetAttrString(tp, *key_iter, value);
                 Py_DECREF(value);
+                if (status < 0) {
+                    goto fail;
+                }
             } else if (rv == -1) {
-              goto fail;
+                goto fail;
             }
         }
     }
@@ -475,8 +500,15 @@ fail:
 PyObject *
 CPyPickle_SetState(PyObject *obj, PyObject *state)
 {
-    if (_CPy_UpdateObjFromDict(obj, state) != 0) {
-        return NULL;
+    // Set the attributes like object.__setattr__ does, without calling any __setattr__ of the
+    // class, since pickle and copy restore the state of a Python object by updating its
+    // __dict__ directly. The __setattr__ of a frozen dataclass always raises, for example.
+    Py_ssize_t pos = 0;
+    PyObject *key, *value;
+    while (PyDict_Next(state, &pos, &key, &value)) {
+        if (PyObject_GenericSetAttr(obj, key, value) != 0) {
+            return NULL;
+        }
     }
     Py_RETURN_NONE;
 }
@@ -579,7 +611,10 @@ PyObject *CPyTagged_Str(CPyTagged n) {
     if (CPyTagged_CheckShort(n)) {
         return CPyTagged_ShortToStr(CPyTagged_ShortAsSsize_t(n));
     } else {
-        return PyObject_Str(CPyTagged_AsObject(n));
+        PyObject *obj = CPyTagged_AsObject(n);
+        PyObject *str = PyObject_Str(obj);
+        Py_DECREF(obj);
+        return str;
     }
 }
 
@@ -595,7 +630,12 @@ PyObject *CPyTagged_AsciiBytes(CPyTagged n) {
     if (CPyTagged_CheckShort(n)) {
         return CPyTagged_ShortToAsciiBytes(CPyTagged_ShortAsSsize_t(n));
     }
-    PyObject *str = PyObject_Str(CPyTagged_AsObject(n));
+    PyObject *obj = CPyTagged_AsObject(n);
+    PyObject *str = PyObject_Str(obj);
+    Py_DECREF(obj);
+    if (str == NULL) {
+        return NULL;
+    }
     PyObject *bytes = PyUnicode_AsASCIIString(str);
     CPy_DECREF(str);
     return bytes;
@@ -766,8 +806,8 @@ int CPyStatics_Initialize(PyObject **statics,
             }
             for (int i = 0; i < num_items; i++) {
                 PyObject *item = statics[*frozensets++];
-                Py_INCREF(item);
                 if (PySet_Add(obj, item) == -1) {
+                    Py_DECREF(obj);
                     return -1;
                 }
             }
@@ -851,34 +891,40 @@ bool CPyImport_ImportMany(PyObject *modules, CPyModuleCache *statics[], PyObject
 static PyObject *CPyImport_ImportFrom(PyObject *module, PyObject *package_name,
                                       PyObject *import_name, PyObject *as_name) {
     // check if the imported module has an attribute by that name
-    PyObject *x = PyObject_GetAttr(module, import_name);
-    if (x == NULL) {
+    PyObject *x;
+    int found = PyObject_GetOptionalAttr(module, import_name, &x);
+    if (found < 0) {
+        return NULL;
+    }
+    if (!found) {
         // Attribute lookup failed. The name may still be a submodule that's
         // been imported already; look it up directly in sys.modules.
         PyObject *fullmodname = PyUnicode_FromFormat("%U.%U", package_name, import_name);
         if (fullmodname == NULL) {
-            goto fail;
+            return NULL;
         }
-        PyErr_Clear();
         x = PyImport_GetModule(fullmodname);
         Py_DECREF(fullmodname);
         if (x == NULL) {
-            goto fail;
+            if (PyErr_Occurred()) {
+                return NULL;
+            }
+            PyObject *package_path = PyModule_GetFilenameObject(module);
+            if (package_path == NULL) {
+                PyErr_Clear();
+            }
+            PyObject *path_for_msg = package_path != NULL ? package_path : Py_None;
+            PyObject *errmsg = PyUnicode_FromFormat("cannot import name %R from %R (%S)",
+                                                    import_name, package_name, path_for_msg);
+            if (errmsg != NULL) {
+                PyErr_SetImportError(errmsg, package_name, package_path);
+            }
+            Py_XDECREF(package_path);
+            Py_XDECREF(errmsg);
+            return NULL;
         }
     }
     return x;
-
-fail:
-    PyErr_Clear();
-    PyObject *package_path = PyModule_GetFilenameObject(module);
-    PyObject *path_for_msg = package_path != NULL ? package_path : Py_None;
-    PyObject *errmsg = PyUnicode_FromFormat("cannot import name %R from %R (%S)",
-                                            import_name, package_name, path_for_msg);
-    // NULL checks for errmsg and package_name done by PyErr_SetImportError.
-    PyErr_SetImportError(errmsg, package_name, package_path);
-    Py_XDECREF(package_path);
-    Py_XDECREF(errmsg);
-    return NULL;
 }
 
 PyObject *CPyImport_ImportFromMany(PyObject *mod_id, PyObject *names, PyObject *as_names,
@@ -906,65 +952,24 @@ PyObject *CPyImport_ImportFromMany(PyObject *mod_id, PyObject *names, PyObject *
     return mod;
 }
 
-// Import attributes from an already-imported native module and store them
+// Import attributes from an already-imported native module object and store them
 // in the globals dict.  Returns the module on success, NULL on error.
-PyObject *CPyImport_GetNativeAttrs(PyObject *mod_id, PyObject *names,
+PyObject *CPyImport_GetNativeAttrs(PyObject *mod, PyObject *names,
                                    PyObject *as_names, PyObject *globals) {
-    PyObject *mod = PyImport_GetModule(mod_id);
-    if (mod == NULL) {
-        if (!PyErr_Occurred()) {
-            PyErr_Format(PyExc_ImportError, "module '%U' is not in sys.modules", mod_id);
-        }
-        return NULL;
-    }
     for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(names); i++) {
         PyObject *name = PyTuple_GET_ITEM(names, i);
         PyObject *as_name = PyTuple_GET_ITEM(as_names, i);
         PyObject *obj = PyObject_GetAttr(mod, name);
         if (obj == NULL) {
-            Py_DECREF(mod);
             return NULL;
         }
         int ret = CPyDict_SetItem(globals, as_name, obj);
         Py_DECREF(obj);
         if (ret < 0) {
-            Py_DECREF(mod);
             return NULL;
         }
     }
-    return mod;
-}
-
-// From CPython
-static PyObject *
-CPy_BinopTypeError(PyObject *left, PyObject *right, const char *op) {
-    PyErr_Format(PyExc_TypeError,
-                 "unsupported operand type(s) for %.100s: "
-                 "'%.100s' and '%.100s'",
-                 op,
-                 Py_TYPE(left)->tp_name,
-                 Py_TYPE(right)->tp_name);
-    return NULL;
-}
-
-PyObject *
-CPy_CallReverseOpMethod(PyObject *left,
-                        PyObject *right,
-                        const char *op,
-                        PyObject *method) {
-    // Look up reverse method
-    PyObject *m = PyObject_GetAttr(right, method);
-    if (m == NULL) {
-        // If reverse method not defined, generate TypeError instead AttributeError
-        if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            CPy_BinopTypeError(left, right, op);
-        }
-        return NULL;
-    }
-    // Call reverse method
-    PyObject *result = PyObject_CallOneArg(m, left);
-    Py_DECREF(m);
-    return result;
+    return Py_NewRef(mod);
 }
 
 PyObject *CPySingledispatch_RegisterFunction(PyObject *singledispatch_func,
@@ -975,8 +980,9 @@ PyObject *CPySingledispatch_RegisterFunction(PyObject *singledispatch_func,
     PyObject *typing = NULL;
     PyObject *get_type_hints = NULL;
     PyObject *type_hints = NULL;
+    PyObject *result = NULL;
 
-    if (registry == NULL) goto fail;
+    if (registry == NULL) goto done;
     if (func == NULL) {
         // one argument case
         if (PyType_Check(cls)) {
@@ -984,8 +990,9 @@ PyObject *CPySingledispatch_RegisterFunction(PyObject *singledispatch_func,
             // bind cls to the first argument so that register gets called again with both the
             // class and the function
             register_func = PyObject_GetAttr(singledispatch_func, mypyc_interned_str.register_);
-            if (register_func == NULL) goto fail;
-            return PyMethod_New(register_func, cls);
+            if (register_func == NULL) goto done;
+            result = PyMethod_New(register_func, cls);
+            goto done;
         }
         // passed a function
         PyObject *annotations = PyFunction_GetAnnotations(cls);
@@ -996,50 +1003,114 @@ PyObject *CPySingledispatch_RegisterFunction(PyObject *singledispatch_func,
 
         if (annotations == NULL) {
             PyErr_Format(PyExc_TypeError, invalid_first_arg_msg, cls);
-            goto fail;
+            goto done;
         }
-
-        Py_INCREF(annotations);
 
         func = cls;
         typing = PyImport_ImportModule("typing");
-        if (typing == NULL) goto fail;
+        if (typing == NULL) goto done;
         get_type_hints = PyObject_GetAttr(typing, mypyc_interned_str.get_type_hints);
 
+        if (get_type_hints == NULL) goto done;
         type_hints = PyObject_CallOneArg(get_type_hints, func);
+        if (type_hints == NULL) goto done;
         PyObject *argname;
         Py_ssize_t pos = 0;
         if (!PyDict_Next(type_hints, &pos, &argname, &cls)) {
             // the functools implementation raises the same type error if annotations is an empty dict
             PyErr_Format(PyExc_TypeError, invalid_first_arg_msg, cls);
-            goto fail;
+            goto done;
         }
         if (!PyType_Check(cls)) {
             const char *invalid_annotation_msg = "Invalid annotation for %R. %R is not a class.";
             PyErr_Format(PyExc_TypeError, invalid_annotation_msg, argname, cls);
-            goto fail;
+            goto done;
         }
     }
     if (PyDict_SetItem(registry, cls, func) == -1) {
-        goto fail;
+        goto done;
     }
 
     // clear the cache so we consider the newly added function when dispatching
     PyObject *dispatch_cache = PyObject_GetAttr(singledispatch_func, mypyc_interned_str.dispatch_cache);
-    if (dispatch_cache == NULL) goto fail;
+    if (dispatch_cache == NULL) goto done;
     PyDict_Clear(dispatch_cache);
+    Py_DECREF(dispatch_cache);
 
-    Py_INCREF(func);
-    return func;
+    result = Py_NewRef(func);
 
-fail:
+done:
     Py_XDECREF(registry);
     Py_XDECREF(register_func);
     Py_XDECREF(typing);
     Py_XDECREF(get_type_hints);
     Py_XDECREF(type_hints);
-    return NULL;
+    return result;
 
+}
+
+#ifdef Py_GIL_DISABLED
+// The '__weakref__' descriptor of a class defined in Python, which wraps CPython's
+// own getter (subtype_getweakref in typeobject.c). Created on first use.
+static PyObject *CPy_SubtypeWeakrefDescr = NULL;
+
+static PyGetSetDef *CPy_GetSubtypeWeakrefGetSet(void) {
+    PyObject *descr = _Py_atomic_load_ptr_acquire(&CPy_SubtypeWeakrefDescr);
+    if (descr == NULL) {
+        // Don't hold a lock here, since creating the class can run arbitrary code
+        // (through the GC) that may reenter this function.
+        PyObject *cls = PyObject_CallFunction(
+            (PyObject *)&PyType_Type, "s(){}", "_CPyWeakrefGetter");
+        if (cls == NULL) {
+            return NULL;
+        }
+        descr = PyObject_GetAttrString(cls, "__weakref__");
+        Py_DECREF(cls);  // The descriptor keeps the class alive
+        if (descr == NULL) {
+            return NULL;
+        }
+        if (!Py_IS_TYPE(descr, &PyGetSetDescr_Type)) {
+            Py_DECREF(descr);
+            PyErr_SetString(PyExc_SystemError, "unexpected __weakref__ descriptor type");
+            return NULL;
+        }
+        PyObject *expected = NULL;
+        if (!_Py_atomic_compare_exchange_ptr(&CPy_SubtypeWeakrefDescr, &expected, descr)) {
+            // Another thread got there first
+            Py_DECREF(descr);
+            descr = expected;
+        }
+    }
+    return ((PyGetSetDescrObject *)descr)->d_getset;
+}
+#endif
+
+// Implementation of the '__weakref__' getter of native classes that support weak
+// references. Adapted from subtype_getweakref in CPython's typeobject.c.
+PyObject *CPy_GetWeakrefs(PyObject *obj, void *closure)
+{
+    Py_ssize_t offset = Py_TYPE(obj)->tp_weaklistoffset;
+    if (offset == 0) {
+        PyErr_SetString(PyExc_AttributeError, "This object has no __weakref__");
+        return NULL;
+    }
+#ifdef Py_GIL_DISABLED
+    // Another thread may remove the head of the weak reference list and free it at
+    // any time, so the list may only be read while holding CPython's internal weak
+    // reference lock. Only CPython's own getter can take the lock, so use it. It
+    // works for any type, since it only uses tp_weaklistoffset.
+    PyGetSetDef *getset = CPy_GetSubtypeWeakrefGetSet();
+    if (getset == NULL) {
+        return NULL;
+    }
+    return getset->get(obj, getset->closure);
+#else
+    PyObject **weaklistptr = (PyObject **)((char *)obj + offset);
+    if (*weaklistptr == NULL) {
+        return Py_NewRef(Py_None);
+    }
+    return Py_NewRef(*weaklistptr);
+#endif
 }
 
 // Adapted from ceval.c GET_AITER
@@ -1057,7 +1128,6 @@ PyObject *CPy_GetAIter(PyObject *obj)
                      "'async for' requires an object with "
                      "__aiter__ method, got %.100s",
                      type->tp_name);
-        Py_DECREF(obj);
         return NULL;
     }
 
@@ -1228,6 +1298,10 @@ static int CPyImport_InitSpecClasses(void) {
         return -1;
     }
     CPyImport_ModuleSpecClass = PyObject_GetAttrString(machinery, "ModuleSpec");
+    if (CPyImport_ModuleSpecClass == NULL) {
+        Py_DECREF(machinery);
+        return -1;
+    }
     CPyImport_ExtFileLoaderClass = PyObject_GetAttrString(machinery, "ExtensionFileLoader");
     Py_DECREF(machinery);
     if (CPyImport_ModuleSpecClass == NULL || CPyImport_ExtFileLoaderClass == NULL) {
@@ -1249,6 +1323,18 @@ static int CPyImport_InitSpecClasses(void) {
     return 0;
 }
 
+// Look up an attribute directly from the module dict. Unlike
+// PyObject_GetOptionalAttrString, this doesn't call a module-level __getattr__,
+// which isn't safe to call before the module has been initialized.
+static int CPyImport_GetModuleDictItem(PyObject *modobj, const char *name, PyObject **result) {
+    PyObject *dict = PyModule_GetDict(modobj);  // Borrowed
+    if (dict == NULL) {
+        *result = NULL;
+        return -1;
+    }
+    return PyDict_GetItemStringRef(dict, name, result);
+}
+
 // Set __package__ before executing the module body so it is available
 // during module initialization. For a package, __package__ is the module
 // name itself. For a non-package submodule "a.b.c", it is "a.b". For a
@@ -1256,7 +1342,7 @@ static int CPyImport_InitSpecClasses(void) {
 static int CPyImport_SetModulePackage(PyObject *modobj, PyObject *module_name,
                                       Py_ssize_t is_package) {
     PyObject *pkg = NULL;
-    int rc = PyObject_GetOptionalAttrString(modobj, "__package__", &pkg);
+    int rc = CPyImport_GetModuleDictItem(modobj, "__package__", &pkg);
     if (rc < 0) {
         return -1;
     }
@@ -1296,7 +1382,7 @@ static int CPyImport_SetModuleFile(PyObject *modobj, PyObject *module_name,
                                     PyObject *shared_lib_file, PyObject *ext_suffix,
                                     Py_ssize_t is_package) {
     PyObject *file = NULL;
-    int rc = PyObject_GetOptionalAttrString(modobj, "__file__", &file);
+    int rc = CPyImport_GetModuleDictItem(modobj, "__file__", &file);
     if (rc < 0) {
         return -1;
     }
@@ -1361,6 +1447,11 @@ static int CPyImport_SetModuleFile(PyObject *modobj, PyObject *module_name,
         // Compare shared_lib_file basename against "<last_segment>__mypyc<ext>".
         PyObject *expected_basename = PyUnicode_FromFormat(
             "%U__mypyc%U", last_segment, ext_suffix);
+        if (expected_basename == NULL) {
+            Py_DECREF(last_segment);
+            Py_DECREF(module_path);
+            return -1;
+        }
         PyObject *actual_basename;
         if (sep >= 0) {
             actual_basename = PyUnicode_Substring(shared_lib_file, sep + 1, sf_len);
@@ -1368,13 +1459,21 @@ static int CPyImport_SetModuleFile(PyObject *modobj, PyObject *module_name,
             actual_basename = shared_lib_file;
             Py_INCREF(actual_basename);
         }
-        int is_per_module_lib = 0;
-        if (expected_basename != NULL && actual_basename != NULL) {
-            is_per_module_lib =
-                (PyUnicode_Compare(expected_basename, actual_basename) == 0);
+        if (actual_basename == NULL) {
+            Py_DECREF(expected_basename);
+            Py_DECREF(last_segment);
+            Py_DECREF(module_path);
+            return -1;
         }
-        Py_XDECREF(expected_basename);
-        Py_XDECREF(actual_basename);
+        int comparison = PyUnicode_Compare(expected_basename, actual_basename);
+        Py_DECREF(expected_basename);
+        Py_DECREF(actual_basename);
+        if (comparison == -1 && PyErr_Occurred()) {
+            Py_DECREF(last_segment);
+            Py_DECREF(module_path);
+            return -1;
+        }
+        int is_per_module_lib = comparison == 0;
 
         // For packages, __file__ should point to __init__<ext>,
         // e.g. "a/b/__init__.cpython-312-x86_64-linux-gnu.so".
@@ -1421,7 +1520,7 @@ static int CPyImport_SetModuleFile(PyObject *modobj, PyObject *module_name,
 // Returns 0 on success, -1 on error.
 static int CPyImport_SetModulePath(PyObject *modobj) {
     PyObject *existing_path = NULL;
-    int rc = PyObject_GetOptionalAttrString(modobj, "__path__", &existing_path);
+    int rc = CPyImport_GetModuleDictItem(modobj, "__path__", &existing_path);
     if (rc < 0) {
         return -1;
     }
@@ -1430,7 +1529,7 @@ static int CPyImport_SetModulePath(PyObject *modobj) {
         return 0;
     }
     PyObject *file = NULL;
-    rc = PyObject_GetOptionalAttrString(modobj, "__file__", &file);
+    rc = CPyImport_GetModuleDictItem(modobj, "__file__", &file);
     if (rc <= 0) {
         return rc;
     }
@@ -1460,7 +1559,7 @@ static int CPyImport_SetModulePath(PyObject *modobj) {
 static int CPyImport_SetModuleSpec(PyObject *modobj, PyObject *module_name,
                                     Py_ssize_t is_package) {
     PyObject *spec = NULL;
-    int rc = PyObject_GetOptionalAttrString(modobj, "__spec__", &spec);
+    int rc = CPyImport_GetModuleDictItem(modobj, "__spec__", &spec);
     if (rc < 0) {
         return -1;
     }
@@ -1474,7 +1573,7 @@ static int CPyImport_SetModuleSpec(PyObject *modobj, PyObject *module_name,
         return -1;
     }
     PyObject *file = NULL;
-    if (PyObject_GetOptionalAttrString(modobj, "__file__", &file) < 0) {
+    if (CPyImport_GetModuleDictItem(modobj, "__file__", &file) < 0) {
         return -1;
     }
     if (file == NULL) {
@@ -1504,7 +1603,7 @@ static int CPyImport_SetModuleSpec(PyObject *modobj, PyObject *module_name,
     if (is_package) {
         // Set submodule_search_locations from __path__
         PyObject *path = NULL;
-        if (PyObject_GetOptionalAttrString(modobj, "__path__", &path) < 0) {
+        if (CPyImport_GetModuleDictItem(modobj, "__path__", &path) < 0) {
             Py_DECREF(spec);
             Py_DECREF(loader);
             return -1;
@@ -1667,6 +1766,18 @@ static int CPyImport_ReleaseLockPreservingException(PyObject *module_lock) {
     return result;
 }
 
+static void CPyImport_SetModuleReplacedError(PyObject *module_name) {
+    PyErr_Format(PyExc_ImportError,
+                 "native module '%U' in sys.modules was replaced after initialization",
+                 module_name);
+}
+
+static void CPyImport_SetModuleMissingError(PyObject *module_name) {
+    PyErr_Format(PyExc_ImportError,
+                 "initialized native module '%U' is missing from sys.modules",
+                 module_name);
+}
+
 // Execute a module once; caller holds the module lock.
 int CPyImport_Exec(PyObject *module, int (*exec_fn)(PyObject *), CPyImportState *state,
                    CPyModuleCache *module_cache) {
@@ -1721,14 +1832,26 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
     // We then check sys.modules to determine whether the module body
     // has already been executed (or is being executed in a circular import).
     PyObject *module_lock;
-    int lock_result = CPyImport_AcquireLock(lock_api, module_name, &module_lock);
-    if (lock_result == CPY_LOCK_DEADLOCK) {
+    int lock_result;
+    bool retried_after_execution = false;
+    while ((lock_result = CPyImport_AcquireLock(lock_api, module_name, &module_lock)) ==
+           CPY_LOCK_DEADLOCK) {
         PyObject *partial = PyDict_GetItemWithError(PyImport_GetModuleDict(), module_name);
         if (partial != NULL &&
                 (*module_static == NULL || partial == (PyObject *)*module_static)) {
             CPyImport_ReplaceModuleCacheUnverified(module_cache, partial);
             Py_INCREF(partial);
             return partial;
+        }
+        // Multiple threads can detect the same cycle concurrently on a
+        // free-threaded build. If the target body has finished but the module
+        // is temporarily absent during importlib's pop/reinsert, retry once to
+        // wait for finalization. If it's still missing quit and report an error
+        // to not spin infinitely.
+        if (partial == NULL && !PyErr_Occurred() && CPyImport_IsExecuted(state) &&
+                !retried_after_execution) {
+            retried_after_execution = true;
+            continue;
         }
         if (!PyErr_Occurred()) {
             PyErr_Format(PyExc_ImportError,
@@ -1779,9 +1902,7 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
                 }
                 return existing;
             }
-            PyErr_Format(PyExc_ImportError,
-                         "native module '%U' in sys.modules was replaced after initialization",
-                         module_name);
+            CPyImport_SetModuleReplacedError(module_name);
             CPyImport_ReleaseLockPreservingException(module_lock);
             return NULL;
         }
@@ -1793,9 +1914,7 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
 
     if (CPyImport_IsInitialized(state) ||
             CPyImport_GetModuleCache(module_cache) == (PyObject *)*module_static) {
-        PyErr_Format(PyExc_ImportError,
-                     "initialized native module '%U' is missing from sys.modules",
-                     module_name);
+        CPyImport_SetModuleMissingError(module_name);
         CPyImport_ReleaseLockPreservingException(module_lock);
         return NULL;
     }
@@ -1828,6 +1947,20 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
 
     // Now execute the module body, with __file__ and __package__ already set.
     if (exec_fn(modobj) != 0) {
+        goto fail;
+    }
+
+    // Direct imports bypass importlib's final sys.modules lookup. Reject changes
+    // to the entry instead of returning an object different from future imports.
+    PyObject *current = PyDict_GetItemWithError(module_dict, module_name);
+    if (current == NULL) {
+        if (!PyErr_Occurred()) {
+            CPyImport_SetModuleMissingError(module_name);
+        }
+        goto fail;
+    }
+    if (current != modobj) {
+        CPyImport_SetModuleReplacedError(module_name);
         goto fail;
     }
 

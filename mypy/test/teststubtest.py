@@ -9,7 +9,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,7 @@ from mypy.test.data import root_dir
 
 
 @contextlib.contextmanager
-def use_tmp_dir(mod_name: str) -> Iterator[str]:
+def use_tmp_dir(mod_name: str) -> Generator[str]:
     current = os.getcwd()
     current_syspath = sys.path.copy()
     with tempfile.TemporaryDirectory() as tmp:
@@ -122,6 +122,11 @@ class dict(Mapping[KT, VT]): ...
 class frozenset(Generic[T]): ...
 
 class function: pass
+
+class sentinel:
+    __name__: str
+    __module__: str
+    def __new__(cls, name: str, /, *, repr: str | None = None) -> sentinel: ...
 
 class int: ...
 class float: ...
@@ -682,6 +687,33 @@ class StubtestUnit(unittest.TestCase):
             """,
             error=None,
         )
+        # The first parameter of a classmethod can be called anything, see #16583
+        yield Case(
+            stub="""
+            class GoodOddClsName:
+                @classmethod
+                def f(GoodOddClsName, number: int) -> None: ...
+            """,
+            runtime="""
+            class GoodOddClsName:
+                @classmethod
+                def f(GoodOddClsName, number): pass
+            """,
+            error=None,
+        )
+        yield Case(
+            stub="""
+            class GoodStarArgsCls:
+                @classmethod
+                def f(*args: int) -> None: ...
+            """,
+            runtime="""
+            class GoodStarArgsCls:
+                @classmethod
+                def f(*args): pass
+            """,
+            error=None,
+        )
 
     @collect_cases
     def test_arg_mismatch(self) -> Iterator[Case]:
@@ -803,6 +835,28 @@ class StubtestUnit(unittest.TestCase):
             def f4(*, a=0): pass
             """,
             error="f3",
+        )
+        yield Case(
+            stub="""
+            from typing import overload
+
+            @overload
+            def f5(x: int, **kwargs: Unpack[_Args]) -> None: ...
+            @overload
+            def f5(x: str, **kwargs: Unpack[_Args]) -> None: ...
+            """,
+            runtime="def f5(x, *, a, b): pass",
+            error=None,
+        )
+        yield Case(
+            stub="""
+            @overload
+            def f6(x: int, **kwargs: Unpack[_Args]) -> None: ...
+            @overload
+            def f6(x: str, **kwargs: Unpack[_Args]) -> None: ...
+            """,
+            runtime="def f6(x, *, a, c): pass",
+            error="f6",
         )
 
     @collect_cases
@@ -1490,6 +1544,72 @@ class StubtestUnit(unittest.TestCase):
             """,
             error=None,
         )
+        # `Literal` with several values is a union of literal types to mypy, but not at runtime
+        yield Case(
+            stub="""
+            from typing import Literal
+            LitMulti = Literal["a", "b"]
+            LitUnion = Literal["a"] | Literal["b"]
+            LitOptional = Literal["a", "b"] | None
+            """,
+            runtime="""
+            from typing import Literal
+            LitMulti = Literal["a", "b"]
+            LitUnion = Literal["a", "b"]
+            LitOptional = Literal["a", "b"] | None
+            """,
+            error=None,
+        )
+        yield Case(
+            stub='LitNotLiteral = Literal["a", "b"]',
+            runtime="LitNotLiteral = int",
+            error="LitNotLiteral",
+        )
+        yield Case(
+            stub='LitMixed = Literal["a"] | int',
+            runtime='LitMixed = Literal["a"]',
+            error="LitMixed",
+        )
+        if sys.version_info >= (3, 12):
+            # PEP 695 `type` statements are checked against their `__value__`
+            yield Case(
+                stub="""
+                PepUnion = int | str
+                PepLiteral = Literal["a", "b"]
+                PepInt = int
+                PepList = list[int]
+                PepTuple = Tuple[int, str]
+                PepCallable = Callable[[], int]
+                """,
+                runtime="""
+                type PepUnion = int | str
+                type PepLiteral = Literal["a", "b"]
+                type PepInt = int
+                type PepList = list[int]
+                type PepTuple = tuple[int, str]
+                type PepCallable = Callable[[], int]
+                """,
+                error=None,
+            )
+            yield Case(
+                stub="PepNotUnion = int | str",
+                runtime="type PepNotUnion = int",
+                error="PepNotUnion",
+            )
+            yield Case(
+                stub="PepNotTuple = Tuple[int, str]",
+                runtime="type PepNotTuple = int",
+                error="PepNotTuple",
+            )
+            yield Case(
+                stub="type PepInStub = int | str", runtime="type PepInStub = int | str", error=None
+            )
+            # `__value__` is evaluated lazily and may not resolve at runtime
+            yield Case(
+                stub="PepUnresolvable = int",
+                runtime="type PepUnresolvable = DoesNotExist",
+                error=None,
+            )
 
     @collect_cases
     def test_enum(self) -> Iterator[Case]:
@@ -3070,6 +3190,58 @@ assert annotations
 
             class ArgumentParser:
                 def __init__(self, formatter_class=HelpFormatter): ...
+            """,
+            error=None,
+        )
+
+    @collect_cases
+    def test_object_marker(self) -> Iterator[Case]:
+        yield Case(
+            stub="""
+            def f(x: int = ...) -> None: ...
+            """,
+            runtime="""
+            _MISSING = object()
+
+
+            def f(x=_MISSING):
+                pass
+            """,
+            error=None,
+        )
+
+    @collect_cases
+    def test_sentinel_object_like_marker(self) -> Iterator[Case]:
+        yield Case(
+            stub="""
+            def f(x: int = ...) -> None: ...
+            """,
+            runtime="""
+            from typing_extensions import sentinel
+
+            _MISSING = sentinel("_MISSING")
+
+
+            def f(x=_MISSING):
+                pass
+            """,
+            error=None,
+        )
+
+    @collect_cases
+    def test_legacy_sentinel_object_like_marker(self) -> Iterator[Case]:
+        yield Case(
+            stub="""
+            def f(x: int = ...) -> None: ...
+            """,
+            runtime="""
+            from typing_extensions import Sentinel
+
+            _MISSING = Sentinel("_MISSING")
+
+
+            def f(x=_MISSING):
+                pass
             """,
             error=None,
         )

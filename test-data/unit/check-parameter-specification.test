@@ -2800,3 +2800,51 @@ def takes_paramspec(f: Callable[P, object]) -> bool:
 def run(callback: Callable[[Concatenate[int, ...]], None]) -> None:  # E: Concatenate is only valid as the first argument to Callable
     takes_paramspec(callback)
 [builtins fixtures/paramspec.pyi]
+
+[case testParamSpecApplyResultsFromUnionWithAnyNoCrash]
+from typing import Any, Callable, Generic, Union
+from typing_extensions import ParamSpec
+
+P = ParamSpec("P")
+class C(Generic[P]): ...
+
+def foo(c: Callable[P, None]) -> C[P]: ...
+
+x: Union[Any, C[[Any, Any]]]
+
+def test(x: int) -> None: ...
+
+x = foo(test)
+reveal_type(x)  # N: Revealed type is "__main__.C[Any] | __main__.C[[Any, Any]]"
+[builtins fixtures/paramspec.pyi]
+
+[case testTwoSidedInferenceWithParamSpec]
+from typing import Callable, Generic, TypeVar
+from typing_extensions import ParamSpec
+
+P = ParamSpec("P")
+T = TypeVar("T")
+class C(Generic[P, T]): ...
+
+def thing(func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> C[P, T]: ...
+
+def test(x: int = 0) -> None: ...
+f: C[[], None] = thing(test)
+[builtins fixtures/paramspec.pyi]
+
+[case testTwoSidedInferenceWithParamSpecGeneric]
+from typing import Callable, Generic, TypeVar, Union
+from typing_extensions import ParamSpec
+
+P = ParamSpec("P")
+T = TypeVar("T")
+I = TypeVar("I", bound=Union[int, str])
+
+class C(Generic[T]): ...
+
+def apply(func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T: ...
+
+def test(x: C[I]) -> list[int]: ...
+ci: C[int]
+f: list[int] = apply(test, ci)
+[builtins fixtures/paramspec.pyi]

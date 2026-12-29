@@ -168,6 +168,23 @@ static inline size_t CPy_FindAttrOffset(PyTypeObject *trait, CPyVTableItem *vtab
 #define CPY_GET_METHOD_TRAIT(obj, trait, vtable_index, object_type, method_type) \
     ((method_type)(CPy_FindTraitVtable(trait, ((object_type *)obj)->vtable)[vtable_index]))
 
+// Clear the weak reference list of an object being deallocated, when the
+// weakreflist field is at a statically known location. Must be called from
+// tp_dealloc after PyObject_GC_UnTrack() and after running the finalizer.
+static inline void CPy_ClearWeakrefs(PyObject *obj, PyObject **weakreflist) {
+#ifdef Py_GIL_DISABLED
+    // The list can't be inspected without holding the per-object weakref lock,
+    // and PyObject_ClearWeakRefs() has its own fast path for an empty list.
+    (void)weakreflist;
+    PyObject_ClearWeakRefs(obj);
+#else
+    if (*weakreflist != NULL)
+        PyObject_ClearWeakRefs(obj);
+#endif
+}
+
+PyObject *CPy_GetWeakrefs(PyObject *obj, void *closure);
+
 
 // Int operations
 
@@ -175,9 +192,12 @@ static inline size_t CPy_FindAttrOffset(PyTypeObject *trait, CPyVTableItem *vtab
 CPyTagged CPyTagged_FromSsize_t(Py_ssize_t value);
 CPyTagged CPyTagged_FromVoidPtr(void *ptr);
 CPyTagged CPyTagged_FromInt64(int64_t value);
+CPyTagged CPyTagged_FromUInt64(uint64_t value);
+CPyTagged CPyTagged_FromUInt32(uint32_t value);
 PyObject *CPyTagged_AsObject(CPyTagged x);
 PyObject *CPyTagged_StealAsObject(CPyTagged x);
 Py_ssize_t CPyTagged_AsSsize_t(CPyTagged x);
+void CPy_LargeIndexError(CPyTagged index, const char *msg);
 void CPyTagged_IncRef(CPyTagged x);
 void CPyTagged_DecRef(CPyTagged x);
 void CPyTagged_XDecRef(CPyTagged x);
@@ -185,6 +205,7 @@ void CPyTagged_XDecRef(CPyTagged x);
 bool CPyTagged_IsEq_(CPyTagged left, CPyTagged right);
 bool CPyTagged_IsLt_(CPyTagged left, CPyTagged right);
 CPyTagged CPyTagged_Negate_(CPyTagged num);
+CPyTagged CPyTagged_Absolute_(CPyTagged num);
 CPyTagged CPyTagged_Invert_(CPyTagged num);
 CPyTagged CPyTagged_Add_(CPyTagged left, CPyTagged right);
 CPyTagged CPyTagged_Subtract_(CPyTagged left, CPyTagged right);
@@ -195,6 +216,7 @@ CPyTagged CPyTagged_BitwiseLongOp_(CPyTagged a, CPyTagged b, char op);
 CPyTagged CPyTagged_Rshift_(CPyTagged left, CPyTagged right);
 CPyTagged CPyTagged_Lshift_(CPyTagged left, CPyTagged right);
 CPyTagged CPyTagged_BitLength(CPyTagged self);
+CPyTagged CPyTagged_GetPartSlow(PyObject *o, PyObject *name);
 PyObject *CPyTagged_ToBytes(CPyTagged self, Py_ssize_t length, PyObject *byteorder, int signed_flag);
 PyObject *CPyTagged_ToBigEndianBytes(CPyTagged self, Py_ssize_t length, int signed_flag);
 PyObject *CPyTagged_ToLittleEndianBytes(CPyTagged self, Py_ssize_t length, int signed_flag);
@@ -206,16 +228,28 @@ PyObject *CPyLong_FromStrWithBase(PyObject *o, CPyTagged base);
 PyObject *CPyLong_FromStr(PyObject *o);
 PyObject *CPyBool_Str(bool b);
 int64_t CPyLong_AsInt64_(PyObject *o);
+int64_t CPyLong_AsIndex(PyObject *o);
 int64_t CPyInt64_Divide(int64_t x, int64_t y);
 int64_t CPyInt64_Remainder(int64_t x, int64_t y);
+void CPyInt64_Overflow(void);
 int32_t CPyLong_AsInt32_(PyObject *o);
 int32_t CPyInt32_Divide(int32_t x, int32_t y);
 int32_t CPyInt32_Remainder(int32_t x, int32_t y);
 void CPyInt32_Overflow(void);
+int8_t CPyLong_AsInt8_(PyObject *o);
+int8_t CPyInt8_Divide(int8_t x, int8_t y);
+int8_t CPyInt8_Remainder(int8_t x, int8_t y);
+void CPyInt8_Overflow(void);
 int16_t CPyLong_AsInt16_(PyObject *o);
 int16_t CPyInt16_Divide(int16_t x, int16_t y);
 int16_t CPyInt16_Remainder(int16_t x, int16_t y);
 void CPyInt16_Overflow(void);
+uint64_t CPyLong_AsUInt64_(PyObject *o);
+void CPyUInt64_Overflow(void);
+uint32_t CPyLong_AsUInt32_(PyObject *o);
+void CPyUInt32_Overflow(void);
+uint16_t CPyLong_AsUInt16_(PyObject *o);
+void CPyUInt16_Overflow(void);
 uint8_t CPyLong_AsUInt8_(PyObject *o);
 void CPyUInt8_Overflow(void);
 double CPyTagged_TrueDivide(CPyTagged x, CPyTagged y);
@@ -455,6 +489,112 @@ static inline int16_t CPyLong_AsInt16(PyObject *o) {
     return CPyLong_AsInt16_(o);
 }
 
+static inline int8_t CPyLong_AsInt8(PyObject *o) {
+    if (likely(PyLong_Check(o))) {
+    #if CPY_3_12_FEATURES
+        PyLongObject *lobj = (PyLongObject *)o;
+        size_t tag = CPY_LONG_TAG(lobj);
+        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
+            digit x = CPY_LONG_DIGIT(lobj, 0);
+            if (x < 0x80)
+                return x;
+        } else if (likely(tag == CPY_SIGN_ZERO)) {
+            return 0;
+        }
+    #else
+        PyLongObject *lobj = (PyLongObject *)o;
+        Py_ssize_t size = lobj->ob_base.ob_size;
+        if (likely(size == 1)) {
+            digit x = lobj->ob_digit[0];
+            if (x < 0x80)
+                return x;
+        } else if (likely(size == 0)) {
+            return 0;
+        }
+    #endif
+    }
+    return CPyLong_AsInt8_(o);
+}
+
+static inline uint32_t CPyLong_AsUInt32(PyObject *o) {
+    if (likely(PyLong_Check(o))) {
+    #if CPY_3_12_FEATURES
+        PyLongObject *lobj = (PyLongObject *)o;
+        size_t tag = CPY_LONG_TAG(lobj);
+        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
+            // Fast path
+            return CPY_LONG_DIGIT(lobj, 0);
+        } else if (likely(tag == CPY_SIGN_ZERO)) {
+            return 0;
+        }
+    #else
+        PyLongObject *lobj = (PyLongObject *)o;
+        Py_ssize_t size = lobj->ob_base.ob_size;
+        if (likely(size == 1)) {
+            // Fast path
+            return CPY_LONG_DIGIT(lobj, 0);
+        } else if (likely(size == 0)) {
+            return 0;
+        }
+    #endif
+    }
+    // Slow path
+    return CPyLong_AsUInt32_(o);
+}
+
+static inline uint64_t CPyLong_AsUInt64(PyObject *o) {
+    if (likely(PyLong_Check(o))) {
+    #if CPY_3_12_FEATURES
+        PyLongObject *lobj = (PyLongObject *)o;
+        size_t tag = CPY_LONG_TAG(lobj);
+        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
+            return CPY_LONG_DIGIT(lobj, 0);
+        } else if (likely(tag == CPY_SIGN_ZERO)) {
+            return 0;
+        }
+    #else
+        PyLongObject *lobj = (PyLongObject *)o;
+        Py_ssize_t size = lobj->ob_base.ob_size;
+        if (likely(size == 1)) {
+            return lobj->ob_digit[0];
+        } else if (likely(size == 0)) {
+            return 0;
+        }
+    #endif
+    }
+    return CPyLong_AsUInt64_(o);
+}
+
+static inline uint16_t CPyLong_AsUInt16(PyObject *o) {
+    if (likely(PyLong_Check(o))) {
+    #if CPY_3_12_FEATURES
+        PyLongObject *lobj = (PyLongObject *)o;
+        size_t tag = CPY_LONG_TAG(lobj);
+        if (likely(tag == (1 << CPY_NON_SIZE_BITS))) {
+            // Fast path
+            digit x = CPY_LONG_DIGIT(lobj, 0);
+            if (x < 65536)
+                return x;
+        } else if (likely(tag == CPY_SIGN_ZERO)) {
+            return 0;
+        }
+    #else
+        PyLongObject *lobj = (PyLongObject *)o;
+        Py_ssize_t size = lobj->ob_base.ob_size;
+        if (likely(size == 1)) {
+            // Fast path
+            digit x = lobj->ob_digit[0];
+            if (x < 65536)
+                return x;
+        } else if (likely(size == 0)) {
+            return 0;
+        }
+    #endif
+    }
+    // Slow path
+    return CPyLong_AsUInt16_(o);
+}
+
 static inline uint8_t CPyLong_AsUInt8(PyObject *o) {
     if (likely(PyLong_Check(o))) {
     #if CPY_3_12_FEATURES
@@ -493,6 +633,14 @@ static inline CPyTagged CPyTagged_Negate(CPyTagged num) {
         return -num;
     }
     return CPyTagged_Negate_(num);
+}
+
+static inline CPyTagged CPyTagged_Absolute(CPyTagged num) {
+    if (likely(CPyTagged_CheckShort(num)
+               && num != (CPyTagged) ((Py_ssize_t)1 << (CPY_INT_BITS - 1)))) {
+        return (Py_ssize_t)num < 0 ? -num : num;
+    }
+    return CPyTagged_Absolute_(num);
 }
 
 static inline CPyTagged CPyTagged_Add(CPyTagged left, CPyTagged right) {
@@ -623,6 +771,33 @@ static inline CPyTagged CPyTagged_Lshift(CPyTagged left, CPyTagged right) {
     return CPyTagged_Lshift_(left, right);
 }
 
+// x.real, where x is an int. An int too large for a short int is stored as an object,
+// which could be an instance of an int subclass that overrides the property, so
+// subclass instances use getattr.
+static inline CPyTagged CPyTagged_Real(CPyTagged x) {
+    if (likely(CPyTagged_CheckShort(x))) {
+        return x;
+    }
+    PyObject *o = CPyTagged_LongAsObject(x);
+    if (likely(PyLong_CheckExact(o))) {
+        Py_INCREF(o);
+        return x;
+    }
+    return CPyTagged_GetPartSlow(o, mypyc_interned_str.real);
+}
+
+// x.imag, where x is an int (see CPyTagged_Real)
+static inline CPyTagged CPyTagged_Imag(CPyTagged x) {
+    if (likely(CPyTagged_CheckShort(x))) {
+        return 0;
+    }
+    PyObject *o = CPyTagged_LongAsObject(x);
+    if (likely(PyLong_CheckExact(o))) {
+        return 0;
+    }
+    return CPyTagged_GetPartSlow(o, mypyc_interned_str.imag);
+}
+
 
 // Float operations
 
@@ -637,9 +812,62 @@ double CPyFloat_Exp(double x);
 double CPyFloat_Log(double x);
 CPyTagged CPyFloat_Floor(double x);
 CPyTagged CPyFloat_Ceil(double x);
+CPyTagged CPyFloat_Round(double x);
 double CPyFloat_FromTagged(CPyTagged x);
 bool CPyFloat_IsInf(double x);
 bool CPyFloat_IsNaN(double x);
+double CPyComplex_GetPartSlow(PyObject *o, PyObject *name);
+double CPyLong_AsDouble(PyObject *o);
+
+// o.real, where the static type of o is float or complex. Other types,
+// including subclasses that might override the property, use getattr.
+static inline double CPyComplex_Real(PyObject *o) {
+    if (PyComplex_CheckExact(o)) {
+        return ((PyComplexObject *)o)->cval.real;
+    } else if (PyFloat_CheckExact(o)) {
+        return PyFloat_AS_DOUBLE(o);
+    } else if (PyLong_CheckExact(o)) {
+        // An int can be used where a float or complex is expected. It's converted
+        // to a float, as when unboxing an int to a float.
+        return CPyLong_AsDouble(o);
+    }
+    return CPyComplex_GetPartSlow(o, mypyc_interned_str.real);
+}
+
+// o.imag, where the static type of o is float or complex
+static inline double CPyComplex_Imag(PyObject *o) {
+    if (PyComplex_CheckExact(o)) {
+        return ((PyComplexObject *)o)->cval.imag;
+    } else if (PyFloat_CheckExact(o) || PyLong_CheckExact(o)) {
+        return 0.0;
+    }
+    return CPyComplex_GetPartSlow(o, mypyc_interned_str.imag);
+}
+
+// o.real, where the static type of o is a union such as int | float | complex,
+// so the result can be an int or a float. Other types use getattr.
+static inline PyObject *CPyNumber_Real(PyObject *o) {
+    if (PyLong_CheckExact(o) || PyFloat_CheckExact(o)) {
+        // int.real and float.real return the object itself
+        Py_INCREF(o);
+        return o;
+    } else if (PyComplex_CheckExact(o)) {
+        return PyFloat_FromDouble(((PyComplexObject *)o)->cval.real);
+    }
+    return PyObject_GetAttr(o, mypyc_interned_str.real);
+}
+
+// o.imag, where the static type of o is a union such as int | float | complex
+static inline PyObject *CPyNumber_Imag(PyObject *o) {
+    if (PyLong_CheckExact(o)) {
+        return PyLong_FromLong(0);
+    } else if (PyFloat_CheckExact(o)) {
+        return PyFloat_FromDouble(0.0);
+    } else if (PyComplex_CheckExact(o)) {
+        return PyFloat_FromDouble(((PyComplexObject *)o)->cval.imag);
+    }
+    return PyObject_GetAttr(o, mypyc_interned_str.imag);
+}
 
 
 // Generic operations (that work with arbitrary types)
@@ -700,12 +928,61 @@ static void CPy_LogGetAttr(const char *method, PyObject *obj, PyObject *attr) {
      PyObject_GetAttr((obj), (attr)))
 
 CPyTagged CPyObject_Hash(PyObject *o);
+Py_hash_t CPy_HashFromResult(PyObject *res);
+Py_ssize_t CPy_LenFromResult(PyObject *res);
+CPyTagged CPyObject_LenFromResult(PyObject *res);
+
+// Convert the result of a __len__ method to a length, like len() does.
+// Return -1 with an exception set on error.
+static inline Py_ssize_t CPyTagged_AsLen(CPyTagged x) {
+    if (likely(CPyTagged_CheckShort(x))) {
+        Py_ssize_t len = CPyTagged_ShortAsSsize_t(x);
+        if (likely(len >= 0)) {
+            return len;
+        }
+        PyErr_SetString(PyExc_ValueError, "__len__() should return >= 0");
+        return -1;
+    }
+    return CPy_LenFromResult(CPyTagged_LongAsObject(x));
+}
+
+// Check that the result of a __len__ method is a valid length, like len() does
+static inline bool CPyTagged_CheckLen(CPyTagged x) {
+    return CPyTagged_AsLen(x) >= 0;
+}
+
+// Default identity-based hash (same as object.__hash__), used as tp_hash
+static inline Py_hash_t CPy_DefaultHash(PyObject *o) {
+    return PyBaseObject_Type.tp_hash(o);
+}
 PyObject *CPyObject_GetAttr3(PyObject *v, PyObject *name, PyObject *defl);
 PyObject *CPyIter_Next(PyObject *iter);
+
+// Like PyIter_Next, but inline the dispatch that's repeated for every item.
+static inline PyObject *CPyIter_NextItem(PyObject *iter) {
+    iternextfunc next = Py_TYPE(iter)->tp_iternext;
+    if (unlikely(next == NULL)) {
+        PyErr_Format(PyExc_TypeError, "'%.200s' object is not an iterator",
+                     Py_TYPE(iter)->tp_name);
+        return NULL;
+    }
+    PyObject *item = next(iter);
+    if (unlikely(item == NULL)) {
+        PyObject *err = PyErr_Occurred();
+        if (err != NULL && PyErr_GivenExceptionMatches(err, PyExc_StopIteration)) {
+            PyErr_Clear();
+        }
+    }
+    return item;
+}
+
 PyObject *CPyNumber_Power(PyObject *base, PyObject *index);
 PyObject *CPyNumber_InPlacePower(PyObject *base, PyObject *index);
 // An omitted slice bound is represented by CPY_INT_TAG.
 PyObject *CPyObject_GetSlice(PyObject *obj, CPyTagged start, CPyTagged end);
+PyObject *CPy_CallFastcallWrapper(void *wrapper, int takes_self, PyObject *args,
+                                  PyObject *kwargs);
+PyObject *CPy_CallLegacyWrapper(void *wrapper, PyObject *args, PyObject *kwargs);
 
 
 // List operations
@@ -718,6 +995,8 @@ PyObject *CPyList_GetItemShort(PyObject *list, CPyTagged index);
 PyObject *CPyList_GetItemInt64(PyObject *list, int64_t index);
 bool CPyList_SetItem(PyObject *list, CPyTagged index, PyObject *value);
 bool CPyList_SetItemInt64(PyObject *list, int64_t index, PyObject *value);
+PyObject *CPyList_GetItemUInt64(PyObject *list, uint64_t index);
+bool CPyList_SetItemUInt64(PyObject *list, uint64_t index, PyObject *value);
 
 #else
 
@@ -766,12 +1045,48 @@ static inline bool CPyList_SetItemInt64(PyObject *list, int64_t index, PyObject 
     return PyList_SetItem(list, index, value) >= 0;
 }
 
+static inline PyObject *CPyList_GetItemUInt64(PyObject *list, uint64_t index) {
+    if (unlikely(index > (uint64_t)PY_SSIZE_T_MAX)) {
+        PyErr_SetString(PyExc_IndexError, "list index out of range");
+        return NULL;
+    }
+    return PyList_GetItemRef(list, (Py_ssize_t)index);
+}
+
+static inline bool CPyList_SetItemUInt64(PyObject *list, uint64_t index, PyObject *value) {
+    if (unlikely(index > (uint64_t)PY_SSIZE_T_MAX)) {
+        Py_DECREF(value);
+        PyErr_SetString(PyExc_IndexError, "list assignment index out of range");
+        return false;
+    }
+    return PyList_SetItem(list, (Py_ssize_t)index, value) >= 0;
+}
+
 #endif
 
 PyObject *CPyList_GetItemBorrow(PyObject *list, CPyTagged index);
 PyObject *CPyList_GetItemShortBorrow(PyObject *list, CPyTagged index);
 PyObject *CPyList_GetItemInt64Borrow(PyObject *list, int64_t index);
+PyObject *CPyList_GetItemUInt64Borrow(PyObject *list, uint64_t index);
 void CPyList_SetItemUnsafe(PyObject *list, Py_ssize_t index, PyObject *value);
+
+// Return a new reference to list[index] for a non-negative index, or NULL without an
+// exception if the index is out of range. This is used for iterating over a list on
+// free-threaded builds, where another thread could shrink the list after a bounds check.
+static inline PyObject *CPyList_GetItemOrNull(PyObject *list, Py_ssize_t index) {
+    PyObject *item = PyList_GetItemRef(list, index);
+    if (item == NULL) {
+        PyErr_Clear();
+    }
+    return item;
+}
+
+// Reduce the size of a list that is being built using CPyList_SetItemUnsafe.
+// Items at or after the new size must not have been set.
+static inline void CPyList_SetSizeUnsafe(PyObject *list, Py_ssize_t size) {
+    Py_SET_SIZE(list, size);
+}
+
 PyObject *CPyList_Build(Py_ssize_t len, ...);
 PyObject *CPyList_PopLast(PyObject *obj);
 PyObject *CPyList_Pop(PyObject *obj, CPyTagged index);
@@ -779,8 +1094,11 @@ CPyTagged CPyList_Count(PyObject *obj, PyObject *value);
 int CPyList_Insert(PyObject *list, CPyTagged index, PyObject *value);
 PyObject *CPyList_Extend(PyObject *o1, PyObject *o2);
 int CPyList_Remove(PyObject *list, PyObject *obj);
+int CPyList_Compare(PyObject *left, PyObject *right, int op);
 CPyTagged CPyList_Index(PyObject *list, PyObject *obj);
 PyObject *CPySequence_Sort(PyObject *seq);
+PyObject *CPySequence_Concat(PyObject *seq, PyObject *other);
+PyObject *CPySequence_InPlaceConcat(PyObject *seq, PyObject *other);
 PyObject *CPySequence_Multiply(PyObject *seq, CPyTagged t_size);
 PyObject *CPySequence_RMultiply(CPyTagged t_size, PyObject *seq);
 PyObject *CPySequence_InPlaceMultiply(PyObject *seq, CPyTagged t_size);
@@ -850,6 +1168,8 @@ PyObject *CPyStr_GetItem(PyObject *str, CPyTagged index);
 PyObject *CPyStr_GetItemUnsafe(PyObject *str, Py_ssize_t index);
 CPyTagged CPyStr_Find(PyObject *str, PyObject *substr, CPyTagged start, int direction);
 CPyTagged CPyStr_FindWithEnd(PyObject *str, PyObject *substr, CPyTagged start, CPyTagged end, int direction);
+CPyTagged CPyStr_Index(PyObject *str, PyObject *substr, CPyTagged start, int direction);
+CPyTagged CPyStr_IndexWithEnd(PyObject *str, PyObject *substr, CPyTagged start, CPyTagged end, int direction);
 PyObject *CPyStr_Split(PyObject *str, PyObject *sep, CPyTagged max_split);
 PyObject *CPyStr_RSplit(PyObject *str, PyObject *sep, CPyTagged max_split);
 PyObject *_CPyStr_Strip(PyObject *self, int strip_type, PyObject *sep);
@@ -879,12 +1199,24 @@ PyObject *CPy_Encode(PyObject *obj, PyObject *encoding, PyObject *errors);
 Py_ssize_t CPyStr_Count(PyObject *unicode, PyObject *substring, CPyTagged start);
 Py_ssize_t CPyStr_CountFull(PyObject *unicode, PyObject *substring, CPyTagged start, CPyTagged end);
 CPyTagged CPyStr_Ord(PyObject *obj);
+PyObject *CPyStr_Chr(CPyTagged n);
 PyObject *CPyStr_Multiply(PyObject *str, CPyTagged count);
 PyObject *CPyStr_Lower(PyObject *str);
 PyObject *CPyStr_Upper(PyObject *str);
 bool CPyStr_IsSpace(PyObject *str);
 bool CPyStr_IsAlnum(PyObject *str);
 bool CPyStr_IsDigit(PyObject *str);
+bool CPyStr_IsAlpha(PyObject *str);
+static inline bool CPyStr_IsAscii(PyObject *str) {
+    return PyUnicode_IS_ASCII(str);
+}
+bool CPyStr_IsDecimal(PyObject *str);
+bool CPyStr_IsNumeric(PyObject *str);
+bool CPyStr_IsPrintable(PyObject *str);
+bool CPyStr_IsLower(PyObject *str);
+bool CPyStr_IsTitle(PyObject *str);
+bool CPyStr_IsUpper(PyObject *str);
+bool CPyStr_IsIdentifier(PyObject *str);
 
 // Bytes operations
 
@@ -896,6 +1228,8 @@ PyObject *CPyBytes_Concat(PyObject *a, PyObject *b);
 PyObject *CPyBytes_Join(PyObject *sep, PyObject *iter);
 CPyTagged CPyBytes_Ord(PyObject *obj);
 PyObject *CPyBytes_Multiply(PyObject *bytes, CPyTagged count);
+PyObject *CPyBytes_RMultiply(CPyTagged count, PyObject *bytes);
+PyObject *CPyBytes_CheckResult(PyObject *res);
 int CPyBytes_Startswith(PyObject *self, PyObject *subobj);
 int CPyBytes_Endswith(PyObject *self, PyObject *subobj);
 int CPyBytes_Compare(PyObject *left, PyObject *right);
@@ -911,6 +1245,7 @@ bool CPySet_Remove(PyObject *set, PyObject *key);
 
 PyObject *CPySequenceTuple_GetSlice(PyObject *obj, CPyTagged start, CPyTagged end);
 PyObject *CPySequenceTuple_GetItem_(PyObject *tuple, CPyTagged index);
+int CPyTuple_Compare(PyObject *left, PyObject *right, int op);
 
 static inline PyObject *CPySequenceTuple_GetItem(PyObject *tuple, CPyTagged index)
 {
@@ -939,6 +1274,62 @@ static inline PyObject *CPySequenceTuple_GetItemUnsafe(PyObject *tuple, Py_ssize
 static inline void CPySequenceTuple_SetItemUnsafe(PyObject *tuple, Py_ssize_t index, PyObject *value)
 {
     PyTuple_SET_ITEM(tuple, index, value);
+}
+
+PyObject *CPySequenceTuple_SetItemGrow(PyObject *tuple, Py_ssize_t index, PyObject *value);
+PyObject *CPySequenceTuple_SetSize(PyObject *tuple, Py_ssize_t size);
+
+// hash() of a fixed-length tuple, worked out from the hashes of its items without
+// building a tuple object. These are the steps of the tuple hash in CPython's
+// Objects/tupleobject.c (with the constants in Include/internal/pycore_tuple.h on
+// 3.14 and later), which has been the same since Python 3.8.
+
+#if SIZEOF_PY_UHASH_T > 4
+#define CPY_TUPLE_HASH_XXPRIME_1 ((Py_uhash_t)11400714785074694791ULL)
+#define CPY_TUPLE_HASH_XXPRIME_2 ((Py_uhash_t)14029467366897019727ULL)
+#define CPY_TUPLE_HASH_XXPRIME_5 ((Py_uhash_t)2870177450012600261ULL)
+#define CPY_TUPLE_HASH_XXROTATE(x) (((x) << 31) | ((x) >> 33))  // Rotate left 31 bits
+#else
+#define CPY_TUPLE_HASH_XXPRIME_1 ((Py_uhash_t)2654435761UL)
+#define CPY_TUPLE_HASH_XXPRIME_2 ((Py_uhash_t)2246822519UL)
+#define CPY_TUPLE_HASH_XXPRIME_5 ((Py_uhash_t)374761393UL)
+#define CPY_TUPLE_HASH_XXROTATE(x) (((x) << 13) | ((x) >> 19))  // Rotate left 13 bits
+#endif
+
+static inline Py_uhash_t CPyTupleHash_Start(void) {
+    return CPY_TUPLE_HASH_XXPRIME_5;
+}
+
+static inline Py_uhash_t CPyTupleHash_Add(Py_uhash_t acc, Py_hash_t item_hash) {
+    acc += (Py_uhash_t)item_hash * CPY_TUPLE_HASH_XXPRIME_2;
+    acc = CPY_TUPLE_HASH_XXROTATE(acc);
+    return acc * CPY_TUPLE_HASH_XXPRIME_1;
+}
+
+static inline Py_hash_t CPyTupleHash_Finish(Py_uhash_t acc, Py_ssize_t len) {
+    // Add the length, mangled to keep the historical value of hash(())
+    acc += len ^ (CPY_TUPLE_HASH_XXPRIME_5 ^ 3527539UL);
+    if (acc == (Py_uhash_t)-1) {
+        return 1546275796;
+    }
+    return (Py_hash_t)acc;
+}
+
+// The hash of an int item, the same as hash() gives for an int object
+static inline Py_hash_t CPyTupleHash_Int(CPyTagged x) {
+    if (likely(CPyTagged_CheckShort(x))) {
+        // An int hashes to its value modulo PyHASH_MODULUS, keeping its sign, except that
+        // -1 (which signals an error) becomes -2
+        Py_ssize_t value = CPyTagged_ShortAsSsize_t(x);
+        Py_uhash_t magnitude = value < 0 ? -(Py_uhash_t)value : (Py_uhash_t)value;
+        if (unlikely(magnitude >= PyHASH_MODULUS)) {
+            magnitude %= PyHASH_MODULUS;
+        }
+        Py_hash_t h = value < 0 ? -(Py_hash_t)magnitude : (Py_hash_t)magnitude;
+        return h == -1 ? -2 : h;
+    }
+    // This can't fail for an int
+    return PyObject_Hash(CPyTagged_LongAsObject(x));
 }
 
 
@@ -979,8 +1370,10 @@ static inline bool CPy_KeepPropagating(void) {
 #define CPy_ExcState() PyThreadState_GET()->exc_info
 
 void CPy_Raise(PyObject *exc);
+void CPy_RaiseFrom(PyObject *exc, PyObject *cause);
 void CPy_Reraise(void);
 void CPyErr_SetObjectAndTraceback(PyObject *type, PyObject *value, PyObject *traceback);
+bool CPyGen_CheckThrowArgs(PyObject *type, PyObject *value, PyObject *traceback);
 tuple_T3OOO CPy_CatchError(void);
 void CPy_RestoreExcInfo(tuple_T3OOO info);
 bool CPy_ExceptionMatches(PyObject *type);
@@ -988,11 +1381,11 @@ PyObject *CPy_GetExcValue(void);
 tuple_T3OOO CPy_GetExcInfo(void);
 void _CPy_GetExcInfo(PyObject **p_type, PyObject **p_value, PyObject **p_traceback);
 void CPyError_OutOfMemory(void);
-void CPy_TypeError(const char *expected, PyObject *value);
-void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
-void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
+CPy_COLD void CPy_TypeError(const char *expected, PyObject *value);
+CPy_COLD void CPy_AddTraceback(const char *filename, const char *funcname, int line, PyObject *globals);
+CPy_COLD void CPy_TypeErrorTraceback(const char *filename, const char *funcname, int line,
                             PyObject *globals, const char *expected, PyObject *value);
-void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
+CPy_COLD void CPy_AttributeError(const char *filename, const char *funcname, const char *classname,
                         const char *attrname, int line, PyObject *globals);
 
 
@@ -1029,13 +1422,48 @@ static inline bool CPy_TypeCheck(PyObject *o, PyObject *type) {
     return PyObject_TypeCheck(o, (PyTypeObject *)type);
 }
 
+static inline bool CPy_TypeCheckByDepth(PyObject *o, PyTypeObject *type, Py_ssize_t depth) {
+    PyTypeObject *actual = Py_TYPE(o);
+    if (actual == type) {
+        return true;
+    }
+    // With single inheritance the base has the same position from the
+    // end of each subclass MRO.
+    PyObject *mro = actual->tp_mro;
+    if (likely(mro != NULL)) {
+        Py_ssize_t index = PyTuple_GET_SIZE(mro) - depth;
+        if (likely(index > 0)) {
+            if (likely(PyTuple_GET_ITEM(mro, index) == (PyObject *)type)) {
+                return true;
+            }
+            // A trait can displace the primary base
+            if (PyTuple_GET_ITEM(mro, 1) == (PyObject *)type) {
+                return true;
+            }
+        }
+    }
+    return PyType_IsSubtype(actual, type);
+}
+
 static inline PyObject *CPy_TYPE(PyObject *obj) {
     PyObject *result = (PyObject *)Py_TYPE(obj);
     Py_INCREF(result);
     return result;
 }
 
+// type() of an int, without boxing it
+static inline PyObject *CPyTagged_Type(CPyTagged x) {
+    // A short int boxes to an exact int, but a long int is an object that can
+    // be an instance of a subclass of int
+    if (likely(CPyTagged_CheckShort(x))) {
+        Py_INCREF(&PyLong_Type);
+        return (PyObject *)&PyLong_Type;
+    }
+    return CPy_TYPE(CPyTagged_LongAsObject(x));
+}
+
 PyObject *CPy_CalculateMetaclass(PyObject *type, PyObject *o);
+PyObject *CPyType_ResolveBases(PyObject *bases);
 PyObject *CPy_GetCoro(PyObject *obj);
 PyObject *CPyGen_AlreadyExecutingError(int is_coroutine);
 PyObject *CPyIter_Send(PyObject *iter, PyObject *val, PyObject **stop_iter_value);
@@ -1078,14 +1506,12 @@ int CPyStatics_Initialize(PyObject **statics,
                           const int *tuples,
                           const int *frozensets);
 PyObject *CPy_Super(PyObject *builtins, PyObject *self);
-PyObject *CPy_CallReverseOpMethod(PyObject *left, PyObject *right, const char *op,
-                                  PyObject *method);
 
 bool CPyImport_ImportMany(PyObject *modules, CPyModuleCache *statics[], PyObject *globals,
                           PyObject *tb_path, PyObject *tb_function, Py_ssize_t *tb_lines);
 PyObject *CPyImport_ImportFromMany(PyObject *mod_id, PyObject *names, PyObject *as_names,
                                    PyObject *globals);
-PyObject *CPyImport_GetNativeAttrs(PyObject *mod_id, PyObject *names, PyObject *as_names,
+PyObject *CPyImport_GetNativeAttrs(PyObject *mod, PyObject *names, PyObject *as_names,
                                    PyObject *globals);
 PyObject *CPyImport_ImportNative(PyObject *module_name,
                                  PyObject *(*init_only_fn)(void),

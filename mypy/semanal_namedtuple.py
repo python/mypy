@@ -6,7 +6,7 @@ This is conceptually part of mypy.semanal.
 from __future__ import annotations
 
 import keyword
-from collections.abc import Container, Iterator, Mapping
+from collections.abc import Container, Generator, Mapping
 from contextlib import contextmanager
 from typing import Final, cast
 
@@ -618,7 +618,7 @@ class NamedTupleAnalyzer:
         return info
 
     @contextmanager
-    def save_namedtuple_body(self, named_tuple_info: TypeInfo) -> Iterator[None]:
+    def save_namedtuple_body(self, named_tuple_info: TypeInfo) -> Generator[None]:
         """Preserve the generated body of class-based named tuple and then restore it.
 
         Temporarily clear the names dict so we don't get errors about duplicate names
