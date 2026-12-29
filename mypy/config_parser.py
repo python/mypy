@@ -6,16 +6,10 @@ import glob as fileglob
 import os
 import re
 import sys
-from io import StringIO
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
-
+import tomllib
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
-from typing import Any, Final, TextIO, TypeAlias
-from typing_extensions import Never
+from io import StringIO
+from typing import Any, Final, Never, TextIO, TypeAlias
 
 from mypy import defaults
 from mypy.options import PER_MODULE_OPTIONS, Options
@@ -201,6 +195,7 @@ ini_config_types: Final[dict[str, _INI_PARSER_CALLABLE]] = {
     "mypy_path": lambda s: [expand_path(p.strip()) for p in re.split("[,:]", s)],
     "files": split_and_match_files,
     "quickstart_file": expand_path,
+    "changed_since_cache_file": expand_path,
     "junit_xml": expand_path,
     "junit_format": check_junit_format,
     "follow_imports": check_follow_imports,

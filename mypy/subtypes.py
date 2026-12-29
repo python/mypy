@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from typing import Any, Final, TypeAlias as _TypeAlias, TypeVar, cast
 
@@ -30,13 +30,16 @@ from mypy.nodes import (
     Context,
     Decorator,
     FuncBase,
+    FuncDef,
     OverloadedFuncDef,
     TypeInfo,
     Var,
 )
 from mypy.options import Options
 from mypy.state import state
+from mypy.type_visitor import ANY_STRATEGY, BoolTypeQuery
 from mypy.types import (
+    MAX_PROTOCOL_DEPTH,
     MYPYC_NATIVE_INT_NAMES,
     TUPLE_LIKE_INSTANCE_NAMES,
     TYPED_NAMEDTUPLE_NAMES,
@@ -435,14 +438,7 @@ def check_type_parameter(
 
 
 class SubtypeVisitor(TypeVisitor[bool]):
-    __slots__ = (
-        "right",
-        "orig_right",
-        "proper_subtype",
-        "subtype_context",
-        "options",
-        "_subtype_kind",
-    )
+    __slots__ = ("right", "orig_right", "proper_subtype", "subtype_context", "options")
 
     def __init__(self, right: Type, subtype_context: SubtypeContext, proper_subtype: bool) -> None:
         self.right = get_proper_type(right)
@@ -450,21 +446,20 @@ class SubtypeVisitor(TypeVisitor[bool]):
         self.proper_subtype = proper_subtype
         self.subtype_context = subtype_context
         self.options = subtype_context.options
-        self._subtype_kind = SubtypeVisitor.build_subtype_kind(subtype_context, proper_subtype)
 
     @staticmethod
     def build_subtype_kind(subtype_context: SubtypeContext, proper_subtype: bool) -> SubtypeKind:
         return (
-            state.strict_optional,
-            proper_subtype,
-            subtype_context.ignore_type_params,
-            subtype_context.ignore_pos_arg_names,
-            subtype_context.ignore_declared_variance,
-            subtype_context.always_covariant,
-            subtype_context.ignore_promotions,
-            subtype_context.erase_instances,
-            subtype_context.keep_erased_types,
-            subtype_context.allow_any_in_variant_positions,
+            (1 if state.strict_optional else 0)
+            | (2 if proper_subtype else 0)
+            | (4 if subtype_context.ignore_type_params else 0)
+            | (8 if subtype_context.ignore_pos_arg_names else 0)
+            | (16 if subtype_context.ignore_declared_variance else 0)
+            | (32 if subtype_context.always_covariant else 0)
+            | (64 if subtype_context.ignore_promotions else 0)
+            | (128 if subtype_context.erase_instances else 0)
+            | (256 if subtype_context.keep_erased_types else 0)
+            | (512 if subtype_context.allow_any_in_variant_positions else 0)
         )
 
     def _is_subtype(self, left: Type, right: Type) -> bool:
@@ -553,16 +548,19 @@ class SubtypeVisitor(TypeVisitor[bool]):
                 if isinstance(get_proper_type(mapped.args[0]), AnyType):
                     return not self.proper_subtype
         if isinstance(right, Instance):
-            if type_state.is_cached_subtype_check(self._subtype_kind, left, right):
+            subtype_kind = SubtypeVisitor.build_subtype_kind(
+                self.subtype_context, self.proper_subtype
+            )
+            if type_state.is_cached_subtype_check(subtype_kind, left, right):
                 return True
-            if type_state.is_cached_negative_subtype_check(self._subtype_kind, left, right):
+            if type_state.is_cached_negative_subtype_check(subtype_kind, left, right):
                 return False
             if not self.subtype_context.ignore_promotions and not right.type.is_protocol:
                 for base in left.type.mro:
                     if base._promote and any(
                         self._is_subtype(p, self.right) for p in base._promote
                     ):
-                        type_state.record_subtype_cache_entry(self._subtype_kind, left, right)
+                        type_state.record_subtype_cache_entry(subtype_kind, left, right)
                         return True
                 # Special case: Low-level integer types are compatible with 'int'. We can't
                 # use promotions, since 'int' is already promoted to low-level integer types,
@@ -644,9 +642,9 @@ class SubtypeVisitor(TypeVisitor[bool]):
                             ):
                                 nominal = False
                 if nominal:
-                    type_state.record_subtype_cache_entry(self._subtype_kind, left, right)
+                    type_state.record_subtype_cache_entry(subtype_kind, left, right)
                 else:
-                    type_state.record_negative_subtype_cache_entry(self._subtype_kind, left, right)
+                    type_state.record_negative_subtype_cache_entry(subtype_kind, left, right)
                 return nominal
             if right.type.is_protocol and is_protocol_implementation(
                 left, right, proper_subtype=self.proper_subtype, options=self.options
@@ -655,7 +653,7 @@ class SubtypeVisitor(TypeVisitor[bool]):
             # We record negative cache entry here, and not in the protocol check like we do for
             # positive cache, to avoid accidentally adding a type that is not a structural
             # subtype, but is a nominal subtype (involving type: ignore override).
-            type_state.record_negative_subtype_cache_entry(self._subtype_kind, left, right)
+            type_state.record_negative_subtype_cache_entry(subtype_kind, left, right)
             return False
         if isinstance(right, TypeType):
             item = right.item
@@ -761,17 +759,16 @@ class SubtypeVisitor(TypeVisitor[bool]):
                 # Similarly, if one function has `TypeIs` and the other does not,
                 # they are not compatible.
                 return False
+            strict_concatenate = False
+            if options := self.options:
+                strict_concatenate = options.extra_checks or options.strict_concatenate
             return is_callable_compatible(
                 left,
                 right,
                 is_compat=self._is_subtype,
                 is_proper_subtype=self.proper_subtype,
                 ignore_pos_arg_names=self.subtype_context.ignore_pos_arg_names,
-                strict_concatenate=(
-                    (self.options.extra_checks or self.options.strict_concatenate)
-                    if self.options
-                    else False
-                ),
+                strict_concatenate=strict_concatenate,
             )
         elif isinstance(right, Overloaded):
             return all(self._is_subtype(left, item) for item in right.items)
@@ -1279,7 +1276,7 @@ T = TypeVar("T", bound=Type)
 
 
 @contextmanager
-def pop_on_exit(stack: list[tuple[T, T]], left: T, right: T) -> Iterator[None]:
+def pop_on_exit(stack: list[tuple[T, T]], left: T, right: T) -> Generator[None]:
     stack.append((left, right))
     yield
     stack.pop()
@@ -1330,6 +1327,8 @@ def is_protocol_implementation(
         if not members_right.issubset(members_left):
             return False
     assuming = right.type.assuming_proper if proper_subtype else right.type.assuming
+    if len(assuming) > MAX_PROTOCOL_DEPTH:
+        return True
     for l, r in reversed(assuming):
         if l == left and r == right:
             return True
@@ -1424,7 +1423,12 @@ def get_protocol_member(
         # if constructor signature didn't match, this can cause many false negatives.
         return None
 
-    subtype = find_member(member, left, original_left, class_obj=class_obj, is_lvalue=is_lvalue)
+    # We only reject attributes that give an error on subtype. This is not very principled,
+    # but this simplifies logic because we apply subtype as a self-type for supertype
+    # attribute access.
+    subtype = find_member(
+        member, left, original_left, class_obj=class_obj, is_lvalue=is_lvalue, strict_attrs=True
+    )
     if isinstance(subtype, PartialType):
         subtype = (
             NoneType()
@@ -1444,6 +1448,7 @@ def find_member(
     is_operator: bool = False,
     class_obj: bool = False,
     is_lvalue: bool = False,
+    strict_attrs: bool = False,
 ) -> Type | None:
     type_checker = checker_state.type_checker
     if type_checker is None:
@@ -1501,14 +1506,18 @@ def find_member(
         # to avoid type variable id collisions, but for protocols this means we can't
         # use the assumption stack, that will grow indefinitely.
         # TODO: find a cleaner solution that doesn't involve massive perf impact.
+        # Note: bind_self() cache relies on this, update it if this is changed.
         preserve_type_var_ids=True,
     )
     with type_checker.msg.filter_errors(filter_deprecated=True):
         if class_obj:
             fallback = itype.type.metaclass_type or mx.named_type("builtins.type")
-            return analyze_class_attribute_access(itype, name, mx, mcs_fallback=fallback)
+            result = analyze_class_attribute_access(itype, name, mx, mcs_fallback=fallback)
         else:
-            return analyze_instance_member_access(name, itype, mx, info)
+            result = analyze_instance_member_access(name, itype, mx, info)
+    if strict_attrs and mx.attribute_error:
+        return None
+    return result
 
 
 def find_member_simple(
@@ -1590,7 +1599,6 @@ def get_member_flags(name: str, itype: Instance, class_obj: bool = False) -> set
     """
     info = itype.type
     method = info.get_method(name)
-    setattr_meth = info.get_method("__setattr__")
     if method:
         if isinstance(method, Decorator):
             if method.var.is_staticmethod or method.var.is_classmethod:
@@ -1601,7 +1609,7 @@ def get_member_flags(name: str, itype: Instance, class_obj: bool = False) -> set
             assert isinstance(method, OverloadedFuncDef)
             dec = method.items[0]
             assert isinstance(dec, Decorator)
-            if dec.var.is_settable_property or setattr_meth:
+            if dec.var.is_settable_property or info.get_method("__setattr__"):
                 flags = {IS_VAR, IS_SETTABLE}
                 if dec.var.setter_type is not None:
                     flags.add(IS_EXPLICIT_SETTER)
@@ -1611,7 +1619,7 @@ def get_member_flags(name: str, itype: Instance, class_obj: bool = False) -> set
         return set()  # Just a regular method
     node = info.get(name)
     if not node:
-        if setattr_meth:
+        if info.get_method("__setattr__"):
             return {IS_SETTABLE}
         if itype.extra_attrs and name in itype.extra_attrs.attrs:
             flags = set()
@@ -1655,8 +1663,6 @@ def find_node_type(
     """Find type of a variable or method 'node' (maybe also a decorated method).
     Apply type arguments from 'itype', and bind 'self' to 'subtype'.
     """
-    from mypy.typeops import bind_self
-
     if isinstance(node, FuncBase):
         typ: Type | None = mypy.typeops.function_type(
             node, fallback=Instance(itype.type.mro[-1], [])
@@ -1686,8 +1692,10 @@ def find_node_type(
         ):
             # Don't bind instance methods on class objects.
             signature = p_typ
+        elif isinstance(node, (FuncDef, OverloadedFuncDef)) and node.is_trivial_self:
+            signature = mypy.typeops.bind_self_fast(p_typ, subtype)
         else:
-            signature = bind_self(
+            signature = mypy.typeops.bind_self(
                 p_typ, subtype, is_classmethod=isinstance(node, Var) and node.is_classmethod
             )
         if node.is_property and not class_obj:
@@ -2183,21 +2191,26 @@ def unify_generic_callable(
     if return_constraint_direction is None:
         return_constraint_direction = mypy.constraints.SUBTYPE_OF
 
-    constraints: list[mypy.constraints.Constraint] = []
-    # There is some special logic for inference in callables, so better use them
-    # as wholes instead of picking separate arguments.
-    cs = mypy.constraints.infer_constraints(
-        type.copy_modified(ret_type=UninhabitedType()),
-        target.copy_modified(ret_type=UninhabitedType()),
-        mypy.constraints.SUBTYPE_OF,
-        skip_neg_op=True,
-    )
-    constraints.extend(cs)
-    if not ignore_return:
-        c = mypy.constraints.infer_constraints(
-            type.ret_type, target.ret_type, return_constraint_direction
+    # This code is hot in numerical libraries, so we use a faster inference
+    #  algorithm (that may give slightly worse results in rare cases).
+    keep_unions_old = type_state.keep_unions
+    type_state.keep_unions = True
+    try:
+        # There is some special logic for inference in callables, so better use
+        # them as wholes instead of picking separate arguments.
+        constraints = mypy.constraints.infer_constraints(
+            type.copy_modified(ret_type=UninhabitedType()),
+            target.copy_modified(ret_type=UninhabitedType()),
+            mypy.constraints.SUBTYPE_OF,
+            skip_neg_op=True,
         )
-        constraints.extend(c)
+        if not ignore_return:
+            c = mypy.constraints.infer_constraints(
+                type.ret_type, target.ret_type, return_constraint_direction
+            )
+            constraints.extend(c)
+    finally:
+        type_state.keep_unions = keep_unions_old
     inferred_vars, _ = mypy.solve.solve_constraints(
         type.variables, constraints, allow_polymorphic=True
     )
@@ -2222,7 +2235,9 @@ def unify_generic_callable(
     return cast(NormalizedCallableType, applied)
 
 
-def union_function_signatures(callables: list[CallableType]) -> CallableType | None:
+def union_function_signatures(
+    callables: list[CallableType], *, simplify_unions: bool = False
+) -> CallableType | None:
     """Combine a list of functions by taking the union of all the arguments and return types."""
     if len(callables) == 1:
         return callables[0]
@@ -2240,15 +2255,27 @@ def union_function_signatures(callables: list[CallableType]) -> CallableType | N
     # confusing and ought to be re-written anyway.)
     callables, variables = merge_typevars_in_callables_by_name(callables)
 
-    new_args: list[list[Type]] = [[] for _ in callables[0].arg_types]
-    new_kinds = list(callables[0].arg_kinds)
+    new_callable = callables[0].with_unpacked_kwargs().with_normalized_var_args()
+    new_args: list[list[Type]] = [[] for _ in new_callable.arg_types]
+    new_kinds = list(new_callable.arg_kinds)
+    new_names = list(new_callable.arg_names)
     new_returns: list[Type] = []
 
     for target in callables:
+        target = target.with_unpacked_kwargs().with_normalized_var_args()
         # TODO: Enhance the merging logic to handle a wider variety of signatures.
+        # In particular, allow name-only arguments that appear in different order.
         if len(new_kinds) != len(target.arg_kinds):
             return None
         for i, (new_kind, target_kind) in enumerate(zip(new_kinds, target.arg_kinds)):
+            if target.arg_names[i] != new_callable.arg_names[i]:
+                if target_kind.is_named():
+                    return None
+                if target_kind.is_positional():
+                    new_names[i] = None
+            if isinstance(target.arg_types[i], (ParamSpecType, UnpackType)):
+                # It is risky to put these inside a union.
+                return None
             if new_kind == target_kind:
                 continue
             if new_kind.is_positional() and target_kind.is_positional():
@@ -2260,12 +2287,19 @@ def union_function_signatures(callables: list[CallableType]) -> CallableType | N
             new_args[i].append(arg)
         new_returns.append(target.ret_type)
 
-    return callables[0].copy_modified(
-        arg_types=[mypy.typeops.make_simplified_union(args) for args in new_args],
+    if simplify_unions:
+        arg_types = [mypy.typeops.make_simplified_union(args) for args in new_args]
+        ret_type = mypy.typeops.make_simplified_union(new_returns)
+    else:
+        arg_types = [UnionType.make_union(args) for args in new_args]
+        ret_type = UnionType.make_union(new_returns)
+
+    return new_callable.copy_modified(
+        arg_types=arg_types,
         arg_kinds=new_kinds,
-        ret_type=mypy.typeops.make_simplified_union(new_returns),
+        arg_names=new_names,
+        ret_type=ret_type,
         variables=variables,
-        implicit=True,
     )
 
 
@@ -2534,6 +2568,55 @@ def erase_return_self_types(typ: Type, self_type: Instance) -> Type:
             ]
         )
     return typ
+
+
+def common_type(types: list[Type]) -> Type | None:
+    """Return a type in the list that is both subtype and supertype of all other types.
+
+    If there are more than one such type, choose the one that has an Any component,
+    otherwise return None.
+    """
+    candidates = []
+    for candidate in types:
+        if all(is_equivalent(candidate, other) for other in types):
+            candidates.append(candidate)
+    if len(candidates) == 1:
+        return candidates[0]
+    candidates = [c for c in candidates if has_any_type(c)]
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
+def has_any_type(t: Type, ignore_in_type_obj: bool = False) -> bool:
+    """Whether t contains an Any type"""
+    return t.accept(HasAnyType(ignore_in_type_obj))
+
+
+class HasAnyType(BoolTypeQuery):
+    def __init__(self, ignore_in_type_obj: bool) -> None:
+        super().__init__(ANY_STRATEGY)
+        self.ignore_in_type_obj = ignore_in_type_obj
+
+    def visit_any(self, t: AnyType) -> bool:
+        return t.type_of_any != TypeOfAny.special_form  # special forms are not real Any types
+
+    def visit_callable_type(self, t: CallableType) -> bool:
+        if self.ignore_in_type_obj and t.is_type_obj():
+            return False
+        return super().visit_callable_type(t)
+
+    def visit_type_var(self, t: TypeVarType) -> bool:
+        default = [t.default] if t.has_default() else []
+        return self.query_types([t.upper_bound, *default] + t.values)
+
+    def visit_param_spec(self, t: ParamSpecType) -> bool:
+        default = [t.default] if t.has_default() else []
+        return self.query_types([t.upper_bound, *default, t.prefix])
+
+    def visit_type_var_tuple(self, t: TypeVarTupleType) -> bool:
+        default = [t.default] if t.has_default() else []
+        return self.query_types([t.upper_bound, *default])
 
 
 def is_erased_instance(t: Instance) -> bool:

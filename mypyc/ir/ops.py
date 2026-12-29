@@ -718,6 +718,7 @@ class PrimitiveDescription:
         experimental: bool,
         dependencies: list[Dependency] | None,
         type_params: list[RTypeVar] | None,
+        gil_only: bool = False,
     ) -> None:
         # Each primitive much have a distinct name, but otherwise they are arbitrary.
         self.name: Final = name
@@ -743,6 +744,9 @@ class PrimitiveDescription:
         # Experimental primitives are not used unless mypyc experimental features are
         # explicitly enabled
         self.experimental = experimental
+        # GIL-only primitives are not used when targeting a free-threaded build
+        # (e.g. because they return a borrowed reference that could be unsafe)
+        self.gil_only = gil_only
         # Dependencies for the primitive, such as a capsule that needs to imported
         # and configured to call the primitive.
         self.dependencies = dependencies
@@ -1439,6 +1443,20 @@ class IntOp(RegisterOp):
     compatible representations. Fixed-width integers, short_int_rprimitive,
     bool_rprimitive and bit_rprimitive are supported.
 
+    Addition, subtraction, multiplication and left shift wrap around on
+    overflow (two's complement), unlike in C, where signed overflow is
+    undefined behavior. If the operation can't overflow, set no_overflow to
+    generate a plain C operation, which C compilers may be able to optimize
+    better. Only addition, subtraction and multiplication support no_overflow.
+
+    For fixed-width native int types, shifts are defined for all operand
+    values, unlike in C. The shift count is treated as unsigned, so a count
+    that is negative or at least the bit width of the type gives 0, or -1 for
+    a right shift of a negative value (like NumPy).
+
+    Division and modulus follow C semantics: the caller must ensure that the
+    divisor isn't zero and that there is no signed overflow (MIN / -1).
+
     For tagged (arbitrary-precision) integer ops look at mypyc.primitives.int_ops.
     """
 
@@ -1471,12 +1489,23 @@ class IntOp(RegisterOp):
         RIGHT_SHIFT: ">>",
     }
 
-    def __init__(self, type: RType, lhs: Value, rhs: Value, op: int, line: int = -1) -> None:
+    def __init__(
+        self,
+        type: RType,
+        lhs: Value,
+        rhs: Value,
+        op: int,
+        line: int = -1,
+        *,
+        no_overflow: bool = False,
+    ) -> None:
         super().__init__(line)
         self.type = type
         self.lhs = lhs
         self.rhs = rhs
         self.op = op
+        # If true, the operation is known to not overflow (only for ADD, SUB and MUL)
+        self.no_overflow = no_overflow
 
     def sources(self) -> list[Value]:
         return [self.lhs, self.rhs]
@@ -1792,10 +1821,10 @@ class SetElement(RegisterOp):
         self.field = field
 
     def sources(self) -> list[Value]:
-        return [self.src]
+        return [self.src, self.item]
 
     def set_sources(self, new: list[Value]) -> None:
-        (self.src,) = new
+        self.src, self.item = new
 
     def stolen(self) -> list[Value]:
         return [self.src]
@@ -1812,13 +1841,16 @@ class LoadAddress(RegisterOp):
       type: Type of the loaded address(e.g. ptr/object_ptr)
       src: Source value (str for globals like 'PyList_Type',
            Register for temporary values or locals, LoadStatic
-           for statics.)
+           for statics, FuncDecl for the wrapper function of a
+           native function.)
     """
 
     error_kind = ERR_NEVER
     is_borrowed = True
 
-    def __init__(self, type: RType, src: str | Register | LoadStatic, line: int = -1) -> None:
+    def __init__(
+        self, type: RType, src: str | Register | LoadStatic | FuncDecl, line: int = -1
+    ) -> None:
         super().__init__(line)
         self.type = type
         self.src = src

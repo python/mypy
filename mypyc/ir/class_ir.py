@@ -105,8 +105,15 @@ class ClassIR:
         # An augmented class has additional methods separate from what mypyc generates.
         # Right now the only one is dataclasses.
         self.is_augmented = False
+        # Does this (non-extension) class have class decorators other than the ones native
+        # classes support? These can replace the class with an arbitrary object, such as a
+        # functools.cache wrapper, so the name of the class may not refer to the class.
+        self.is_decorated = False
         # Does this inherit from a Python class?
         self.inherits_python = False
+        # Is weak reference support explicitly requested via @mypyc_attr(weakrefs=True)?
+        # Use supports_weakrefs() to also consider base classes.
+        self._weakrefs = False
         # Do instances of this class have __dict__?
         self.has_dict = False
         # Do we allow interpreted subclasses? Derived from a mypyc_attr.
@@ -317,7 +324,13 @@ class ClassIR:
     @property
     def needs_getseters_table(self) -> bool:
         """Do we generate a tp_getset table exposing the attributes to Python?"""
-        return self.needs_getseters or not self.is_generated or self.has_dict
+        return (
+            self.needs_getseters
+            or not self.is_generated
+            or self.has_dict
+            # For the __weakref__ getset
+            or self.has_weakref_list()
+        )
 
     def attrs_are_thread_confined(self) -> bool:
         """Can these attributes safely use plain access in free-threaded builds?
@@ -369,12 +382,21 @@ class ClassIR:
         return True
 
     def is_method_final(self, name: str) -> bool:
+        method_decl: FuncDecl | None = None
+        try:
+            method_decl = self.method_decl(name)
+        except KeyError:
+            pass
+        # A declared @final method cannot be overridden in checked code. Trust
+        # this even when interpreted subclasses cannot be enumerated.
+        if method_decl is not None and method_decl.is_final:
+            return True
+
         subs = self.subclasses()
         if subs is None:
             return self.is_final_class
 
-        if self.has_method(name):
-            method_decl = self.method_decl(name)
+        if method_decl is not None:
             for subc in subs:
                 if subc.method_decl(name) != method_decl:
                     return False
@@ -422,8 +444,31 @@ class ClassIR:
         res = self.get_method_and_class(name, prefer_method=prefer_method)
         return res[0] if res else None
 
+    def get_native_init(self) -> FuncIR | None:
+        """Return the __init__ method that is called natively to initialize instances, if any.
+
+        A decorated __init__ isn't one. Like any decorated method it has no method
+        declaration, since only the decorated callable in the type dict can be called.
+        Instances are then initialized through tp_init, as if __init__ wasn't native.
+        """
+        res = self.get_method_and_class("__init__")
+        if res is None or "__init__" not in res[1].method_decls:
+            return None
+        return res[0]
+
     def has_method_decl(self, name: str) -> bool:
         return any(name in ir.method_decls for ir in self.mro)
+
+    def has_non_native_new(self) -> bool:
+        """Are instances created by a __new__ method that isn't called natively?
+
+        A decorated __new__ is one. Like any decorated method it has no method
+        declaration, since only the decorated callable in the type dict can be called.
+        Instances are then created like instances of a Python class: tp_new looks up
+        __new__ in the type dict, and tp_init calls __init__.
+        """
+        res = self.get_method_and_class("__new__")
+        return res is not None and "__new__" not in res[1].method_decls
 
     def has_no_subclasses(self) -> bool:
         return self.children == [] and not self.allow_interpreted_subclasses
@@ -462,6 +507,49 @@ class ClassIR:
     def is_serializable(self) -> bool:
         return any(ci._serializable for ci in self.mro)
 
+    def supports_weakrefs(self) -> bool:
+        """Can weak references to instances of this class be created?
+
+        Native classes only support weak references if requested using
+        @mypyc_attr(weakrefs=True), since it has a per-instance memory cost. Like
+        Python subclasses, native subclasses of non-native classes always support weak
+        references, whether or not the base class does, since they already have
+        __dict__ storage, and adding weak reference storage next to it is free.
+        Subclasses of built-in types (such as Exception or dict) don't support weak
+        references yet.
+        """
+        if not self.is_ext_class:
+            # Non-native classes are ordinary heap types, so they always work.
+            return True
+        if self.builtin_base:
+            return False
+        return self.inherits_python or any(ci._weakrefs for ci in self.mro)
+
+    def has_weakref_list(self) -> bool:
+        """Is this a native class with instances that have a weak reference list?
+
+        This is false for non-native classes, even though they support weak
+        references, since CPython manages the list for them. For native classes, the
+        list is either a field of the object struct (see has_weakref_slot()), or
+        it's stored next to __dict__ (at tp_weaklistoffset): either right after the
+        object struct (before 3.12) or in the managed pre-header (3.12+).
+        """
+        return self.is_ext_class and not self.is_trait and self.supports_weakrefs()
+
+    def has_weakref_slot(self) -> bool:
+        """Is the weak reference list stored in a field of the object struct?
+
+        Otherwise the list is stored next to __dict__, if weak references are
+        supported. A native base class that uses the field determines the offset of
+        the list in all subclasses.
+        """
+        return (
+            self.is_ext_class
+            and not self.is_trait
+            and not self.builtin_base
+            and any(ci._weakrefs and not ci.inherits_python for ci in self.mro)
+        )
+
     def serialize(self) -> JsonDict:
         return {
             "name": self.name,
@@ -471,8 +559,10 @@ class ClassIR:
             "is_abstract": self.is_abstract,
             "is_generated": self.is_generated,
             "is_augmented": self.is_augmented,
+            "is_decorated": self.is_decorated,
             "is_final_class": self.is_final_class,
             "inherits_python": self.inherits_python,
+            "_weakrefs": self._weakrefs,
             "has_dict": self.has_dict,
             "allow_interpreted_subclasses": self.allow_interpreted_subclasses,
             "needs_getseters": self.needs_getseters,
@@ -541,8 +631,10 @@ class ClassIR:
         ir.is_abstract = data["is_abstract"]
         ir.is_ext_class = data["is_ext_class"]
         ir.is_augmented = data["is_augmented"]
+        ir.is_decorated = data["is_decorated"]
         ir.is_final_class = data["is_final_class"]
         ir.inherits_python = data["inherits_python"]
+        ir._weakrefs = data["_weakrefs"]
         ir.has_dict = data["has_dict"]
         ir.allow_interpreted_subclasses = data["allow_interpreted_subclasses"]
         ir.needs_getseters = data["needs_getseters"]
@@ -607,11 +699,20 @@ class NonExtClassInfo:
     the class annotations dictionary, and the metaclass.
     """
 
-    def __init__(self, dict: Value, bases: Value, anns: Value, metaclass: Value) -> None:
+    def __init__(
+        self,
+        dict: Value,
+        bases: Value,
+        anns: Value,
+        metaclass: Value,
+        orig_bases: Value | None = None,
+    ) -> None:
         self.dict = dict
         self.bases = bases
         self.anns = anns
         self.metaclass = metaclass
+        # Original expressions, before resolving __mro_entries__, if resolution was needed.
+        self.orig_bases = orig_bases
 
 
 def serialize_vtable_entry(entry: VTableMethod) -> JsonDict:

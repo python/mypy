@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Any
 
 import pytest
@@ -49,7 +49,11 @@ files = [
     "run-i64.test",
     "run-i32.test",
     "run-i16.test",
+    "run-i8.test",
     "run-u8.test",
+    "run-u64.test",
+    "run-u32.test",
+    "run-u16.test",
     "run-floats.test",
     "run-math.test",
     "run-bools.test",
@@ -66,6 +70,7 @@ files = [
     "run-classes.test",
     "run-traits.test",
     "run-generators.test",
+    "run-generator-exprs.test",
     "run-generics.test",
     "run-multimodule.test",
     "run-bench.test",
@@ -147,7 +152,7 @@ def run_setup(script_name: str, script_args: list[str]) -> bool:
 
 
 @contextlib.contextmanager
-def chdir_manager(target: str) -> Iterator[None]:
+def chdir_manager(target: str) -> Generator[None]:
     dir = os.getcwd()
     os.chdir(target)
     try:
@@ -293,6 +298,7 @@ class TestRun(MypycDataSuite):
                 depends_on_librt_internal=librt_internal,
                 experimental_features=experimental_features,
                 strict_traceback_checks=True,
+                strict_accept_checks=True,
             )
             result = emitmodule.parse_and_typecheck(
                 sources=sources,
@@ -439,7 +445,9 @@ class TestRun(MypycDataSuite):
                 outlines = [
                     fix_native_line_number(line, testcase.file, testcase.line) for line in outlines
                 ]
-            assert_test_output(testcase, outlines, msg, expected)
+            assert_test_output(
+                testcase, outlines, msg, expected, incremental_step=incremental_step
+            )
 
         if incremental_step > 1 and options.incremental:
             suffix = "" if incremental_step == 2 else str(incremental_step - 1)

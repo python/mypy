@@ -18,7 +18,7 @@ from mypy_extensions import i64
 
 orjson: Any
 try:
-    import orjson  # type: ignore[import-not-found, no-redef, unused-ignore]
+    import meteorjson as orjson  # type: ignore[import-not-found, no-redef, unused-ignore]
 except ImportError:
     orjson = None
 
@@ -492,10 +492,10 @@ def get_unique_redefinition_name(name: str, existing: Container[str]) -> str:
 def check_python_version(program: str) -> None:
     """Report issues with the Python used to run mypy, dmypy, or stubgen"""
     # Check for known bad Python versions.
-    if sys.version_info[:2] < (3, 10):  # noqa: UP036, RUF100
+    if sys.version_info[:2] < (3, 11):  # noqa: UP036, RUF100
         sys.exit(
-            "Running {name} with Python 3.9 or lower is not supported; "
-            "please upgrade to 3.10 or newer".format(name=program)
+            "Running {name} with Python 3.10 or lower is not supported; "
+            "please upgrade to 3.11 or newer".format(name=program)
         )
 
 
@@ -614,9 +614,10 @@ class FancyFormatter:
     ) -> None:
         self.hide_error_codes = hide_error_codes
         self.hide_success = hide_success
+        self.colors: dict[str, str] = {}
 
         # Check if we are in a human-facing terminal on a supported platform.
-        if sys.platform not in ("linux", "darwin", "win32", "emscripten"):
+        if sys.platform not in ("linux", "darwin", "win32", "emscripten", "gnu0"):
             self.dummy_term = True
             return
         if not should_force_color() and (not f_out.isatty() or not f_err.isatty()):
@@ -1009,8 +1010,13 @@ def get_available_threads() -> int:
     # Not available on old Python versions on some platforms.
     if sys.platform == "linux":
         affinity = os.sched_getaffinity(0)
-    if PSUTIL_AVAILABLE and sys.platform != "darwin":
-        # Currently not supported on macOS.
+    if (
+        PSUTIL_AVAILABLE
+        # This matches platform availability in psutil docs.
+        and (psutil.LINUX or psutil.WINDOWS or psutil.FREEBSD)
+        # This is redundant, but needed for self-check.
+        and sys.platform != "darwin"
+    ):
         affinity = psutil.Process().cpu_affinity()
 
     assert cpu_count is not None

@@ -565,3 +565,20 @@ L2:
 L3:
     r7 = box(None, 1)
     return r7
+
+[case testDictKeywordDisplay]
+def keywords(x: int, y: object) -> dict[str, object]:
+    return dict(left=x, right=y)
+[out]
+def keywords(x, y):
+    x :: int
+    y :: object
+    r0, r1 :: str
+    r2 :: object
+    r3 :: dict
+L0:
+    r0 = 'left'
+    r1 = 'right'
+    r2 = box(int, x)
+    r3 = CPyDict_Build(2, r0, r2, r1, y)
+    return r3

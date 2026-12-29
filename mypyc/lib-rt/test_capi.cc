@@ -130,6 +130,15 @@ TEST_F(CAPITest, test_is_short_int) {
     EXPECT_TRUE(CPyTagged_CheckShort(-4));
 }
 
+TEST_F(CAPITest, test_cached_ints) {
+    // Include both boundaries of the usual small int cache.
+    for (int i = -6; i <= 257; i++) {
+        PyObject *n = PyLong_FromLong(i);
+        EXPECT_EQ(CPyTagged_FromObject(n), CPyTagged_ShortFromInt(i));
+        Py_DECREF(n);
+    }
+}
+
 TEST_F(CAPITest, test_obj_to_short_int) {
     EXPECT_EQ(CPyTagged_FromObject(int_from_str("0")), CPyTagged_ShortFromInt(0));
     EXPECT_EQ(CPyTagged_FromObject(int_from_str("1234")), CPyTagged_ShortFromInt(1234));

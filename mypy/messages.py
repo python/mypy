@@ -11,10 +11,9 @@ checker but we are moving away from this convention.
 
 from __future__ import annotations
 
-import difflib
 import itertools
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from textwrap import dedent
 from typing import Any, Final, cast
@@ -212,7 +211,7 @@ class MessageBuilder:
             self.errors.add_error_info(info)
 
     @contextmanager
-    def disable_type_names(self) -> Iterator[None]:
+    def disable_type_names(self) -> Generator[None]:
         self._disable_type_names.append(True)
         try:
             yield
@@ -1755,7 +1754,9 @@ class MessageBuilder:
             context,
         )
 
-    def overloaded_signatures_param_specific(self, index: int, context: Context) -> None:
+    def overloaded_signatures_param_specific(
+        self, index: int, context: Context, positional_only_args: list[str]
+    ) -> None:
         self.fail(
             (
                 f"Overloaded function implementation does not accept all possible parameters "
@@ -1763,6 +1764,9 @@ class MessageBuilder:
             ),
             context,
         )
+        if positional_only_args:
+            names = ", ".join(f'"{name}"' for name in positional_only_args)
+            self.note(f"Consider marking {names} positional-only in signature {index}", context)
 
     def overloaded_signatures_ret_specific(self, index: int, context: Context) -> None:
         self.fail(
@@ -2673,7 +2677,14 @@ def format_type_inner(
         return ", ".join(format(typ) for typ in types)
 
     def format_union_items(types: Sequence[Type]) -> list[str]:
-        formatted = [format(typ) for typ in types if format(typ) != "None"]
+        formatted = []
+        has_none = False
+        for typ in types:
+            item = format(typ)
+            if item == "None":
+                has_none = True
+            else:
+                formatted.append(item)
         if len(formatted) > MAX_UNION_ITEMS and verbosity == 0:
             more = len(formatted) - MAX_UNION_ITEMS // 2
             formatted = formatted[: MAX_UNION_ITEMS // 2]
@@ -2681,7 +2692,7 @@ def format_type_inner(
             more = 0
         if more:
             formatted.append(f"<{more} more items>")
-        if any(format(typ) == "None" for typ in types):
+        if has_none:
             formatted.append("None")
         return formatted
 
@@ -3124,7 +3135,7 @@ def pretty_callable(tp: CallableType, options: Options, skip_self: bool = False)
         # TODO: avoid different logic for incremental runs.
         first_arg = get_first_arg(tp)
 
-    if tp.is_type_obj():
+    if tp.is_type_obj() or not tp.is_bound:
         skip_self = True
     if first_arg and not skip_self:
         if s:
@@ -3380,25 +3391,37 @@ def find_defining_module(modules: dict[str, MypyFile], typ: CallableType) -> Myp
 COMMON_MISTAKES: Final[dict[str, Sequence[str]]] = {"add": ("append", "extend")}
 
 
-def _real_quick_ratio(a: str, b: str) -> float:
-    # this is an upper bound on difflib.SequenceMatcher.ratio
-    # similar to difflib.SequenceMatcher.real_quick_ratio, but faster since we don't instantiate
-    al = len(a)
-    bl = len(b)
-    return 2.0 * min(al, bl) / (al + bl)
-
-
 def best_matches(current: str, options: Collection[str], n: int) -> list[str]:
-    if not current:
+    size = len(current)
+    CUTOFF = 0.75
+    # Lengths where LCS could score strictly above 0.75
+    lo = 3 * size // 5 + 1
+    hi = (5 * size - 1) // 3
+    candidates = [s for s in options if lo <= len(s) <= hi]
+    if len(candidates) >= 100:
+        candidates = [s for s in candidates if abs(len(s) - size) <= 1]
+    if not candidates:
         return []
-    # narrow down options cheaply
-    options = [o for o in options if _real_quick_ratio(current, o) > 0.75]
-    if len(options) >= 50:
-        options = [o for o in options if abs(len(o) - len(current)) <= 1]
 
-    ratios = {option: difflib.SequenceMatcher(a=current, b=option).ratio() for option in options}
-    options = [option for option, ratio in ratios.items() if ratio > 0.75]
-    return sorted(options, key=lambda v: (-ratios[v], v))[:n]
+    # https://allisons.org/ll/Publications/1986IPL
+    # Record all positions where each character occurs in current.
+    masks: dict[str, int] = {}
+    for i, c in enumerate(current):
+        masks[c] = masks.get(c, 0) | (1 << i)
+
+    matches: set[tuple[float, str]] = set()
+    for s in candidates:
+        # Bit i is set if including current[i] increases the LCS length
+        # for the prefix of s processed so far
+        row = 0
+        for c in s:
+            x = row | masks.get(c, 0)
+            row = x & ~(x - ((row << 1) | 1))
+        score = 2.0 * row.bit_count() / (size + len(s))
+        if score > CUTOFF:
+            matches.add((-score, s))
+
+    return [s for _, s in sorted(matches)[:n]]
 
 
 def pretty_seq(args: Sequence[str], conjunction: str) -> str:

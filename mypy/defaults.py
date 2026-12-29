@@ -8,7 +8,7 @@ from typing import Final
 # Earliest fully supported Python 3.x version. Used as the default Python
 # version in tests. Mypy wheels should be built starting with this version,
 # and CI tests should be run on this version (and later versions).
-PYTHON3_VERSION: Final = (3, 10)
+PYTHON3_VERSION: Final = (3, 11)
 
 # Earliest Python 3.x version supported via --python-version 3.x. To run
 # mypy, at least version PYTHON3_VERSION is needed.
@@ -60,6 +60,8 @@ WORKER_START_INTERVAL: Final = 0.03 if slow_fs else 0.01
 WORKER_START_TIMEOUT: Final = 10 if slow_fs else 3
 WORKER_SHUTDOWN_TIMEOUT: Final = 3 if sys.platform != "win32" else 10
 
-WORKER_CONNECTION_TIMEOUT: Final = 10
+# On macOS some (binary) mypy plugins can take a lot of time to import
+# because of XProtect scanning.
+WORKER_CONNECTION_TIMEOUT: Final = 30 if sys.platform == "darwin" else 10
 WORKER_IDLE_TIMEOUT: Final = 600
 WORKER_DONE_TIMEOUT: Final = 600

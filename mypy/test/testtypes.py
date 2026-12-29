@@ -540,6 +540,7 @@ class TypeOpsSuite(Suite):
         assert_type(Instance, to)
         # The original class still can be false
         assert self.fx.a.can_be_false
+        assert_equal(true_only(self.fx.bool_type), self.fx.lit_true)
 
     def test_true_only_of_union(self) -> None:
         tup_type = self.tuple(AnyType(TypeOfAny.special_form))
@@ -579,6 +580,7 @@ class TypeOpsSuite(Suite):
         assert_type(Instance, fo)
         # The original class still can be true
         assert self.fx.a.can_be_true
+        assert_equal(false_only(self.fx.bool_type), self.fx.lit_false)
 
     def test_false_only_of_union(self) -> None:
         with state.strict_optional_set(True):
@@ -611,6 +613,49 @@ class TypeOpsSuite(Suite):
         self.assert_simplified_union(
             [fx.b, UnionType([fx.c, UnionType([fx.d])])], UnionType([fx.b, fx.c, fx.d])
         )
+
+    def test_disjoint_union_items(self) -> None:
+        fx = self.fx
+        with state.strict_optional_set(True):
+            for other in (fx.nonet, fx.d):
+                items: list[Type] = [other, fx.ga]
+                result = make_simplified_union(items, line=12, column=3)
+                assert isinstance(result, UnionType)
+                assert result.items == items and result.items is not items
+                assert (result.line, result.column) == (12, 3)
+                assert narrow_declared_type(result, fx.ga.copy_modified()) is fx.ga
+            self.assert_simplified_union([fx.o, fx.nonet], fx.o)
+            self.assert_simplified_union([fx.b, fx.d, fx.a], UnionType([fx.d, fx.a]))
+        with state.strict_optional_set(False):
+            self.assert_simplified_union([fx.ga, fx.nonet], fx.ga)
+
+    def test_union_items_with_inherited_promotion(self) -> None:
+        fx = self.fx
+        fx.ai._promote = [fx.d]
+        with state.strict_optional_set(True):
+            # B inherits A's promotion to D. Only narrowing considers it.
+            self.assert_simplified_union([fx.d, fx.b], UnionType([fx.d, fx.b]))
+            assert narrow_declared_type(UnionType([fx.d, fx.nonet]), fx.b) == fx.b
+
+    def test_union_items_with_alternate_promotion(self) -> None:
+        fx = self.fx
+        integer = Instance(fx.make_type_info("builtins.int", mro=[fx.oi]), [])
+        native = Instance(fx.make_type_info("mypy_extensions.i64", mro=[fx.oi]), [])
+        # Exercise alt_promote without a reverse entry in integer.type._promote.
+        native.type.alt_promote = integer
+        with state.strict_optional_set(True):
+            self.assert_simplified_union([native, integer], UnionType([native, integer]))
+            assert narrow_declared_type(UnionType([native, fx.nonet]), integer) is native
+            assert narrow_declared_type(UnionType([integer, fx.nonet]), native) is integer
+
+    def test_narrow_literal_unions(self) -> None:
+        fx = self.fx
+        with state.strict_optional_set(True):
+            declared = UnionType([fx.lit1, fx.lit2, fx.lit3])
+            narrowed = UnionType([fx.lit3, fx.lit1])
+            result = get_proper_type(narrow_declared_type(declared, narrowed))
+            assert isinstance(result, UnionType)
+            assert result.items == [fx.lit1, fx.lit3]
 
     def test_simplified_union_with_literals(self) -> None:
         fx = self.fx
@@ -685,6 +730,13 @@ class TypeOpsSuite(Suite):
     def assert_simplified_union(self, original: list[Type], union: Type) -> None:
         assert_equal(make_simplified_union(original), union)
         assert_equal(make_simplified_union(list(reversed(original))), union)
+
+    def test_type_object_callable_overlap_is_symmetric(self) -> None:
+        cls = self.fx.type_c
+        for ret, expected in [(self.fx.c, True), (self.fx.d, False)]:
+            factory = self.fx.callable(ret)
+            assert is_overlapping_types(cls, factory, overlap_for_overloads=True) == expected
+            assert is_overlapping_types(factory, cls, overlap_for_overloads=True) == expected
 
     def test_generic_callable_overlap_is_symmetric(self) -> None:
         any_type = AnyType(TypeOfAny.from_omitted_generics)
@@ -838,21 +890,45 @@ class JoinSuite(Suite):
             self.assert_join(t, UnboundType("X"), self.fx.anyt)
 
     def test_any_type(self) -> None:
-        # Join against 'Any' type always results in 'Any'.
         with state.strict_optional_set(False):
             self.assert_join(NoneType(), self.fx.anyt, self.fx.anyt)
 
         for t in [
-            self.fx.anyt,
             self.fx.a,
-            self.fx.o,
-            NoneType(),
             UnboundType("x"),
             self.fx.t,
             self.tuple(),
             self.callable(self.fx.a, self.fx.b),
         ]:
-            self.assert_join(t, self.fx.anyt, self.fx.anyt)
+            self.assert_join(t, self.fx.anyt, UnionType([t, self.fx.anyt]))
+            self.assert_join(self.fx.anyt, t, UnionType([t, self.fx.anyt]))
+
+        self.assert_join(self.fx.anyt, self.fx.anyt, self.fx.anyt)
+
+        self.assert_join(self.fx.o, self.fx.anyt, self.fx.o)
+        self.assert_join(NoneType(), self.fx.anyt, UnionType([self.fx.anyt, NoneType()]))
+        self.assert_join(UninhabitedType(), self.fx.anyt, self.fx.anyt)
+
+        self.assert_join(self.fx.anyt, self.fx.o, self.fx.o)
+        self.assert_join(self.fx.anyt, NoneType(), UnionType([self.fx.anyt, NoneType()]))
+        self.assert_join(self.fx.anyt, UninhabitedType(), self.fx.anyt)
+
+    def test_any_type_with_union(self) -> None:
+        self.assert_join(
+            UnionType([self.fx.a, self.fx.anyt]),
+            self.fx.anyt,
+            UnionType([self.fx.a, self.fx.anyt]),
+        )
+        self.assert_join(
+            self.fx.anyt,
+            UnionType([self.fx.a, self.fx.anyt]),
+            UnionType([self.fx.a, self.fx.anyt]),
+        )
+        self.assert_join(
+            UnionType([self.fx.a, self.fx.anyt]),
+            UnionType([self.fx.a, self.fx.anyt]),
+            UnionType([self.fx.a, self.fx.anyt]),
+        )
 
     def test_mixed_truth_restricted_type_simple(self) -> None:
         # make_simplified_union against differently restricted truthiness types drops restrictions.
@@ -883,7 +959,7 @@ class JoinSuite(Suite):
         with state.strict_optional_set(True):
             self.assert_join(self.fx.ga, self.fx.nonet, UnionType([self.fx.ga, NoneType()]))
 
-        self.assert_join(self.fx.ga, self.fx.anyt, self.fx.anyt)
+        self.assert_join(self.fx.ga, self.fx.anyt, UnionType([self.fx.ga, self.fx.anyt]))
 
         for t in [
             self.fx.a,
@@ -936,7 +1012,9 @@ class JoinSuite(Suite):
         self.assert_join(
             self.callable(self.fx.a, self.fx.a, self.fx.anyt, self.fx.a),
             self.callable(self.fx.a, self.fx.anyt, self.fx.a, self.fx.anyt),
-            self.callable(self.fx.a, self.fx.anyt, self.fx.anyt, self.fx.anyt),
+            self.callable(
+                self.fx.a, self.fx.anyt, self.fx.anyt, UnionType([self.fx.a, self.fx.anyt])
+            ),
         )
 
     def test_overloaded(self) -> None:
@@ -1014,12 +1092,14 @@ class JoinSuite(Suite):
 
     def test_type_type(self) -> None:
         self.assert_join(self.fx.type_a, self.fx.type_b, self.fx.type_a)
-        self.assert_join(self.fx.type_b, self.fx.type_any, self.fx.type_any)
+        self.assert_join(
+            self.fx.type_b, self.fx.type_any, UnionType([self.fx.type_b, self.fx.type_any])
+        )
         self.assert_join(self.fx.type_b, self.fx.type_type, self.fx.type_type)
         self.assert_join(self.fx.type_b, self.fx.type_c, self.fx.type_a)
         self.assert_join(self.fx.type_c, self.fx.type_d, TypeType.make_normalized(self.fx.o))
         self.assert_join(self.fx.type_type, self.fx.type_any, self.fx.type_type)
-        self.assert_join(self.fx.type_b, self.fx.anyt, self.fx.anyt)
+        self.assert_join(self.fx.type_b, self.fx.anyt, UnionType([self.fx.type_b, self.fx.anyt]))
 
     def test_literal_type(self) -> None:
         a = self.fx.a
@@ -1033,7 +1113,7 @@ class JoinSuite(Suite):
         self.assert_join(lit1, d, self.fx.o)
         self.assert_join(lit1, lit2, a)
         self.assert_join(lit1, lit3, self.fx.o)
-        self.assert_join(lit1, self.fx.anyt, self.fx.anyt)
+        self.assert_join(lit1, self.fx.anyt, UnionType([lit1, self.fx.anyt]))
         self.assert_join(UnionType([lit1, lit2]), lit2, UnionType([lit1, lit2]))
         self.assert_join(UnionType([lit1, lit2]), a, a)
         self.assert_join(UnionType([lit1, lit3]), a, UnionType([a, lit3]))
@@ -1322,7 +1402,12 @@ class MeetSuite(Suite):
         self.assert_meet(
             self.callable(self.fx.a, self.fx.a, self.fx.anyt, self.fx.a),
             self.callable(self.fx.a, self.fx.anyt, self.fx.a, self.fx.anyt),
-            self.callable(self.fx.a, self.fx.anyt, self.fx.anyt, self.fx.anyt),
+            self.callable(
+                self.fx.a,
+                UnionType([self.fx.a, self.fx.anyt]),
+                UnionType([self.fx.a, self.fx.anyt]),
+                self.fx.a,
+            ),
         )
 
     def test_meet_interface_types(self) -> None:

@@ -1,0 +1,15 @@
+[case testNoneCoalescingOperator]
+# flags: --no-native-parser
+# TODO remove flag once ast_serialize / ruff supports '??'
+from typing import Literal, assert_type
+a: int
+b: int | str | None
+c: Literal[3, "", False] | bytes
+d: Literal[3, "", False] | bytes | None
+e: None
+
+assert_type(a ?? "", int)
+assert_type(b ?? "", int | str)
+assert_type(c ?? "", Literal[3, "", False] | bytes)
+assert_type(d ?? "", Literal[3, "", False] | bytes)
+assert_type(e ?? a, int)

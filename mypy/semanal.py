@@ -51,17 +51,16 @@ Some important properties:
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any, Final, TypeAlias as _TypeAlias, TypeGuard, TypeVar, cast
-from typing_extensions import assert_never
 
 from mypy import errorcodes as codes, message_registry
 from mypy.constant_fold import constant_fold_expr
 from mypy.errorcodes import PROPERTY_DECORATOR, ErrorCode
 from mypy.errors import Errors, report_internal_error
 from mypy.exprtotype import TypeTranslationError, expr_to_unanalyzed_type
-from mypy.message_registry import ErrorMessage
+from mypy.message_registry import CANNOT_DECLARE_TYPE_OF_SPECIAL_FORM, ErrorMessage
 from mypy.messages import (
     SUGGESTED_TEST_FIXTURES,
     TYPES_FOR_UNIMPORTED_HINTS,
@@ -137,7 +136,6 @@ from mypy.nodes import (
     ListExpr,
     Lvalue,
     MatchStmt,
-    MaybeTypeExpression,
     MemberExpr,
     MypyFile,
     NamedTupleExpr,
@@ -580,7 +578,7 @@ class SemanticAnalyzer(
         return self._final_iteration
 
     @contextmanager
-    def allow_unbound_tvars_set(self) -> Iterator[None]:
+    def allow_unbound_tvars_set(self) -> Generator[None]:
         old = self.allow_unbound_tvars
         self.allow_unbound_tvars = True
         try:
@@ -591,7 +589,7 @@ class SemanticAnalyzer(
     @contextmanager
     def inside_except_star_block_set(
         self, value: bool, entering_loop: bool = False
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         old = self.inside_except_star_block
         self.inside_except_star_block = value
 
@@ -918,7 +916,7 @@ class SemanticAnalyzer(
     @contextmanager
     def file_context(
         self, file_node: MypyFile, options: Options, active_type: TypeInfo | None = None
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Configure analyzer for analyzing targets within a file/class.
 
         Args:
@@ -1302,7 +1300,7 @@ class SemanticAnalyzer(
             self.analyze_overloaded_func_def(defn)
 
     @contextmanager
-    def overload_item_set(self, item: int | None) -> Iterator[None]:
+    def overload_item_set(self, item: int | None) -> Generator[None]:
         self.current_overload_item = item
         try:
             yield
@@ -1337,8 +1335,7 @@ class SemanticAnalyzer(
             types = [typ]
         else:
             # This is a normal overload. Find the item signatures, the
-            # implementation (if outside a stub), and any missing @overload
-            # decorators.
+            # implementation (if present), and any missing @overload decorators.
             types, impl, non_overload_indexes = self.analyze_overload_sigs_and_impl(defn)
             defn.impl = impl
             if non_overload_indexes:
@@ -1467,8 +1464,7 @@ class SemanticAnalyzer(
                 assert isinstance(callable, CallableType)
                 callable.definition = item
                 if not any(refers_to_fullname(dec, OVERLOAD_NAMES) for dec in item.decorators):
-                    if i == len(defn.items) - 1 and not self.is_stub_file:
-                        # Last item outside a stub is impl
+                    if i == len(defn.items) - 1:
                         impl = item
                     else:
                         # Oops it wasn't an overload after all. A clear error
@@ -1484,7 +1480,7 @@ class SemanticAnalyzer(
                 # becomes an explicit override.
                 defn.is_explicit_override |= item.func.is_explicit_override
             elif isinstance(item, FuncDef):
-                if i == len(defn.items) - 1 and not self.is_stub_file:
+                if i == len(defn.items) - 1:
                     impl = item
                 else:
                     non_overload_indexes.append(i)
@@ -1503,17 +1499,9 @@ class SemanticAnalyzer(
         if some_overload_decorators:
             # Some of them were overloads, but not all.
             for idx in non_overload_indexes:
-                if self.is_stub_file:
-                    self.fail(
-                        "An implementation for an overloaded function "
-                        "is not allowed in a stub file",
-                        defn.items[idx],
-                    )
-                else:
-                    self.fail(
-                        "The implementation for an overloaded function must come last",
-                        defn.items[idx],
-                    )
+                self.fail(
+                    "The implementation for an overloaded function must come last", defn.items[idx]
+                )
         else:
             for idx in non_overload_indexes[1:]:
                 self.name_already_defined(defn.name, defn.items[idx], defn.items[0])
@@ -1878,7 +1866,7 @@ class SemanticAnalyzer(
                 return None
             tvs.append((p.name, tv))
 
-            if self.is_defined_type_param(p.name):
+            if self.get_defined_type_param(p.name):
                 self.fail(f'"{p.name}" already defined as a type parameter', context)
             else:
                 assert self.add_symbol(
@@ -1887,15 +1875,13 @@ class SemanticAnalyzer(
 
         return tvs
 
-    def is_defined_type_param(self, name: str) -> bool:
-        for names in self.locals:
-            if names is None:
-                continue
-            if name in names:
+    def get_defined_type_param(self, name: str) -> TypeVarLikeExpr | None:
+        for names in reversed(self.locals):
+            if names is not None and name in names:
                 node = names[name].node
                 if isinstance(node, TypeVarLikeExpr):
-                    return True
-        return False
+                    return node
+        return None
 
     def analyze_type_param(
         self, type_param: TypeParam, context: Context
@@ -2340,18 +2326,11 @@ class SemanticAnalyzer(
         removed: list[int] = []
         declared_tvars: TypeVarLikeList = []
         is_protocol = False
-        has_type_var_tuple = False
         if defn.type_args is not None:
             for p in defn.type_args:
-                node = self.lookup(p.name, context)
-                assert node is not None
-                assert isinstance(node.node, TypeVarLikeExpr)
-                if isinstance(node.node, TypeVarTupleExpr):
-                    if has_type_var_tuple:
-                        self.fail("Can only use one type var tuple in a class def", context)
-                        continue
-                    has_type_var_tuple = True
-                declared_tvars.append((p.name, node.node))
+                node = self.get_defined_type_param(p.name)
+                assert isinstance(node, TypeVarLikeExpr)
+                declared_tvars.append((p.name, node))
 
         for i, base_expr in enumerate(base_type_exprs):
             if isinstance(base_expr, StarExpr):
@@ -2363,7 +2342,7 @@ class SemanticAnalyzer(
             except TypeTranslationError:
                 # This error will be caught later.
                 continue
-            result = self.analyze_class_typevar_declaration(base, has_type_var_tuple)
+            result = self.analyze_class_typevar_declaration(base)
             if result is not None:
                 tvars = result[0]
                 is_protocol |= result[1]
@@ -2414,12 +2393,11 @@ class SemanticAnalyzer(
             # grained incremental mode.
             defn.removed_base_type_exprs.append(defn.base_type_exprs[i])
             del base_type_exprs[i]
+        declared_tvars = self.pre_validate_declared_tvars(declared_tvars, context, "class")
         tvar_defs = self.tvar_defs_from_tvars(declared_tvars, context)
         return base_type_exprs, tvar_defs, is_protocol, declared_tvars
 
-    def analyze_class_typevar_declaration(
-        self, base: Type, has_type_var_tuple: bool
-    ) -> tuple[TypeVarLikeList, bool] | None:
+    def analyze_class_typevar_declaration(self, base: Type) -> tuple[TypeVarLikeList, bool] | None:
         """Analyze type variables declared using Generic[...] or Protocol[...].
 
         Args:
@@ -2445,11 +2423,6 @@ class SemanticAnalyzer(
                 tag = self.track_incomplete_refs()
                 tvar = self.analyze_unbound_tvar(arg)
                 if tvar:
-                    if isinstance(tvar[1], TypeVarTupleExpr):
-                        if has_type_var_tuple:
-                            self.fail("Can only use one type var tuple in a class def", base)
-                            continue
-                        has_type_var_tuple = True
                     tvars.append(tvar)
                 elif not self.found_incomplete_ref(tag):
                     self.fail("Free type variable expected in %s[...]" % sym.node.name, base)
@@ -2478,7 +2451,10 @@ class SemanticAnalyzer(
         assert not is_unpacked or not is_typealias_param, "Mutually exclusive conditions"
         sym = self.lookup_qualified(t.name, t)
         if sym and isinstance(sym.node, PlaceholderNode):
-            self.record_incomplete_ref()
+            if self.final_iteration:
+                self.cannot_resolve_name(t.name, "name", t)
+            else:
+                self.record_incomplete_ref()
         if not is_unpacked and sym and isinstance(sym.node, ParamSpecExpr):
             if sym.fullname and not self.tvar_scope.allow_binding(sym.fullname):
                 # It's bound by our type variable scope
@@ -3136,7 +3112,7 @@ class SemanticAnalyzer(
                     node.node,
                     module_public=module_public,
                     module_hidden=module_hidden,
-                    becomes_typeinfo=True,
+                    becomes_typeinfo=node.node.becomes_typeinfo,
                 )
         # NOTE: we take the original node even for final `Var`s. This is to support
         # a common pattern when constants are re-exported (same applies to import *).
@@ -3385,6 +3361,10 @@ class SemanticAnalyzer(
                 special_form = True
             elif self.analyze_enum_assign(s):
                 special_form = True
+        elif isinstance(s.rvalue, OpExpr):
+            # In rare cases we may need to "backtrack", and make something we thought is
+            # an alias into a regular variable, see testUnionNewSyntaxUndefinedAttrNoCrash.
+            s.rvalue.analyzed = None
 
         if special_form:
             self.record_special_form_lvalue(s)
@@ -3533,6 +3513,11 @@ class SemanticAnalyzer(
                     return True
         elif isinstance(rv, IndexExpr) and isinstance(rv.base, RefExpr):
             return self.should_wait_rhs(rv.base)
+        if isinstance(rv, OpExpr) and rv.op == "|":
+            if self.is_stub_file:
+                return False
+            if self.should_wait_rhs(rv.left) or self.should_wait_rhs(rv.right):
+                return True
         elif isinstance(rv, CallExpr) and isinstance(rv.callee, RefExpr):
             # This is only relevant for builtin SCC where things like 'TypeVar'
             # may be not ready.
@@ -3543,7 +3528,7 @@ class SemanticAnalyzer(
         """Is this a valid r.h.s. for an alias definition?
 
         Note: this function should be only called for expressions where self.should_wait_rhs()
-        returns False.
+        returns False, keep these two functions "in sync".
         """
         if isinstance(rv, RefExpr) and self.is_type_ref(rv, bare=True):
             return True
@@ -3720,6 +3705,8 @@ class SemanticAnalyzer(
             )
             if internal_name is None:
                 return False
+            if s.type:
+                self.fail(CANNOT_DECLARE_TYPE_OF_SPECIAL_FORM.format("NamedTuple"), s)
             if internal_name != name:
                 self.fail(
                     'First argument to namedtuple() should be "{}", not "{}"'.format(
@@ -3760,6 +3747,8 @@ class SemanticAnalyzer(
             if isinstance(lvalue, MemberExpr):
                 self.fail("TypedDict type as attribute is not supported", lvalue)
                 return False
+            if s.type:
+                self.fail(CANNOT_DECLARE_TYPE_OF_SPECIAL_FORM.format("TypedDict"), s)
             # Yes, it's a valid typed dict, but defer if it is not ready.
             if not info:
                 self.mark_incomplete(name, lvalue, becomes_typeinfo=True)
@@ -3795,6 +3784,7 @@ class SemanticAnalyzer(
                 explicit_type=explicit,
                 is_final=s.is_final_def,
                 has_explicit_value=has_explicit_value,
+                rvalue=s.rvalue,
             )
 
     def analyze_rvalue_as_type_form(self, s: AssignmentStmt) -> None:
@@ -4072,6 +4062,24 @@ class SemanticAnalyzer(
             return typ.copy_modified(last_known_value=LiteralType(value=value, fallback=typ))
         return typ
 
+    def pre_validate_declared_tvars(
+        self, declared_tvars: TypeVarLikeList, ctx: Context, kind: str
+    ) -> TypeVarLikeList:
+        has_type_var_tuple = False
+        valid_declared_tvars = []
+        for name, node in declared_tvars:
+            if isinstance(node, TypeVarTupleExpr):
+                if has_type_var_tuple:
+                    self.fail(
+                        f"Can only use one TypeVarTuple in a {kind} definition",
+                        ctx,
+                        code=codes.TYPE_VAR,
+                    )
+                    continue
+                has_type_var_tuple = True
+            valid_declared_tvars.append((name, node))
+        return valid_declared_tvars
+
     def analyze_alias(
         self,
         name: str,
@@ -4108,6 +4116,7 @@ class SemanticAnalyzer(
         found_type_vars = self.find_type_var_likes(typ)
         namespace = self.qualified_name(name)
         alias_type_vars = found_type_vars if declared_type_vars is None else declared_type_vars
+        alias_type_vars = self.pre_validate_declared_tvars(alias_type_vars, rvalue, "type alias")
         with self.tvar_scope_frame(self.tvar_scope.class_frame(namespace)):
             tvar_defs = self.tvar_defs_from_tvars(alias_type_vars, typ)
 
@@ -4247,6 +4256,9 @@ class SemanticAnalyzer(
             # annotations (see the second rule).
             return False
         if not pep_613 and not pep_695 and not self.can_be_type_alias(rvalue):
+            # Backtrack potential alias to a regular variable.
+            if existing and isinstance(existing.node, TypeAlias):
+                del self.current_symbol_table()[lvalue.name]
             return False
 
         if existing and not isinstance(existing.node, (PlaceholderNode, TypeAlias)):
@@ -4412,7 +4424,6 @@ class SemanticAnalyzer(
 
         declared_tvars: TypeVarLikeList = []
         all_declared_tvar_names: list[str] = []  # includes bound type variables
-        have_type_var_tuple = False
         for tp_expr in type_params:
             if isinstance(tp_expr, StarExpr):
                 tp_expr.valid = False
@@ -4426,18 +4437,7 @@ class SemanticAnalyzer(
 
             tag = self.track_incomplete_refs()
             tvar = self.analyze_unbound_tvar_impl(base, is_typealias_param=True)
-            if tvar:
-                if isinstance(tvar[1], TypeVarTupleExpr):
-                    if have_type_var_tuple:
-                        self.fail(
-                            "Can only use one TypeVarTuple in type_params argument to TypeAliasType",
-                            base,
-                            code=codes.TYPE_VAR,
-                        )
-                        have_type_var_tuple = True
-                        continue
-                    have_type_var_tuple = True
-            elif not self.found_incomplete_ref(tag):
+            if not tvar and not self.found_incomplete_ref(tag):
                 sym = self.lookup_qualified(base.name, base)
                 if sym and isinstance(sym.node, TypeVarLikeExpr):
                     all_declared_tvar_names.append(sym.node.name)  # Error will be reported later
@@ -4500,6 +4500,7 @@ class SemanticAnalyzer(
         escape_comprehensions: bool = False,
         has_explicit_value: bool = False,
         is_index_var: bool = False,
+        rvalue: Expression | None = None,
     ) -> None:
         """Analyze an lvalue or assignment target.
 
@@ -4511,6 +4512,7 @@ class SemanticAnalyzer(
                 in the enclosing scope instead. This implements
                 https://www.python.org/dev/peps/pep-0572/#scope-of-the-target
             is_index_var: If lval is the index variable in a for loop
+            rvalue: Assignment rvalue (passed only in situations when it affects semantics).
         """
         if escape_comprehensions:
             assert isinstance(lval, NameExpr), "assignment expression target must be NameExpr"
@@ -4521,10 +4523,13 @@ class SemanticAnalyzer(
                 is_final,
                 escape_comprehensions,
                 has_explicit_value=has_explicit_value,
+                is_init_to_none=is_none_expr(rvalue),
                 is_index_var=is_index_var,
             )
         elif isinstance(lval, MemberExpr):
-            self.analyze_member_lvalue(lval, explicit_type, is_final, has_explicit_value)
+            self.analyze_member_lvalue(
+                lval, explicit_type, is_final, has_explicit_value, is_none_expr(rvalue)
+            )
             if explicit_type and not self.is_self_member_ref(lval):
                 self.fail("Type cannot be declared in assignment to non-self attribute", lval)
         elif isinstance(lval, IndexExpr):
@@ -4532,7 +4537,7 @@ class SemanticAnalyzer(
                 self.fail("Unexpected type declaration", lval)
             lval.accept(self)
         elif isinstance(lval, TupleExpr):
-            self.analyze_tuple_or_list_lvalue(lval, explicit_type)
+            self.analyze_tuple_or_list_lvalue(lval, explicit_type, rvalue)
         elif isinstance(lval, StarExpr):
             if nested:
                 self.analyze_lvalue(lval.expr, nested, explicit_type)
@@ -4548,6 +4553,7 @@ class SemanticAnalyzer(
         is_final: bool,
         escape_comprehensions: bool,
         has_explicit_value: bool,
+        is_init_to_none: bool,
         is_index_var: bool,
     ) -> None:
         """Analyze an lvalue that targets a name expression.
@@ -4595,7 +4601,7 @@ class SemanticAnalyzer(
         if (not existing or isinstance(existing.node, PlaceholderNode)) and not outer:
             # Define new variable.
             var = self.make_name_lvalue_var(
-                lvalue, kind, not explicit_type, has_explicit_value, is_index_var
+                lvalue, kind, not explicit_type, has_explicit_value, is_init_to_none, is_index_var
             )
             added = self.add_symbol(name, var, lvalue, escape_comprehensions=escape_comprehensions)
             # Only bind expression if we successfully added name to symbol table.
@@ -4655,6 +4661,7 @@ class SemanticAnalyzer(
         kind: int,
         inferred: bool,
         has_explicit_value: bool,
+        is_init_to_none: bool,
         is_index_var: bool,
     ) -> Var:
         """Return a Var node for an lvalue that is a name expression."""
@@ -4675,6 +4682,7 @@ class SemanticAnalyzer(
         v.is_ready = False  # Type not inferred yet
         v.has_explicit_value = has_explicit_value
         v.is_index_var = is_index_var
+        v.is_init_to_none = is_init_to_none
         return v
 
     def make_name_lvalue_point_to_existing_def(
@@ -4711,11 +4719,14 @@ class SemanticAnalyzer(
                 original_def
                 and isinstance(original_def.node, Var)
                 and original_def.node.is_inferred
+                and original_def.node.is_init_to_none
             ):
                 for func in self.scope.functions:
-                    func.def_or_infer_vars = True
+                    mark_as_top_level(func)
 
-    def analyze_tuple_or_list_lvalue(self, lval: TupleExpr, explicit_type: bool = False) -> None:
+    def analyze_tuple_or_list_lvalue(
+        self, lval: TupleExpr, explicit_type: bool, rvalue: Expression | None
+    ) -> None:
         """Analyze an lvalue or assignment target that is a list or tuple."""
         items = lval.items
         star_exprs = [item for item in items if isinstance(item, StarExpr)]
@@ -4725,18 +4736,28 @@ class SemanticAnalyzer(
         else:
             if len(star_exprs) == 1:
                 star_exprs[0].valid = True
-            for i in items:
+            for i, it in enumerate(items):
+                if isinstance(rvalue, TupleExpr) and len(rvalue.items) == len(items):
+                    item_rvalue = rvalue.items[i]
+                else:
+                    item_rvalue = None
                 self.analyze_lvalue(
-                    lval=i,
+                    lval=it,
                     nested=True,
                     explicit_type=explicit_type,
                     # Lists and tuples always have explicit values defined:
                     # `a, b, c = value`
                     has_explicit_value=True,
+                    rvalue=item_rvalue,
                 )
 
     def analyze_member_lvalue(
-        self, lval: MemberExpr, explicit_type: bool, is_final: bool, has_explicit_value: bool
+        self,
+        lval: MemberExpr,
+        explicit_type: bool,
+        is_final: bool,
+        has_explicit_value: bool,
+        is_init_to_none: bool,
     ) -> None:
         """Analyze lvalue that is a member expression.
 
@@ -4793,12 +4814,13 @@ class SemanticAnalyzer(
                     v.info = self.type
                     v.is_ready = False
                     v.explicit_self_type = explicit_type or is_final
+                    v.is_init_to_none = is_init_to_none
                     lval.def_var = v
                     lval.node = v
                     # TODO: should we also set lval.kind = MDEF?
                     self.type.names[lval.name] = SymbolTableNode(MDEF, v, implicit=True)
                     for func in self.scope.functions:
-                        func.def_or_infer_vars = True
+                        mark_as_top_level(func)
 
         if self.is_self_member_ref(lval) or self.is_cls_member_ref(lval):
             assert self.type, "Self or cls member outside a class"
@@ -4808,9 +4830,10 @@ class SemanticAnalyzer(
                 and isinstance(cur_node.node, Var)
                 and cur_node.node.is_inferred
                 and cur_node.node.is_initialized_in_class
+                and cur_node.node.is_init_to_none
             ):
                 for func in self.scope.functions:
-                    func.def_or_infer_vars = True
+                    mark_as_top_level(func)
         self.check_lvalue_validity(lval.node, lval)
 
     def is_self_member_ref(self, memberexpr: MemberExpr) -> bool:
@@ -5904,7 +5927,9 @@ class SemanticAnalyzer(
                 python_3_12_type_alias=True,
             )
             alias_node.default_depends = default_depends
-            s.alias_node = alias_node
+            if s.alias_node is None:
+                # If there is an existing node, it will be modified in-place.
+                s.alias_node = alias_node
 
             updated = False
             if (
@@ -6329,9 +6354,11 @@ class SemanticAnalyzer(
         if types is None:
             return
         base = expr.base
-        expr.analyzed = TypeApplication(base, types)
-        expr.analyzed.line = expr.line
-        expr.analyzed.column = expr.column
+        if not isinstance(expr.analyzed, TypeAliasExpr):
+            # Do not re-point r.h.s. of a type alias, it is all set.
+            expr.analyzed = TypeApplication(base, types)
+            expr.analyzed.line = expr.line
+            expr.analyzed.column = expr.column
 
         if isinstance(base, RefExpr) and base.fullname == "librt.vecs.vec":
             # Apply restrictions specific to vec
@@ -6854,6 +6881,10 @@ class SemanticAnalyzer(
                     nextsym = self.get_module_symbol(node, part)
                     namespace = node.fullname
                 elif isinstance(node, PlaceholderNode):
+                    # TODO: find a cleaner way to handle this.
+                    # We don't know if the resolved placeholder will have the attribute.
+                    # But if we try to be strict here, we will break some use cases like:
+                    #     Alias = Outer.NestedOne | Outer.NestedTwo
                     return sym
                 elif isinstance(node, TypeAlias) and node.no_args:
                     assert isinstance(node.target, ProperType)
@@ -7391,7 +7422,7 @@ class SemanticAnalyzer(
     #
 
     @contextmanager
-    def tvar_scope_frame(self, frame: TypeVarLikeScope) -> Iterator[None]:
+    def tvar_scope_frame(self, frame: TypeVarLikeScope) -> Generator[None]:
         old_scope = self.tvar_scope
         self.tvar_scope = frame
         yield
@@ -7515,7 +7546,7 @@ class SemanticAnalyzer(
     @contextmanager
     def enter(
         self, function: FuncItem | GeneratorExpr | DictionaryComprehension
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Enter a function, generator or comprehension scope."""
         names = self.saved_locals.setdefault(function, SymbolTable())
         self.locals.append(names)
@@ -8150,16 +8181,9 @@ class SemanticAnalyzer(
         # Count every call to this method for profiling
         self.type_expression_parse_count += 1
 
-        # Bail ASAP if the Expression matches a common pattern that cannot possibly
-        # be a valid type expression, because this function is called very frequently
-        if not isinstance(maybe_type_expr, MaybeTypeExpression):
-            return
-        # Check types in order from most common to least common, for best performance
-        if isinstance(maybe_type_expr, (NameExpr, MemberExpr)):
-            # Defer parsing to the later TypeChecker pass,
-            # and only lazily in contexts where a TypeForm is expected
-            return
-        elif isinstance(maybe_type_expr, StrExpr):
+        # Only these three expression kinds can require an eager parse.
+        # Name and member expressions are deferred until the checker expects a TypeForm.
+        if isinstance(maybe_type_expr, StrExpr):
             if not self.string_could_be_type_expression(maybe_type_expr):
                 # Not a valid type.
                 maybe_type_expr.as_type = None
@@ -8198,7 +8222,7 @@ class SemanticAnalyzer(
                 maybe_type_expr.as_type = None
                 return
         else:
-            assert_never(maybe_type_expr)
+            return
 
         with self.isolated_error_analysis():
             try:
@@ -8233,7 +8257,7 @@ class SemanticAnalyzer(
         if str_value.isidentifier():
             # Filter out string literals which look like an identifier but
             # cannot be a type expression, for a few common reasons
-            sym = self.lookup(str_value, UnboundType(str_value), suppress_errors=True)
+            sym = self.lookup(str_value, maybe_type_expr, suppress_errors=True)
             if sym is None:
                 # Does not refer to anything in the local symbol table
                 return False
@@ -8276,7 +8300,7 @@ class SemanticAnalyzer(
             # Look up the leftmost component; if it cannot be a type prefix
             # then the whole dotted name cannot spell a type. Mirrors the
             # IndexExpr-with-MemberExpr-base filter logic below.
-            sym = self.lookup(leftmost_name, UnboundType(leftmost_name), suppress_errors=True)
+            sym = self.lookup(leftmost_name, maybe_type_expr, suppress_errors=True)
             if sym is None:
                 # Leftmost component does not refer to anything in scope
                 return False
@@ -8341,7 +8365,7 @@ class SemanticAnalyzer(
         )
 
     @contextmanager
-    def isolated_error_analysis(self) -> Iterator[None]:
+    def isolated_error_analysis(self) -> Generator[None]:
         """
         Context manager for performing error analysis that should not
         affect the main SemanticAnalyzer state.
@@ -8477,16 +8501,16 @@ def names_modified_by_assignment(s: AssignmentStmt) -> list[NameExpr]:
     return result
 
 
-def names_modified_in_lvalue(lvalue: Lvalue) -> list[NameExpr]:
+def names_modified_in_lvalue(lvalue: Lvalue, include_star: bool = False) -> list[NameExpr]:
     """Return all NameExpr assignment targets in an Lvalue."""
     if isinstance(lvalue, NameExpr):
         return [lvalue]
-    elif isinstance(lvalue, StarExpr):
+    elif isinstance(lvalue, StarExpr) and include_star:
         return names_modified_in_lvalue(lvalue.expr)
     elif isinstance(lvalue, (ListExpr, TupleExpr)):
         result: list[NameExpr] = []
         for item in lvalue.items:
-            result += names_modified_in_lvalue(item)
+            result += names_modified_in_lvalue(item, include_star=True)
         return result
     return []
 
@@ -8596,6 +8620,22 @@ def erase_func_annotations(func: FuncDef) -> None:
         arg.variable.type = None
     func.type = None
     func.unanalyzed_type = None
+
+
+def is_none_expr(expr: Expression | None) -> bool:
+    return isinstance(expr, NameExpr) and expr.name == "None"
+
+
+def mark_as_top_level(func: FuncBase) -> None:
+    """Mark a function to be processed as part of module top level.
+
+    A non-trivial part here is that we want to keep overloads as a whole.
+    """
+    func.def_or_infer_vars = True
+    if isinstance(func, OverloadedFuncDef):
+        for item in func.items:
+            defn = item if isinstance(item, FuncDef) else item.func
+            defn.def_or_infer_vars = True
 
 
 def dotted_identifier_leftmost(s: str) -> str | None:

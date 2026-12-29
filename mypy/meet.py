@@ -5,6 +5,7 @@ from collections.abc import Callable
 from mypy import join
 from mypy.erasetype import erase_type
 from mypy.maptype import map_instance_to_supertype
+from mypy.nodes import ARG_NAMED_OPT, ARG_OPT, ArgKind
 from mypy.state import state
 from mypy.subtypes import (
     are_parameters_compatible,
@@ -15,7 +16,12 @@ from mypy.subtypes import (
     is_same_type,
     is_subtype,
 )
-from mypy.typeops import is_recursive_pair, make_simplified_union, tuple_fallback
+from mypy.typeops import (
+    is_recursive_pair,
+    make_simplified_union,
+    trivially_disjoint,
+    tuple_fallback,
+)
 from mypy.types import (
     MYPYC_NATIVE_INT_NAMES,
     TUPLE_LIKE_INSTANCE_NAMES,
@@ -137,11 +143,16 @@ def narrow_declared_type(declared: Type, narrowed: Type) -> Type:
             narrowed_items = narrowed.relevant_items()
         else:
             narrowed_items = [narrowed]
-        return make_simplified_union(
-            [
-                narrow_declared_type(d, n)
-                for d in declared_items
-                for n in narrowed_items
+        items: list[Type] = []
+        for d in declared_items:
+            for n in narrowed_items:
+                if type(d) is LiteralType and type(n) is LiteralType and d.value != n.value:
+                    continue
+                if type(d) is Instance and type(n) is Instance and (d is n or d == n):
+                    items.append(d)
+                    continue
+                if trivially_disjoint(d, n, narrowing=True):
+                    continue
                 # This (ugly) special-casing is needed to support checking
                 # branches like this:
                 # x: Union[float, complex]
@@ -151,12 +162,11 @@ def narrow_declared_type(declared: Type, narrowed: Type) -> Type:
                 # x: float | None
                 # y: int | None
                 # x = y
-                if (
-                    is_overlapping_types(d, n, ignore_promotions=True)
-                    or is_subtype(n, d, ignore_promotions=False)
-                )
-            ]
-        )
+                if is_overlapping_types(d, n, ignore_promotions=True) or is_subtype(
+                    n, d, ignore_promotions=False
+                ):
+                    items.append(narrow_declared_type(d, n))
+        return make_simplified_union(items)
     if is_enum_overlapping_union(declared, narrowed):
         # Quick check before reaching `is_overlapping_types`. If it's enum/literal overlap,
         # avoid full expansion and make it faster.
@@ -366,14 +376,15 @@ def is_overlapping_types(
         # A type guard forces the new type even if it doesn't overlap the old.
         return True
 
-    if seen_types is None:
-        seen_types = set()
-    elif (left, right) in seen_types:
+    if seen_types and (left, right) in seen_types:
         return True
     if is_recursive_pair(left, right):
+        if seen_types is None:
+            seen_types = set()
         seen_types.add((left, right))
 
-    left, right = get_proper_types((left, right))
+    left = get_proper_type(left)
+    right = get_proper_type(right)
 
     # We should never encounter this type.
     if isinstance(left, PartialType) or isinstance(right, PartialType):
@@ -455,7 +466,7 @@ def is_overlapping_types(
             right,
             ignore_promotions=ignore_promotions,
             overlap_for_overloads=overlap_for_overloads,
-            seen_types=seen_types.copy(),
+            seen_types=seen_types.copy() if seen_types else None,
         )
 
     if (
@@ -514,28 +525,30 @@ def is_overlapping_types(
         return _is_overlapping_types(left.item, right.item)
 
     if isinstance(left, TypeType) or isinstance(right, TypeType):
-
-        def _type_object_overlap(left: Type, right: Type) -> bool:
-            """Special cases for type object types overlaps."""
-            # TODO: these checks are a bit in gray area, adjust if they cause problems.
-            left, right = get_proper_types((left, right))
-            # 1. Type[C] vs Callable[..., C] overlap even if the latter is not class object.
-            if isinstance(left, TypeType) and isinstance(right, CallableType):
-                return _is_overlapping_types(left.item, right.ret_type)
-            # 2. Type[C] vs Meta, where Meta is a metaclass for C.
-            if isinstance(left, TypeType) and isinstance(right, Instance):
-                if isinstance(left.item, Instance):
-                    left_meta = left.item.type.metaclass_type
-                    if left_meta is not None:
-                        return _is_overlapping_types(left_meta, right)
-                    # builtins.type (default metaclass) overlaps with all metaclasses
-                    return right.type.has_base("builtins.type")
-                elif isinstance(left.item, AnyType):
-                    return right.type.has_base("builtins.type")
-            # 3. Callable[..., C] vs Meta is considered below, when we switch to fallbacks.
-            return False
-
-        return _type_object_overlap(left, right) or _type_object_overlap(right, left)
+        # Special cases for type object types overlaps.
+        # TODO: these checks are a bit in gray area, adjust if they cause problems.
+        if isinstance(left, TypeType):
+            item = left.item
+            candidate: ProperType = right
+        else:
+            assert isinstance(right, TypeType)
+            item = right.item
+            candidate = left
+        # 1. Type[C] vs Callable[..., C] overlap even if the latter is not class object.
+        if isinstance(candidate, CallableType):
+            return _is_overlapping_types(item, candidate.ret_type)
+        # 2. Type[C] vs Meta, where Meta is a metaclass for C.
+        if isinstance(candidate, Instance):
+            if isinstance(item, Instance):
+                meta = item.type.metaclass_type
+                if meta is not None:
+                    return _is_overlapping_types(meta, candidate)
+                # builtins.type (default metaclass) overlaps with all metaclasses
+                return candidate.type.has_base("builtins.type")
+            elif isinstance(item, AnyType):
+                return candidate.type.has_base("builtins.type")
+        # 3. Callable[..., C] vs Meta is considered below, when we switch to fallbacks.
+        return False
 
     if isinstance(left, Parameters) and isinstance(right, Parameters):
         return are_parameters_compatible(
@@ -957,9 +970,9 @@ class TypeMeetVisitor(TypeVisitor[ProperType]):
         return self.default(self.s)
 
     def visit_callable_type(self, t: CallableType) -> ProperType:
-        if isinstance(self.s, CallableType) and join.is_similar_callables(t, self.s):
-            if is_equivalent(t, self.s):
-                return join.combine_similar_callables(t, self.s)
+        if isinstance(self.s, CallableType) and join.is_similar_callables(
+            t, self.s, for_meet=True
+        ):
             result = meet_similar_callables(t, self.s)
             # We set the from_type_type flag to suppress error when a collection of
             # concrete class objects gets inferred as their common abstract superclass.
@@ -1244,7 +1257,7 @@ def meet_similar_callables(t: CallableType, s: CallableType) -> CallableType:
     arg_types: list[Type] = []
     for i in range(len(t.arg_types)):
         arg_types.append(safe_join(t.arg_types[i], s.arg_types[i]))
-    # TODO in combine_similar_callables also applies here (names and kinds)
+    # TODOs in join_similar_callables() also applies here.
     # The fallback type can be either 'function' or 'type'. The result should have 'function' as
     # fallback only if both operands have it as 'function'.
     if t.fallback.type.fullname != "builtins.function":
@@ -1259,11 +1272,25 @@ def meet_similar_callables(t: CallableType, s: CallableType) -> CallableType:
         instance_type = meet_types(t.instance_type, s.instance_type)
     return t.copy_modified(
         arg_types=arg_types,
+        arg_kinds=combine_arg_kinds_for_meet(t, s),
         ret_type=meet_types(t.ret_type, s.ret_type),
         instance_type=instance_type,
         fallback=fallback,
         name=None,
     )
+
+
+def combine_arg_kinds_for_meet(t: CallableType, s: CallableType) -> list[ArgKind]:
+    new_kinds = []
+    for t_kind, s_kind in zip(t.arg_kinds, s.arg_kinds):
+        if t_kind == s_kind:
+            new_kinds.append(t_kind)
+        elif t_kind.is_positional():
+            new_kinds.append(ARG_OPT)
+        else:
+            assert t_kind.is_named()
+            new_kinds.append(ARG_NAMED_OPT)
+    return new_kinds
 
 
 def meet_type_list(types: list[Type]) -> Type:

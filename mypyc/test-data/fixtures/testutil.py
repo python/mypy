@@ -1,16 +1,20 @@
 # Simple support library for our run tests.
 
 from contextlib import contextmanager
-from collections.abc import Iterator
 import math
 import sys
 from typing import (
-    Any, Iterator, TypeVar, Generator, Optional, List, Tuple, Sequence,
+    Any, TypeVar, Generator, Optional, List, Tuple, Sequence,
     Union, Callable, Awaitable, Generic
 )
 from typing import Final
 
 FLOAT_MAGIC: Final = -113.0
+
+# Largest Py_ssize_t value (sys.maxsize isn't in the sys stub used by tests)
+SSIZE_T_MAX: Final[int] = getattr(sys, "maxsize")
+# Smallest positive int that isn't a short int, but fits in Py_ssize_t
+SSIZE_T_LONG: Final[int] = SSIZE_T_MAX // 2 + 1
 
 # Various different float values
 float_vals = [
@@ -42,7 +46,7 @@ float_vals = [
 ]
 
 @contextmanager
-def assertRaises(typ: type, msg: str = '') -> Iterator[None]:
+def assertRaises(typ: type, msg: str = '') -> Generator[None, None, None]:
     try:
         yield
     except BaseException as e:
