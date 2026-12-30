@@ -725,15 +725,21 @@ Ts = TypeVarTuple("Ts")
 Us = TypeVarTuple("Us")
 class G(Generic[Unpack[Ts]]): ...
 
-A = Tuple[Unpack[Ts], Unpack[Us]]  # E: More than one variadic Unpack in a type is not allowed
+A = Tuple[Unpack[Ts], Unpack[Us]]  # E: Can only use one TypeVarTuple in a type alias definition \
+                                   # E: More than one variadic Unpack in a type is not allowed \
+                                   # E: TypeVarTuple "Us" is unbound
 x: A[int, str]
 reveal_type(x)  # N: Revealed type is "tuple[builtins.int, builtins.str]"
 
-B = Callable[[Unpack[Ts], Unpack[Us]], int]  # E: More than one variadic Unpack in a type is not allowed
+B = Callable[[Unpack[Ts], Unpack[Us]], int]  # E: Can only use one TypeVarTuple in a type alias definition \
+                                             # E: More than one variadic Unpack in a type is not allowed \
+                                             # E: TypeVarTuple "Us" is unbound
 y: B[int, str]
 reveal_type(y)  # N: Revealed type is "def (builtins.int, builtins.str) -> builtins.int"
 
-C = G[Unpack[Ts], Unpack[Us]]  # E: More than one variadic Unpack in a type is not allowed
+C = G[Unpack[Ts], Unpack[Us]]  # E: Can only use one TypeVarTuple in a type alias definition \
+                               # E: More than one variadic Unpack in a type is not allowed \
+                               # E: TypeVarTuple "Us" is unbound
 z: C[int, str]
 reveal_type(z)  # N: Revealed type is "__main__.G[builtins.int, builtins.str]"
 [builtins fixtures/tuple.pyi]
@@ -2801,6 +2807,16 @@ x: MyTuple[int, str]
 reveal_type(x[0])  # N: Revealed type is "Any"
 [builtins fixtures/tuple.pyi]
 
+[case testInvalidUnpackOfPEP604UnionInBaseHasLine]
+from typing import TypeVarTuple, Generic, Unpack
+
+Ts = TypeVarTuple("Ts")
+
+class A(tuple[Unpack[int | str]], Generic[Unpack[Ts]]):  # E: "int | str" cannot be unpacked (must be tuple or TypeVarTuple)
+    ...
+class B(tuple[Unpack[int | str]]): ...  # type: ignore[valid-type]
+[builtins fixtures/tuple.pyi]
+
 [case testHigherOrderFunctionUnpackTypeVarTupleViaParamSpec_no_verbose_reveal]
 from typing import Callable, ParamSpec, TypeVar, TypeVarTuple, Unpack
 
@@ -2980,6 +2996,19 @@ def ge1_to_1(shape: Ge1) -> tuple[int]:
     return shape
 def ge1_to_2(shape: Ge1) -> tuple[int, int]:
     return shape
+[builtins fixtures/tuple.pyi]
+
+[case testVariadicTupleUnpackingWithGenericIteratorMethod]
+from typing import Any, TypeVar, Unpack
+
+T = TypeVar("T")
+
+class Iter:
+    def __iter__(self) -> Iter: ...
+    def __next__(self, default: T | None = None) -> tuple[Unpack[tuple[Any, ...]], T]: ...
+
+def f(it: Iter) -> None:
+    out: tuple[Unpack[tuple[Any, ...]], int] = (*it, 1)
 [builtins fixtures/tuple.pyi]
 
 [case testVariadicTupleSubtypingWithAnyExtra]
@@ -3272,4 +3301,49 @@ reveal_type(x)  # N: Revealed type is "__main__.C[builtins.int, builtins.int]"
 
 y: Union[Any, C[Unpack[tuple[int, ...]]]]
 reveal_type(bar(y))  # N: Revealed type is "builtins.tuple[Any, ...]"
+[builtins fixtures/tuple.pyi]
+
+[case testDoubleTypeVarTupleNoCrashOldSyntax]
+from typing import Generic, TypeVarTuple, Unpack
+
+T = TypeVarTuple("T")
+U = TypeVarTuple("U")
+
+class C(T, U, Generic[Unpack[T], Unpack[U]]):  # E: Can only use one TypeVarTuple in a class definition \
+                                               # E: TypeVarTuple "T" is only valid with an unpack \
+                                               # E: TypeVarTuple "U" is unbound
+    x: tuple[Unpack[T]]
+    y: tuple[Unpack[T], Unpack[U]]  # E: More than one variadic Unpack in a type is not allowed \
+                                    # E: TypeVarTuple "U" is unbound
+    z: tuple[Unpack[U]]  # E: TypeVarTuple "U" is unbound
+
+A = tuple[tuple[Unpack[T]], tuple[Unpack[T], Unpack[U]], tuple[Unpack[U]]]  # E: Can only use one TypeVarTuple in a type alias definition \
+                                                                            # E: More than one variadic Unpack in a type is not allowed \
+                                                                            # E: TypeVarTuple "U" is unbound
+
+c: C[int, str]
+a: A[int, str]
+
+reveal_type(c.x)  # N: Revealed type is "tuple[builtins.int, builtins.str]"
+reveal_type(c.y)  # N: Revealed type is "tuple[builtins.int, builtins.str]"
+reveal_type(c.z)  # N: Revealed type is "builtins.tuple[Any, ...]"
+
+reveal_type(a[0])  # N: Revealed type is "tuple[builtins.int, builtins.str]"
+reveal_type(a[1])  # N: Revealed type is "tuple[builtins.int, builtins.str]"
+reveal_type(a[2])  # N: Revealed type is "builtins.tuple[Any, ...]"
+[builtins fixtures/tuple.pyi]
+
+[case testTwoSidedInferenceWithTypeVarTuple]
+from typing import Generic, TypeVarTuple, Unpack
+
+Ts = TypeVarTuple("Ts")
+
+class A: ...
+class B: ...
+class C(A, B): ...
+
+def pack(*args: Unpack[Ts]) -> tuple[Unpack[Ts]]: ...
+x: tuple[A, B] = pack(A(), B())
+x = pack(C(), C())
+reveal_type(x)  # N: Revealed type is "tuple[__main__.C, __main__.C]"
 [builtins fixtures/tuple.pyi]

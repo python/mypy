@@ -2058,14 +2058,17 @@ def f(l):
     r4 :: tuple[int, int, int]
     r5, x, r6, y, r7, z :: int
     r8, r9 :: native_int
-    r10 :: list
-    r11, r12 :: native_int
-    r13 :: bit
-    r14 :: object
-    r15 :: tuple[int, int, int]
-    r16, x_2, r17, y_2, r18, z_2, r19, r20 :: int
-    r21 :: object
-    r22 :: native_int
+    r10, r11 :: list
+    r12, r13 :: native_int
+    r14 :: bit
+    r15 :: object
+    r16 :: tuple[int, int, int]
+    r17, x_2, r18, y_2, r19, z_2, r20, r21 :: int
+    r22 :: bit
+    r23, r24 :: object
+    r25 :: i32
+    r26 :: bit
+    r27 :: native_int
 L0:
     r0 = 0
 L1:
@@ -2088,30 +2091,41 @@ L3:
 L4:
     r9 = var_object_size l
     r10 = PyList_New(r9)
-    r11 = 0
+    r11 = r10
+    r12 = 0
 L5:
-    r12 = var_object_size l
-    r13 = r11 < r12 :: signed
-    if r13 goto L6 else goto L8 :: bool
+    r13 = var_object_size l
+    r14 = r12 < r13 :: signed
+    if r14 goto L6 else goto L11 :: bool
 L6:
-    r14 = list_get_item_unsafe l, r11
-    r15 = unbox(tuple[int, int, int], r14)
-    r16 = r15[0]
-    x_2 = r16
-    r17 = r15[1]
-    y_2 = r17
-    r18 = r15[2]
-    z_2 = r18
-    r19 = CPyTagged_Add(x_2, y_2)
-    r20 = CPyTagged_Add(r19, z_2)
-    r21 = box(int, r20)
-    CPyList_SetItemUnsafe(r10, r11, r21)
+    r15 = list_get_item_unsafe l, r12
+    r16 = unbox(tuple[int, int, int], r15)
+    r17 = r16[0]
+    x_2 = r17
+    r18 = r16[1]
+    y_2 = r18
+    r19 = r16[2]
+    z_2 = r19
+    r20 = CPyTagged_Add(x_2, y_2)
+    r21 = CPyTagged_Add(r20, z_2)
+    r22 = r12 < r9 :: signed
+    if r22 goto L7 else goto L8 :: bool
 L7:
-    r22 = r11 + 1
-    r11 = r22
-    goto L5
+    r23 = box(int, r21)
+    CPyList_SetItemUnsafe(r11, r12, r23)
+    goto L9
 L8:
-    return r10
+    r24 = box(int, r21)
+    r25 = PyList_Append(r11, r24)
+    r26 = r25 >= 0 :: signed
+L9:
+L10:
+    r27 = r12 + 1
+    r12 = r27
+    goto L5
+L11:
+    CPyList_SetSizeUnsafe(r11, r12)
+    return r11
 
 [case testProperty_withgil]
 class PropertyHolder:
@@ -2888,7 +2902,7 @@ L0:
     r0 = 0
     r1 = PyObject_GetIter(l)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L6 else goto L2
 L2:
     r3 = unbox(int, r2)
@@ -2916,7 +2930,7 @@ L0:
     r0 = 1
     r1 = PyObject_GetIter(l)
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r1)
     if is_error(r2) goto L6 else goto L2
 L2:
     r3 = unbox(int, r2)
@@ -2944,9 +2958,9 @@ def call_sum(l: Iterable[int], comparison: Callable[[int], bool]) -> int:
 
 [out]
 def call_sum(l, comparison):
-    l, comparison :: object
-    r0 :: int
-    r1, r2 :: object
+    l, comparison, r0 :: object
+    r1 :: int
+    r2 :: object
     r3, x :: int
     r4 :: object
     r5 :: object[1]
@@ -2956,10 +2970,10 @@ def call_sum(l, comparison):
     r10, r11 :: int
     r12 :: bit
 L0:
-    r0 = 0
-    r1 = PyObject_GetIter(l)
+    r0 = PyObject_GetIter(l)
+    r1 = 0
 L1:
-    r2 = PyIter_Next(r1)
+    r2 = CPyIter_NextItem(r0)
     if is_error(r2) goto L4 else goto L2
 L2:
     r3 = unbox(int, r2)
@@ -2972,14 +2986,14 @@ L2:
     r8 = unbox(bool, r7)
     r9 = r8 << 1
     r10 = extend r9: builtins.bool to builtins.int
-    r11 = CPyTagged_Add(r0, r10)
-    r0 = r11
+    r11 = CPyTagged_Add(r1, r10)
+    r1 = r11
 L3:
     goto L1
 L4:
     r12 = CPy_NoErrOccurred()
 L5:
-    return r0
+    return r1
 
 [case testSetAttr1]
 from typing import Any, Dict, List
@@ -3192,6 +3206,11 @@ def inlined() -> str:
 def local() -> str:
     const: Final[str] = inlined()
     return const
+
+def same_name_as_module() -> str:
+    # "types" is also a module name
+    types: Final = inlined()
+    return types
 [out]
 def inlined():
     r0, const, r1 :: str
@@ -3206,6 +3225,12 @@ L0:
     r0 = inlined()
     const = r0
     return const
+def same_name_as_module():
+    r0, types :: str
+L0:
+    r0 = inlined()
+    types = r0
+    return types
 
 [case testDirectlyCall__bool__]
 class A:
@@ -3496,7 +3521,7 @@ L0:
     sum = 0
     r8 = PyObject_GetIter(r)
 L1:
-    r9 = PyIter_Next(r8)
+    r9 = CPyIter_NextItem(r8)
     if is_error(r9) goto L4 else goto L2
 L2:
     r10 = unbox(int, r9)
@@ -3868,3 +3893,33 @@ def get_length():
 L0:
     r0 = 'https://w3id.org/cwl/salad#'
     return 54
+
+[case testHasattr]
+def f(o: object, name: str) -> bool:
+    return hasattr(o, name)
+[out]
+def f(o, name):
+    o :: object
+    name :: str
+    r0 :: i32
+    r1 :: bit
+    r2 :: bool
+L0:
+    r0 = PyObject_HasAttrWithError(o, name)
+    r1 = r0 >= 0 :: signed
+    r2 = truncate r0: i32 to builtins.bool
+    return r2
+
+[case testAsyncGeneratorExprNotSupported]
+from typing import AsyncIterator
+
+async def h(x: int) -> int:
+    return x
+
+async def f(xs: list[int], a: AsyncIterator[int]) -> None:
+    g1 = (await h(x) for x in xs)  # E: Async generator expressions are not supported
+    g2 = (x async for x in a)  # E: Async generator expressions are not supported
+    g3 = (x for x in xs if [y async for y in a])  # E: Async generator expressions are not supported
+    # An 'await' in the first iterable is evaluated in the enclosing function.
+    g4 = (x for x in [await h(1)])  # W: Treating generator comprehension as list
+[typing fixtures/typing-full.pyi]

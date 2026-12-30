@@ -6,13 +6,7 @@ non-local variables defined in outer scopes.
 
 from __future__ import annotations
 
-from mypyc.common import (
-    CPYFUNCTION_NAME,
-    ENV_ATTR_NAME,
-    IS_FREE_THREADED,
-    PROPSET_PREFIX,
-    SELF_NAME,
-)
+from mypyc.common import CPYFUNCTION_NAME, ENV_ATTR_NAME, PROPSET_PREFIX, SELF_NAME
 from mypyc.ir.class_ir import ClassIR
 from mypyc.ir.func_ir import FuncDecl, FuncIR, FuncSignature, RuntimeArg
 from mypyc.ir.ops import (
@@ -60,22 +54,7 @@ def setup_callable_class(builder: IRBuilder) -> None:
     Return a newly constructed ClassIR representing the callable
     class for the nested function.
     """
-    # Check to see that the name has not already been taken. If so,
-    # rename the class. We allow multiple uses of the same function
-    # name because this is valid in if-else blocks. Example:
-    #
-    #     if True:
-    #         def foo():          ---->    foo_obj()
-    #             return True
-    #     else:
-    #         def foo():          ---->    foo_obj_0()
-    #             return False
-    name = base_name = f"{builder.fn_info.namespaced_name()}_obj"
-    count = 0
-    while name in builder.callable_class_names:
-        name = base_name + "_" + str(count)
-        count += 1
-    builder.callable_class_names.add(name)
+    name = builder.unique_class_name(f"{builder.fn_info.namespaced_name()}_obj")
 
     # Define the actual callable class ClassIR, and set its
     # environment to point at the previously defined environment
@@ -144,7 +123,7 @@ def add_coroutine_properties(
                 self_reg,
                 CPYFUNCTION_NAME,
                 line,
-                borrow=not IS_FREE_THREADED,
+                borrow=not builder.options.target_python.free_threaded,
                 allow_error_value=True,
             )
         )

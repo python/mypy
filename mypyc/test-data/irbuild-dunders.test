@@ -16,16 +16,35 @@ def f(c):
     c :: __main__.C
     r0 :: int
     r1 :: bit
-    r2 :: bool
 L0:
     r0 = c.__len__()
-    r1 = int_ge r0, 0
-    if r1 goto L2 else goto L1 :: bool
-L1:
-    r2 = raise ValueError('__len__() should return >= 0')
-    unreachable
-L2:
+    r1 = CPyTagged_CheckLen(r0)
     return r0
+
+[case testDundersLenAny]
+from typing import Any
+
+class C:
+    def __len__(self) -> Any:
+        return 2
+
+def f(c: C) -> int:
+    return len(c)
+[out]
+def C.__len__(self):
+    self :: __main__.C
+    r0 :: object
+L0:
+    r0 = object 2
+    return r0
+def f(c):
+    c :: __main__.C
+    r0 :: object
+    r1 :: int
+L0:
+    r0 = c.__len__()
+    r1 = CPyObject_LenFromResult(r0)
+    return r1
 
 [case testDundersSetItem]
 class C:
@@ -213,3 +232,51 @@ L0:
     r6 = c.__bool__()
     r7 = c.__complex__()
     return 1
+
+[case testDundersNotImplementedWithDeclaredReturnType]
+class C:
+    def __add__(self, x: object) -> C:
+        if x is self:
+            return self
+        return NotImplemented
+
+    def __sub__(self, x: object) -> C:
+        return self
+
+def f(a: C, b: C) -> C:
+    return a + b
+
+def g(a: C, b: C) -> C:
+    return a - b
+[out]
+def C.__add__(self, x):
+    self :: __main__.C
+    x :: object
+    r0 :: bit
+    r1 :: object
+L0:
+    r0 = x == self
+    if r0 goto L1 else goto L2 :: bool
+L1:
+    return self
+L2:
+    r1 = load_address _Py_NotImplementedStruct
+    return r1
+def C.__sub__(self, x):
+    self :: __main__.C
+    x :: object
+L0:
+    return self
+def f(a, b):
+    a, b :: __main__.C
+    r0 :: object
+    r1 :: __main__.C
+L0:
+    r0 = PyNumber_Add(a, b)
+    r1 = cast(__main__.C, r0)
+    return r1
+def g(a, b):
+    a, b, r0 :: __main__.C
+L0:
+    r0 = a.__sub__(b)
+    return r0

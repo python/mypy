@@ -1,5 +1,5 @@
 import sys
-from collections.abc import Iterable
+from collections.abc import Collection
 from enum import Enum
 from typing import NamedTuple, SupportsIndex, type_check_only
 
@@ -14,6 +14,8 @@ class _TaskInfo(NamedTuple):  # TaskInfo_Type from _remote_debugging
     task_name: str
     coroutine_stack: list[_CoroInfo]
     awaited_by: list[_CoroInfo]
+    @property
+    def is_future(self) -> bool: ...
 
 @type_check_only
 class _CoroInfo(NamedTuple):  # CoroInfo_Type from _remote_debugging
@@ -36,8 +38,10 @@ class CycleFoundException(Exception):
     def __init__(self, cycles: list[list[int]], id2name: dict[int, str]) -> None: ...
 
 def get_all_awaited_by(pid: SupportsIndex) -> list[_AwaitedInfo]: ...
-def build_async_tree(result: Iterable[_AwaitedInfo], task_emoji: str = "(T)", cor_emoji: str = "") -> list[list[str]]: ...
-def build_task_table(result: Iterable[_AwaitedInfo]) -> list[list[int | str]]: ...
+def build_async_tree(
+    result: Collection[_AwaitedInfo], task_emoji: str = "(T)", cor_emoji: str = "", fut_emoji: str = "(F)"
+) -> list[list[str]]: ...
+def build_task_table(result: Collection[_AwaitedInfo]) -> list[list[int | str]]: ...
 
 if sys.version_info >= (3, 14):
     def exit_with_permission_help_text() -> None: ...

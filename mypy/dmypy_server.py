@@ -327,6 +327,7 @@ class Server:
         """Check a list of files, triggering a restart if needed."""
         stderr = io.StringIO()
         stdout = io.StringIO()
+        trusted_cache = self.load_trusted_cache()
         try:
             # Process options can exit on improper arguments, so we need to catch that and
             # capture stderr so the client can report it
@@ -339,6 +340,7 @@ class Server:
                         fscache=self.fscache,
                         program="mypy-daemon",
                         header=argparse.SUPPRESS,
+                        known_modules=trusted_cache.known_modules() if trusted_cache else None,
                     )
             # Signal that we need to restart if the options have changed
             if not options.compare_stable(self.options_snapshot):
@@ -357,17 +359,35 @@ class Server:
             return {"out": "", "err": str(err), "status": 2}
         except SystemExit as e:
             return {"out": stdout.getvalue(), "err": stderr.getvalue(), "status": e.code}
-        return self.check(sources, export_types, is_tty, terminal_width)
+        return self.check(sources, export_types, is_tty, terminal_width, trusted_cache)
 
     def cmd_check(
         self, files: Sequence[str], export_types: bool, is_tty: bool, terminal_width: int
     ) -> dict[str, object]:
         """Check a list of files."""
+        trusted_cache = self.load_trusted_cache()
         try:
-            sources = create_source_list(files, self.options, self.fscache)
+            sources = create_source_list(
+                files,
+                self.options,
+                self.fscache,
+                known_modules=trusted_cache.known_modules() if trusted_cache else None,
+            )
         except InvalidSourceList as err:
             return {"out": "", "err": str(err), "status": 2}
-        return self.check(sources, export_types, is_tty, terminal_width)
+        return self.check(sources, export_types, is_tty, terminal_width, trusted_cache)
+
+    def load_trusted_cache(self) -> mypy.build.TrustedCache | None:
+        """For a first check trusting its cache, what it needs of the cache.
+
+        It is read once, here, for the check to make its sources and then build from: the
+        build takes it rather than reading the cache again.
+        """
+        if self.fine_grained_manager:
+            return None
+        # Without it the build reads --changed-since-cache-file itself, and warns, if need
+        # be, of a file it cannot read.
+        return mypy.build.load_trusted_cache(self.options, io.StringIO())
 
     def cmd_recheck(
         self,
@@ -421,17 +441,23 @@ class Server:
         return res
 
     def check(
-        self, sources: list[BuildSource], export_types: bool, is_tty: bool, terminal_width: int
+        self,
+        sources: list[BuildSource],
+        export_types: bool,
+        is_tty: bool,
+        terminal_width: int,
+        trusted_cache: mypy.build.TrustedCache | None = None,
     ) -> dict[str, Any]:
         """Check using fine-grained incremental mode.
 
         If is_tty is True format the output nicely with colors and summary line
         (unless disabled in self.options). Also pass the terminal_width to formatter.
+        trusted_cache is what a first check has read of a cache it trusts.
         """
         old_export_types = self.options.export_types
         self.options.export_types = self.options.export_types or export_types
         if not self.fine_grained_manager:
-            res = self.initialize_fine_grained(sources, is_tty, terminal_width)
+            res = self.initialize_fine_grained(sources, is_tty, terminal_width, trusted_cache)
         else:
             if not self.following_imports():
                 messages = self.fine_grained_increment(sources, explicit_export_types=export_types)
@@ -463,14 +489,24 @@ class Server:
         return self.options.follow_imports == "normal"
 
     def initialize_fine_grained(
-        self, sources: list[BuildSource], is_tty: bool, terminal_width: int
+        self,
+        sources: list[BuildSource],
+        is_tty: bool,
+        terminal_width: int,
+        trusted_cache: mypy.build.TrustedCache | None = None,
     ) -> dict[str, Any]:
         self.fswatcher = FileSystemWatcher(self.fscache)
         t0 = time.time()
-        self.update_sources(sources)
+        trusted = trusted_cache.changed if trusted_cache else None
+        self.update_sources(sources, trusted)
         t1 = time.time()
         try:
-            result = mypy.build.build(sources=sources, options=self.options, fscache=self.fscache)
+            result = mypy.build.build(
+                sources=sources,
+                options=self.options,
+                fscache=self.fscache,
+                trusted_cache=trusted_cache,
+            )
         except mypy.errors.CompileError as e:
             output = "".join(s + "\n" for s in e.messages)
             if e.use_stdout:
@@ -484,7 +520,7 @@ class Server:
         original_sources_len = len(sources)
         if self.following_imports():
             sources = find_all_sources_in_build(self.fine_grained_manager.graph, sources)
-            self.update_sources(sources)
+            self.update_sources(sources, trusted)
 
         self.previous_sources = sources
 
@@ -505,7 +541,20 @@ class Server:
                     FileData(st_mtime=float(meta.mtime), st_size=meta.size, hash=meta.hash),
                 )
 
-            changed, removed = self.find_changed(sources)
+            changed_since_cache = self.fine_grained_manager.manager.changed_since_cache
+            if changed_since_cache is not None:
+                # Look only at the files that may differ from the cache, and at sources
+                # it has nothing for, which the build deferred.
+                graph = self.fine_grained_manager.graph
+                update = [
+                    source.path
+                    for source in sources
+                    if source.path
+                    and (source.path in changed_since_cache or source.module not in graph)
+                ]
+                changed, removed = self.update_changed(sources, [], update)
+            else:
+                changed, removed = self.find_changed(sources)
             changed += self.find_added_suppressed(
                 self.fine_grained_manager.graph,
                 set(),
@@ -524,7 +573,11 @@ class Server:
 
             if self.following_imports():
                 # We need to do another update to any new files found by following imports.
-                messages = self.fine_grained_increment_follow_imports(sources)
+                # A file the cache is trusted for has not changed: the update above looked
+                # at all that may have.
+                messages = self.fine_grained_increment_follow_imports(
+                    sources, trusted=trusted, changed_paths=set() if trusted is not None else None
+                )
 
             t4 = time.time()
             self.fine_grained_manager.manager.add_stats(
@@ -605,9 +658,17 @@ class Server:
         return messages
 
     def fine_grained_increment_follow_imports(
-        self, sources: list[BuildSource], explicit_export_types: bool = False
+        self,
+        sources: list[BuildSource],
+        explicit_export_types: bool = False,
+        trusted: mypy.build.ChangedSinceCache | None = None,
+        changed_paths: AbstractSet[str] | None = None,
     ) -> list[str]:
-        """Like fine_grained_increment, but follow imports."""
+        """Like fine_grained_increment, but follow imports.
+
+        changed_paths, if given, are the paths known to have changed, which fswatcher is
+        then not asked for.
+        """
         t0 = time.time()
 
         # TODO: Support file events
@@ -619,8 +680,9 @@ class Server:
 
         orig_modules = list(graph.keys())
 
-        self.update_sources(sources)
-        changed_paths = self.fswatcher.find_changed()
+        self.update_sources(sources, trusted)
+        if changed_paths is None:
+            changed_paths = self.fswatcher.find_changed()
         manager.search_paths = compute_search_paths(sources, manager.options, manager.data_dir)
 
         t1 = time.time()
@@ -869,11 +931,23 @@ class Server:
             messages = [self.formatter.colorize(m) for m in messages]
         return messages
 
-    def update_sources(self, sources: list[BuildSource]) -> None:
+    def update_sources(
+        self, sources: list[BuildSource], trusted: mypy.build.ChangedSinceCache | None = None
+    ) -> None:
+        """Watch the sources' files.
+
+        A .py[i] file the cache is trusted for, which trusted does not name, is a file, as
+        when the cache was made, so is not looked at.
+        """
         paths = [source.path for source in sources if source.path is not None]
         if self.following_imports():
             # Filter out directories (used for namespace packages).
-            paths = [path for path in paths if self.fscache.isfile(path)]
+            paths = [
+                path
+                for path in paths
+                if (trusted is not None and path.endswith((".py", ".pyi")) and path not in trusted)
+                or self.fscache.isfile(path)
+            ]
         self.fswatcher.add_watched_paths(paths)
 
     def update_changed(

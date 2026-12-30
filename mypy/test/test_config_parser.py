@@ -4,7 +4,7 @@ import contextlib
 import os
 import tempfile
 import unittest
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 from mypy.config_parser import _find_config_file
@@ -12,7 +12,7 @@ from mypy.defaults import CONFIG_NAMES, SHARED_CONFIG_NAMES
 
 
 @contextlib.contextmanager
-def chdir(target: Path) -> Iterator[None]:
+def chdir(target: Path) -> Generator[None]:
     # Replace with contextlib.chdir in Python 3.11
     dir = os.getcwd()
     os.chdir(target)

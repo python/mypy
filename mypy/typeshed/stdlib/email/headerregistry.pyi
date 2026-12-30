@@ -1,3 +1,4 @@
+import builtins
 import sys
 import types
 from _typeshed import Incomplete
@@ -99,11 +100,15 @@ class MIMEVersionHeader:
 
 class ParameterizedMIMEHeader:
     max_count: ClassVar[Literal[1]]
-    def init(
-        self, name: str, *, parse_tree: TokenList, defects: Iterable[MessageDefect], params: Mapping[str, Incomplete]
-    ) -> None: ...
-    @property
-    def params(self) -> types.MappingProxyType[str, Incomplete]: ...
+    def init(self, name: str, *, parse_tree: TokenList, defects: Iterable[MessageDefect], params: Mapping[str, str]) -> None: ...
+
+    if sys.version_info >= (3, 15):
+        @property
+        def params(self) -> builtins.frozendict[str, str]: ...
+    else:
+        @property
+        def params(self) -> types.MappingProxyType[str, str]: ...
+
     @classmethod
     def parse(cls, value: str, kwds: dict[str, Incomplete]) -> None: ...
 

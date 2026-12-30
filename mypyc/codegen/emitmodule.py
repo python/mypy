@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from collections.abc import Iterable
 from typing import TypeVar
 
@@ -46,9 +45,7 @@ from mypyc.codegen.emitwrapper import (
 )
 from mypyc.codegen.literals import Literals
 from mypyc.common import (
-    EXT_SUFFIX,
     GENERATOR_HELPER_NAME,
-    IS_FREE_THREADED,
     MODULE_PREFIX,
     PREFIX,
     RUNTIME_C_FILES,
@@ -75,14 +72,14 @@ from mypyc.ir.deps import (
     HeaderDep,
     SourceDep,
 )
-from mypyc.ir.func_ir import FuncIR
+from mypyc.ir.func_ir import FuncIR, is_fastcall_supported
 from mypyc.ir.module_ir import ModuleIR, ModuleIRs, deserialize_modules
 from mypyc.ir.ops import DeserMaps, LoadLiteral
 from mypyc.ir.rtypes import RType
 from mypyc.irbuild.main import build_ir
 from mypyc.irbuild.mapper import Mapper
 from mypyc.irbuild.prepare import load_type_map
-from mypyc.irbuild.util import is_decorated_class, is_extension_class, is_trait
+from mypyc.irbuild.util import get_mypyc_attrs, is_decorated_class, is_extension_class, is_trait
 from mypyc.namegen import NameGenerator, exported_name
 from mypyc.options import CompilerOptions
 from mypyc.transform.borrow_generator_attrs import borrow_generator_attrs
@@ -121,6 +118,9 @@ Groups = list[Group]
 # A list of (file name, file contents) pairs.
 FileContents = list[tuple[str, str]]
 
+# The kind of a class that other modules depend on (see class_kinds).
+ClassKind = tuple[str, bool, bool, bool, dict[str, str]]
+
 
 class MarkedDeclaration:
     """Add a mark, useful for topological sort."""
@@ -144,8 +144,11 @@ class MypycPlugin(Plugin):
         other modules use a class: @mypyc_attr(native_class=False) and
         @trait decide what kind of class mypyc generates, and a decorator
         that can replace the class changes what its name refers to (see
-        ClassIR.is_decorated). So we make the kinds of a module's classes
-        part of its interface.
+        ClassIR.is_decorated). Most other mypyc_attr attributes also affect
+        subclasses, such as weakrefs (object layout), serializable (inherited)
+        and acyclic (required in base classes). So we make the kinds of a
+        module's classes, including all their mypyc_attr attributes, part of
+        its interface.
     """
 
     def __init__(
@@ -163,7 +166,7 @@ class MypycPlugin(Plugin):
 
     def report_config_data(
         self, ctx: ReportConfigContext
-    ) -> tuple[str | None, list[str], list[tuple[str, bool, bool, bool]]] | None:
+    ) -> tuple[str | None, list[str], list[ClassKind]] | None:
         # The config data we report is the group map entry for the module,
         # followed by the kinds of its classes (see class_kinds).
         # If the data is being used to check validity, we do additional checks
@@ -213,12 +216,10 @@ class MypycPlugin(Plugin):
                 return None
 
         # The module hasn't been parsed yet, so take the class kinds from the
-        # cached IR. It was built from the source the cache is for.
-        kinds = sorted(
-            (c["name"], c["is_ext_class"], c["is_trait"], c["is_decorated"])
-            for c in ir_data["ir"]["classes"]
-            if not c["is_generated"]
-        )
+        # IR cache. They were computed from the source the cache is for.
+        if "class_kinds" not in ir_data:
+            return None
+        kinds = [tuple(kind) for kind in ir_data["class_kinds"]]
         return (*self.group_map[id], kinds)
 
     def get_additional_deps(self, file: MypyFile) -> list[tuple[int, str, int]]:
@@ -248,23 +249,30 @@ class MypycPlugin(Plugin):
         return mods
 
 
-def class_kinds(tree: MypyFile, options: Options) -> list[tuple[str, bool, bool, bool]]:
-    """Return (name, is_ext_class, is_trait, is_decorated) for each class in a module.
+def class_kinds(tree: MypyFile, options: Options) -> list[ClassKind]:
+    """Return the kind of each class in a module.
 
-    These match the ClassIR flags that build_type_map sets.
+    The kind of a class is (name, is_ext_class, is_trait, is_decorated,
+    mypyc_attrs). The flags match the ClassIR flags that build_type_map sets.
+    The mypyc_attr values are stored using repr(), since an invalid value
+    isn't always JSON serializable.
     """
     # Any errors are reported when the module is compiled.
     errors = Errors(options)
-    return sorted(
+    return [
         (
             node.name,
             is_extension_class(tree.path, node, errors),
             is_trait(node),
             is_decorated_class(node),
+            {
+                key: repr(value)
+                for key, value in get_mypyc_attrs(node, tree.path, errors)[0].items()
+            },
         )
         for node in tree.defs
         if isinstance(node, ClassDef)
-    )
+    ]
 
 
 def parse_and_typecheck(
@@ -513,6 +521,8 @@ def write_cache(
       * The hashes of all the source file outputs for the group
         the module is in. This is so that the module will be
         recompiled if the source outputs are missing.
+      * The kinds of the classes in the module (see class_kinds), so
+        that MypycPlugin can check them without parsing the module.
     """
 
     hashes = {}
@@ -535,6 +545,7 @@ def write_cache(
             "ir": module.serialize(),
             "meta_hash": hash_digest(meta_data),
             "src_hashes": hashes[group_map[id]],
+            "class_kinds": class_kinds(result.files[id], result.manager.options),
         }
 
         result.manager.metastore.write(newpath, json_dumps(ir_data))
@@ -635,7 +646,7 @@ def generate_function_declaration(fn: FuncIR, emitter: Emitter) -> None:
         # needs_export=True so Python-wrapper (CPyPy_) symbols are reachable from
         # other groups via the export table — needed for cross-group inherited
         # __init__ / __new__ slot dispatch under `separate=True`.
-        if is_fastcall_supported(fn, emitter.capi_version):
+        if is_fastcall_supported(fn):
             emitter.context.declarations[PREFIX + fn.cname(emitter.names)] = HeaderDeclaration(
                 f"{wrapper_function_header(fn, emitter.names)};", needs_export=True
             )
@@ -688,7 +699,11 @@ class GroupGenerator:
         self.modules = modules
         self.source_paths = source_paths
         self.context = EmitterContext(
-            names, compiler_options.strict_traceback_checks, group_name, group_map
+            names,
+            compiler_options.strict_traceback_checks,
+            group_name,
+            group_map,
+            target_python=compiler_options.target_python,
         )
         self.names = names
         # Initializations of globals to simple values that we can't
@@ -700,7 +715,7 @@ class GroupGenerator:
         self.multi_file = compiler_options.multi_file
         # Multi-phase init is needed to enable free-threading. In the future we'll
         # probably want to enable it always, but we'll wait until it's stable.
-        self.multi_phase_init = IS_FREE_THREADED
+        self.multi_phase_init = compiler_options.target_python.free_threaded
 
     @property
     def group_suffix(self) -> str:
@@ -755,7 +770,7 @@ class GroupGenerator:
 
             for cl in module.classes:
                 if cl.is_ext_class:
-                    generate_class(cl, module_name, emitter)
+                    generate_class(cl, module_name, emitter, self.source_paths)
 
             running_flag_classes = {cl.name: cl for cl in module.classes if cl.has_running_flag}
 
@@ -772,7 +787,7 @@ class GroupGenerator:
                 )
                 if fn.name != TOP_LEVEL_NAME and not fn.internal:
                     emitter.emit_line()
-                    if is_fastcall_supported(fn, emitter.capi_version):
+                    if is_fastcall_supported(fn):
                         generate_wrapper_function(
                             fn, emitter, self.source_paths[module_name], module_name
                         )
@@ -1223,13 +1238,13 @@ class GroupGenerator:
 
         emitter.emit_line(f"static PyModuleDef_Slot {name}[] = {{")
         emitter.emit_line(f"{{Py_mod_exec, {exec_name}}},")
-        if sys.version_info >= (3, 12):
+        if emitter.capi_version >= (3, 12):
             # Multiple interpreter support requires not using any C global state,
             # which we don't support yet.
             emitter.emit_line(
                 "{Py_mod_multiple_interpreters, Py_MOD_MULTIPLE_INTERPRETERS_NOT_SUPPORTED},"
             )
-        if sys.version_info >= (3, 13):
+        if emitter.capi_version >= (3, 13):
             # Declare support for free-threading to enable experimentation,
             # even if we don't properly support it.
             emitter.emit_line("{Py_mod_gil, Py_MOD_GIL_NOT_USED},")
@@ -1248,7 +1263,7 @@ class GroupGenerator:
             if fn.decl.is_coroutine:
                 continue
             name = short_id_from_name(fn.name, fn.decl.shortname, fn.line)
-            if is_fastcall_supported(fn, emitter.capi_version):
+            if is_fastcall_supported(fn):
                 flag = "METH_FASTCALL"
             else:
                 flag = "METH_VARARGS"
@@ -1502,6 +1517,7 @@ class GroupGenerator:
         emitter.emit_line(f'modname = PyUnicode_FromString("{module_name}");')
         emitter.emit_line("if (modname == NULL) CPyError_OutOfMemory();")
         emitter.emit_line("int rv = 0;")
+        ext_suffix = emitter.target_python.ext_suffix
         if self.group_name:
             shared_lib_mod_name = shared_lib_name(self.group_name)
             emitter.emit_line("PyObject *mod_dict = PyImport_GetModuleDict();")
@@ -1516,10 +1532,10 @@ class GroupGenerator:
             emitter.emit_line("if (shared_lib_file == NULL) goto fail;")
         else:
             emitter.emit_line(
-                f'PyObject *shared_lib_file = PyUnicode_FromString("{module_name + EXT_SUFFIX}");'
+                f'PyObject *shared_lib_file = PyUnicode_FromString("{module_name + ext_suffix}");'
             )
             emitter.emit_line("if (shared_lib_file == NULL) CPyError_OutOfMemory();")
-        emitter.emit_line(f'PyObject *ext_suffix = PyUnicode_FromString("{EXT_SUFFIX}");')
+        emitter.emit_line(f'PyObject *ext_suffix = PyUnicode_FromString("{ext_suffix}");')
         emitter.emit_line("if (ext_suffix == NULL) CPyError_OutOfMemory();")
         is_pkg = int(self.source_paths[module_name].endswith("__init__.py"))
         emitter.emit_line(f"Py_ssize_t is_pkg = {is_pkg};")
@@ -1724,16 +1740,6 @@ def toposort(deps: dict[T, set[T]]) -> list[T]:
         visit(item)
 
     return result
-
-
-def is_fastcall_supported(fn: FuncIR, capi_version: tuple[int, int]) -> bool:
-    if fn.class_name is not None:
-        if fn.name == "__call__":
-            # We can use vectorcalls (PEP 590) when supported
-            return True
-        # TODO: Support fastcall for __init__ and __new__.
-        return fn.name != "__init__" and fn.name != "__new__"
-    return True
 
 
 def collect_literals(fn: FuncIR, literals: Literals) -> None:

@@ -131,6 +131,14 @@ check_stop_op = custom_op(
     error_kind=ERR_MAGIC,
 )
 
+# Resolve __mro_entries__ in base class expressions before selecting the metaclass.
+py_resolve_bases_op = custom_op(
+    arg_types=[object_rprimitive],
+    return_type=object_rprimitive,
+    c_function_name="CPyType_ResolveBases",
+    error_kind=ERR_MAGIC,
+)
+
 # Determine the most derived metaclass and check for metaclass conflicts.
 # Arguments are (metaclass, bases).
 py_calc_meta_op = custom_op(
@@ -332,6 +340,17 @@ type_op = function_op(
     name="builtins.type",
     arg_types=[object_rprimitive],
     c_function_name="CPy_TYPE",
+    return_type=object_rprimitive,
+    error_kind=ERR_NEVER,
+)
+
+# type(x) for an int, without boxing x first. This is used by translate_type() in
+# irbuild/specialize.py, which checks for the exact type. As a function op it would
+# also match a union such as 'bool | int' and unbox it, so that type(True) would give int.
+type_of_int_op = custom_primitive_op(
+    name="builtins.type",
+    arg_types=[int_rprimitive],
+    c_function_name="CPyTagged_Type",
     return_type=object_rprimitive,
     error_kind=ERR_NEVER,
 )

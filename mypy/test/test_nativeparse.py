@@ -6,7 +6,7 @@ import contextlib
 import os
 import tempfile
 import unittest
-from collections.abc import Iterator
+from collections.abc import Generator
 
 import pytest
 from librt.internal import ReadBuffer
@@ -268,15 +268,15 @@ class TestNativeParserBinaryFormat(unittest.TestCase):
 
     def test_trivial_binary_data_from_file(self) -> None:
         with temp_source("print('hello')") as fnam:
-            b, _, _, _, _, _, _, _ = parse_to_binary_ast(fnam, Options())
+            b, _, _, _, _, _, _, _, _ = parse_to_binary_ast(fnam, Options())
             self._assert_trivial_binary_data(b)
 
     def test_trivial_binary_data_from_string_source(self) -> None:
-        b, _, _, _, _, _, _, _ = parse_to_binary_ast("", Options(), "print('hello')")
+        b, _, _, _, _, _, _, _, _ = parse_to_binary_ast("", Options(), "print('hello')")
         self._assert_trivial_binary_data(b)
 
     def test_trivial_binary_data_from_bytes_source(self) -> None:
-        b, _, _, _, _, _, _, _ = parse_to_binary_ast("", Options(), b"print('hello')")
+        b, _, _, _, _, _, _, _, _ = parse_to_binary_ast("", Options(), b"print('hello')")
         self._assert_trivial_binary_data(b)
 
     def test_invalid_bytes_raises(self) -> None:
@@ -290,6 +290,13 @@ class TestNativeParserCustomEncoding(unittest.TestCase):
         with temp_source(source, encoding="latin1") as fnam:
             parse_to_binary_ast(fnam, Options())
 
+    def test_latin1_function(self) -> None:
+        source = "# coding: latin1\nJérôme = False\ndef f(): pass"
+        with temp_source(source, encoding="latin1") as fnam:
+            b, _, _, _, _, _, _, _, _ = parse_to_binary_ast(fnam, Options())
+            data = ReadBuffer(b)
+            read_statements(State(Options()), data, read_int(data))
+
     def test_latin1_broken(self) -> None:
         source = "# coding: ascii\nJérôme = False"
         with temp_source(source, encoding="latin1") as fnam:
@@ -298,7 +305,7 @@ class TestNativeParserCustomEncoding(unittest.TestCase):
 
 
 @contextlib.contextmanager
-def temp_source(text: str, encoding: str = "utf-8") -> Iterator[str]:
+def temp_source(text: str, encoding: str = "utf-8") -> Generator[str]:
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_path = os.path.join(temp_dir, "t.py")
         with open(temp_path, "wb") as f:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from typing import Any, Final, TypeAlias as _TypeAlias, TypeVar, cast
 
@@ -30,6 +30,7 @@ from mypy.nodes import (
     Context,
     Decorator,
     FuncBase,
+    FuncDef,
     OverloadedFuncDef,
     TypeInfo,
     Var,
@@ -417,14 +418,7 @@ def check_type_parameter(
 
 
 class SubtypeVisitor(TypeVisitor[bool]):
-    __slots__ = (
-        "right",
-        "orig_right",
-        "proper_subtype",
-        "subtype_context",
-        "options",
-        "_subtype_kind",
-    )
+    __slots__ = ("right", "orig_right", "proper_subtype", "subtype_context", "options")
 
     def __init__(self, right: Type, subtype_context: SubtypeContext, proper_subtype: bool) -> None:
         self.right = get_proper_type(right)
@@ -432,20 +426,19 @@ class SubtypeVisitor(TypeVisitor[bool]):
         self.proper_subtype = proper_subtype
         self.subtype_context = subtype_context
         self.options = subtype_context.options
-        self._subtype_kind = SubtypeVisitor.build_subtype_kind(subtype_context, proper_subtype)
 
     @staticmethod
     def build_subtype_kind(subtype_context: SubtypeContext, proper_subtype: bool) -> SubtypeKind:
         return (
-            state.strict_optional,
-            proper_subtype,
-            subtype_context.ignore_type_params,
-            subtype_context.ignore_pos_arg_names,
-            subtype_context.ignore_declared_variance,
-            subtype_context.always_covariant,
-            subtype_context.ignore_promotions,
-            subtype_context.erase_instances,
-            subtype_context.keep_erased_types,
+            (1 if state.strict_optional else 0)
+            | (2 if proper_subtype else 0)
+            | (4 if subtype_context.ignore_type_params else 0)
+            | (8 if subtype_context.ignore_pos_arg_names else 0)
+            | (16 if subtype_context.ignore_declared_variance else 0)
+            | (32 if subtype_context.always_covariant else 0)
+            | (64 if subtype_context.ignore_promotions else 0)
+            | (128 if subtype_context.erase_instances else 0)
+            | (256 if subtype_context.keep_erased_types else 0)
         )
 
     def _is_subtype(self, left: Type, right: Type) -> bool:
@@ -534,16 +527,19 @@ class SubtypeVisitor(TypeVisitor[bool]):
                 if isinstance(get_proper_type(mapped.args[0]), AnyType):
                     return not self.proper_subtype
         if isinstance(right, Instance):
-            if type_state.is_cached_subtype_check(self._subtype_kind, left, right):
+            subtype_kind = SubtypeVisitor.build_subtype_kind(
+                self.subtype_context, self.proper_subtype
+            )
+            if type_state.is_cached_subtype_check(subtype_kind, left, right):
                 return True
-            if type_state.is_cached_negative_subtype_check(self._subtype_kind, left, right):
+            if type_state.is_cached_negative_subtype_check(subtype_kind, left, right):
                 return False
             if not self.subtype_context.ignore_promotions and not right.type.is_protocol:
                 for base in left.type.mro:
                     if base._promote and any(
                         self._is_subtype(p, self.right) for p in base._promote
                     ):
-                        type_state.record_subtype_cache_entry(self._subtype_kind, left, right)
+                        type_state.record_subtype_cache_entry(subtype_kind, left, right)
                         return True
                 # Special case: Low-level integer types are compatible with 'int'. We can't
                 # use promotions, since 'int' is already promoted to low-level integer types,
@@ -625,9 +621,9 @@ class SubtypeVisitor(TypeVisitor[bool]):
                             ):
                                 nominal = False
                 if nominal:
-                    type_state.record_subtype_cache_entry(self._subtype_kind, left, right)
+                    type_state.record_subtype_cache_entry(subtype_kind, left, right)
                 else:
-                    type_state.record_negative_subtype_cache_entry(self._subtype_kind, left, right)
+                    type_state.record_negative_subtype_cache_entry(subtype_kind, left, right)
                 return nominal
             if right.type.is_protocol and is_protocol_implementation(
                 left, right, proper_subtype=self.proper_subtype, options=self.options
@@ -636,7 +632,7 @@ class SubtypeVisitor(TypeVisitor[bool]):
             # We record negative cache entry here, and not in the protocol check like we do for
             # positive cache, to avoid accidentally adding a type that is not a structural
             # subtype, but is a nominal subtype (involving type: ignore override).
-            type_state.record_negative_subtype_cache_entry(self._subtype_kind, left, right)
+            type_state.record_negative_subtype_cache_entry(subtype_kind, left, right)
             return False
         if isinstance(right, TypeType):
             item = right.item
@@ -1259,7 +1255,7 @@ T = TypeVar("T", bound=Type)
 
 
 @contextmanager
-def pop_on_exit(stack: list[tuple[T, T]], left: T, right: T) -> Iterator[None]:
+def pop_on_exit(stack: list[tuple[T, T]], left: T, right: T) -> Generator[None]:
     stack.append((left, right))
     yield
     stack.pop()
@@ -1489,6 +1485,7 @@ def find_member(
         # to avoid type variable id collisions, but for protocols this means we can't
         # use the assumption stack, that will grow indefinitely.
         # TODO: find a cleaner solution that doesn't involve massive perf impact.
+        # Note: bind_self() cache relies on this, update it if this is changed.
         preserve_type_var_ids=True,
     )
     with type_checker.msg.filter_errors(filter_deprecated=True):
@@ -1581,7 +1578,6 @@ def get_member_flags(name: str, itype: Instance, class_obj: bool = False) -> set
     """
     info = itype.type
     method = info.get_method(name)
-    setattr_meth = info.get_method("__setattr__")
     if method:
         if isinstance(method, Decorator):
             if method.var.is_staticmethod or method.var.is_classmethod:
@@ -1592,7 +1588,7 @@ def get_member_flags(name: str, itype: Instance, class_obj: bool = False) -> set
             assert isinstance(method, OverloadedFuncDef)
             dec = method.items[0]
             assert isinstance(dec, Decorator)
-            if dec.var.is_settable_property or setattr_meth:
+            if dec.var.is_settable_property or info.get_method("__setattr__"):
                 flags = {IS_VAR, IS_SETTABLE}
                 if dec.var.setter_type is not None:
                     flags.add(IS_EXPLICIT_SETTER)
@@ -1602,7 +1598,7 @@ def get_member_flags(name: str, itype: Instance, class_obj: bool = False) -> set
         return set()  # Just a regular method
     node = info.get(name)
     if not node:
-        if setattr_meth:
+        if info.get_method("__setattr__"):
             return {IS_SETTABLE}
         if itype.extra_attrs and name in itype.extra_attrs.attrs:
             flags = set()
@@ -1646,8 +1642,6 @@ def find_node_type(
     """Find type of a variable or method 'node' (maybe also a decorated method).
     Apply type arguments from 'itype', and bind 'self' to 'subtype'.
     """
-    from mypy.typeops import bind_self
-
     if isinstance(node, FuncBase):
         typ: Type | None = mypy.typeops.function_type(
             node, fallback=Instance(itype.type.mro[-1], [])
@@ -1677,8 +1671,10 @@ def find_node_type(
         ):
             # Don't bind instance methods on class objects.
             signature = p_typ
+        elif isinstance(node, (FuncDef, OverloadedFuncDef)) and node.is_trivial_self:
+            signature = mypy.typeops.bind_self_fast(p_typ, subtype)
         else:
-            signature = bind_self(
+            signature = mypy.typeops.bind_self(
                 p_typ, subtype, is_classmethod=isinstance(node, Var) and node.is_classmethod
             )
         if node.is_property and not class_obj:

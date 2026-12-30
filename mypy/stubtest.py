@@ -915,6 +915,34 @@ def maybe_strip_cls(name: str, args: list[nodes.Argument]) -> list[nodes.Argumen
     return args
 
 
+def expand_unpacked_kwargs(args: list[nodes.Argument]) -> list[nodes.Argument]:
+    """Replace `**kwargs: Unpack[SomeTypedDict]` with a keyword argument per key."""
+    expanded = []
+    for arg in args:
+        if (
+            arg.kind == nodes.ARG_STAR2
+            and arg.variable.type is not None
+            and isinstance(
+                (typed_dict := mypy.types.get_proper_type(arg.variable.type)),
+                mypy.types.TypedDictType,
+            )
+        ):
+            for key_name, key_type in typed_dict.items.items():
+                optional = key_name not in typed_dict.required_keys
+                expanded.append(
+                    nodes.Argument(
+                        nodes.Var(key_name, key_type),
+                        type_annotation=key_type,
+                        initializer=nodes.EllipsisExpr() if optional else None,
+                        kind=nodes.ARG_NAMED_OPT if optional else nodes.ARG_NAMED,
+                        pos_only=False,
+                    )
+                )
+        else:
+            expanded.append(arg)
+    return expanded
+
+
 class Signature(Generic[T]):
     def __init__(self) -> None:
         self.pos: list[T] = []
@@ -966,7 +994,7 @@ class Signature(Generic[T]):
     @staticmethod
     def from_funcitem(stub: nodes.FuncItem) -> Signature[nodes.Argument]:
         stub_sig: Signature[nodes.Argument] = Signature()
-        stub_args = maybe_strip_cls(stub.name, stub.arguments)
+        stub_args = expand_unpacked_kwargs(maybe_strip_cls(stub.name, stub.arguments))
         for stub_arg in stub_args:
             if stub_arg.kind.is_positional():
                 stub_sig.pos.append(stub_arg)
@@ -975,21 +1003,7 @@ class Signature(Generic[T]):
             elif stub_arg.kind == nodes.ARG_STAR:
                 stub_sig.varpos = stub_arg
             elif stub_arg.kind == nodes.ARG_STAR2:
-                if stub_arg.variable.type is not None and isinstance(
-                    (typed_dict_arg := mypy.types.get_proper_type(stub_arg.variable.type)),
-                    mypy.types.TypedDictType,
-                ):
-                    for key_name, key_type in typed_dict_arg.items.items():
-                        optional = key_name not in typed_dict_arg.required_keys
-                        stub_sig.kwonly[key_name] = nodes.Argument(
-                            nodes.Var(key_name, key_type),
-                            type_annotation=key_type,
-                            initializer=nodes.EllipsisExpr() if optional else None,
-                            kind=nodes.ARG_NAMED_OPT if optional else nodes.ARG_NAMED,
-                            pos_only=False,
-                        )
-                else:
-                    stub_sig.varkw = stub_arg
+                stub_sig.varkw = stub_arg
             else:
                 raise AssertionError
         return stub_sig
@@ -1029,7 +1043,7 @@ class Signature(Generic[T]):
         is_arg_pos_only: defaultdict[str, set[bool]] = defaultdict(set)
         for func in map(_resolve_funcitem_from_decorator, stub.items):
             assert func is not None, f"Failed to resolve decorated overload of {stub.fullname!r}"
-            args = maybe_strip_cls(stub.name, func.arguments)
+            args = expand_unpacked_kwargs(maybe_strip_cls(stub.name, func.arguments))
             for index, arg in enumerate(args):
                 if (
                     arg.variable.name.startswith("__")
@@ -1045,7 +1059,7 @@ class Signature(Generic[T]):
         all_args: dict[str, list[tuple[nodes.Argument, int]]] = {}
         for func in map(_resolve_funcitem_from_decorator, stub.items):
             assert func is not None, f"Failed to resolve decorated overload of {stub.fullname!r}"
-            args = maybe_strip_cls(stub.name, func.arguments)
+            args = expand_unpacked_kwargs(maybe_strip_cls(stub.name, func.arguments))
             for index, arg in enumerate(args):
                 # For positional-only args, we allow overloads to have different names for the same
                 # argument. To accomplish this, we just make up a fake index-based name.
@@ -1576,14 +1590,14 @@ def _resolve_funcitem_from_decorator(dec: nodes.OverloadPart) -> nodes.FuncItem 
         ):
             return func
         if decorator.fullname == "builtins.classmethod":
-            if func.arguments[0].variable.name not in ("_cls", "cls", "mcs", "metacls"):
-                raise StubtestFailure(
-                    f"unexpected class parameter name {func.arguments[0].variable.name!r} "
-                    f"in {dec.fullname}"
-                )
+            if not func.arguments or func.arguments[0].kind not in (nodes.ARG_POS, nodes.ARG_OPT):
+                # Nothing to drop, e.g. `def f(*args)`. inspect.signature of the runtime
+                # classmethod keeps the star argument too, so the two already line up.
+                return func
             # FuncItem is written so that copy.copy() actually works, even when compiled
             ret = copy.copy(func)
-            # Remove the cls argument, since it's not present in inspect.signature of classmethods
+            # Remove the cls argument, since it's not present in inspect.signature of classmethods.
+            # It can be given any name, so don't look at the name to decide.
             ret.arguments = ret.arguments[1:]
             return ret
         # Just give up on any other decorators. After excluding properties, we don't run into
@@ -1690,6 +1704,17 @@ def verify_decorator(
         yield from verify(func, runtime, object_path)
 
 
+# The runtime types of PEP 695 `type` statements and of `typing_extensions.TypeAliasType(...)`.
+# They are distinct classes on some Python and typing_extensions versions, so check for both.
+_TYPE_ALIAS_TYPES: Final = tuple(
+    dict.fromkeys(
+        t
+        for t in (getattr(typing, "TypeAliasType", None), typing_extensions.TypeAliasType)
+        if t is not None
+    )
+)
+
+
 @verify.register(nodes.TypeAlias)
 def verify_typealias(
     stub: nodes.TypeAlias, runtime: MaybeMissing[Any], object_path: list[str]
@@ -1699,6 +1724,13 @@ def verify_typealias(
     if isinstance(runtime, Missing):
         yield Error(object_path, "is not present at runtime", stub, runtime, stub_desc=stub_desc)
         return
+    if isinstance(runtime, _TYPE_ALIAS_TYPES):
+        # A `type X = ...` alias: what it stands for is its `__value__`, which is evaluated
+        # lazily and can fail, e.g. on a forward reference to a name that only exists in stubs.
+        try:
+            runtime = runtime.__value__
+        except Exception:
+            return
     runtime_origin = get_origin(runtime) or runtime
     if isinstance(stub_target, mypy.types.Instance):
         if not isinstance(runtime_origin, type):
@@ -1736,6 +1768,14 @@ def verify_typealias(
         yield from verify_typeinfo(stub_origin, runtime_origin, object_path, is_alias_target=True)
         return
     if isinstance(stub_target, mypy.types.UnionType):
+        # mypy represents `Literal[1, 2]` as a union of literal types, but at runtime it is a
+        # `Literal`, not a `Union`
+        if runtime_origin in (typing.Literal, typing_extensions.Literal) and all(
+            isinstance(mypy.types.get_proper_type(item), mypy.types.LiteralType)
+            for item in stub_target.items
+        ):
+            # could check Literal contents here...
+            return
         # complain if runtime is not a Union or UnionType
         if runtime_origin is not Union and not isinstance(runtime, types.UnionType):
             yield Error(object_path, "is not a Union", stub, runtime, stub_desc=str(stub_target))

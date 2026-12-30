@@ -4,7 +4,7 @@
 #
 #    pip-compile --allow-unsafe --output-file=dev-requirements.txt --strip-extras dev-requirements.in
 #
-ast-serialize==0.12.1
+ast-serialize==0.13.1
     # via
     #   -r mypy-requirements.txt
     #   -r test-requirements.txt
@@ -33,13 +33,13 @@ iniconfig==2.3.0
     # via
     #   -r test-requirements.txt
     #   pytest
-librt==0.16.0 ; platform_python_implementation != "PyPy"
+librt==0.17.0 ; platform_python_implementation != "PyPy"
     # via
     #   -r mypy-requirements.txt
     #   -r test-requirements.txt
 lxml==6.1.2 ; python_version < "3.16"
     # via -r test-requirements.txt
-mypy-extensions==1.1.0
+mypy-extensions==1.2.0
     # via
     #   -r mypy-requirements.txt
     #   -r test-requirements.txt
@@ -81,8 +81,6 @@ python-discovery==1.6.0
     # via virtualenv
 pyyaml==6.0.3
     # via pre-commit
-tomli==2.4.1
-    # via -r test-requirements.txt
 types-psutil==7.2.2.20260518
     # via
     #   -r build-requirements.txt

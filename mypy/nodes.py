@@ -5,13 +5,14 @@ from __future__ import annotations
 import os
 from abc import abstractmethod
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from enum import Enum, unique
 from typing import (
     TYPE_CHECKING,
     Any,
     Final,
+    NotRequired,
     Optional,
     TypeAlias as _TypeAlias,
     TypedDict,
@@ -20,7 +21,6 @@ from typing import (
     Union,
     cast,
 )
-from typing_extensions import NotRequired
 
 from librt.internal import (
     extract_symbol,
@@ -1114,6 +1114,7 @@ class FuncDef(FuncItem, SymbolNode, Statement):
         "docstring",
         "deprecated",
         "original_first_arg",
+        "has_type_comments",
     )
 
     __match_args__ = ("name", "arguments", "type", "body")
@@ -1156,6 +1157,9 @@ class FuncDef(FuncItem, SymbolNode, Statement):
         # We record this status to avoid multiple (similar but different) errors in case
         # of partial types etc.
         self.is_invalid_redefinition = False
+        # Record if the function definition has any type comments (including per-argument).
+        # This is only available with the native parser (and always False otherwise).
+        self.has_type_comments = False
 
     @property
     def name(self) -> str:
@@ -1456,6 +1460,7 @@ class Var(SymbolNode):
         "invalid_partial_type",
         "is_argument",
         "is_sentinel",
+        "is_init_to_none",
     )
 
     __match_args__ = ("name", "type", "final_value")
@@ -1520,6 +1525,8 @@ class Var(SymbolNode):
         self.is_argument = False
         # Was this variable created by PEP 661 sentinel()/Sentinel() syntax?
         self.is_sentinel = False
+        # Is this variable initialized to None? (May be not set for ad-hoc vars)
+        self.is_init_to_none = False
 
     @property
     def name(self) -> str:
@@ -4053,14 +4060,14 @@ class TypeInfo(SymbolNode):
 
     def get_method(self, name: str) -> FuncBase | Decorator | None:
         for cls in self.mro:
-            if name in cls.names:
-                node = cls.names[name].node
-            elif possible_redefinitions := sorted(
-                [n for n in cls.names.keys() if n.startswith(f"{name}-redefinition")]
-            ):
-                node = cls.names[possible_redefinitions[-1]].node
-            else:
-                continue
+            sym = cls.names.get(name)
+            if sym is None:
+                # Plugins are allowed to meddle with redefinitions (first one wins).
+                if cls.metadata:
+                    sym = cls.names.get(f"{name}-redefinition")
+                if sym is None:
+                    continue
+            node = sym.node
             if isinstance(node, SYMBOL_FUNCBASE_TYPES):
                 return node
             elif isinstance(node, Decorator):  # Two `if`s make `mypyc` happy
@@ -5308,7 +5315,7 @@ class SplittingVisitor:
     recurse_into_functions: bool
 
     @contextmanager
-    def set_recurse_into_functions(self) -> Iterator[None]:
+    def set_recurse_into_functions(self) -> Generator[None]:
         """Temporarily set recurse_into_functions to True.
 
         This is used to process top-level functions/methods as a whole.

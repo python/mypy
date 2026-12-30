@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Final, Literal, TypedDict
-from typing_extensions import NotRequired
+from typing import Any, Final, Literal, NotRequired, TypedDict
 
 from mypy.nodes import (
     ARG_NAMED,
@@ -38,14 +37,26 @@ from mypyc.ir.class_ir import ClassIR
 from mypyc.ir.rtypes import RType, is_none_rprimitive, is_object_rprimitive, is_optional_type
 
 MYPYC_ATTRS: Final[frozenset[MypycAttr]] = frozenset(
-    ["native_class", "allow_interpreted_subclasses", "serializable", "free_list_len", "acyclic"]
+    [
+        "native_class",
+        "allow_interpreted_subclasses",
+        "serializable",
+        "free_list_len",
+        "acyclic",
+        "weakrefs",
+    ]
 )
 
 DATACLASS_DECORATORS: Final = frozenset(["dataclasses.dataclass", "attr.s", "attr.attrs"])
 
 
 MypycAttr = Literal[
-    "native_class", "allow_interpreted_subclasses", "serializable", "free_list_len", "acyclic"
+    "native_class",
+    "allow_interpreted_subclasses",
+    "serializable",
+    "free_list_len",
+    "acyclic",
+    "weakrefs",
 ]
 
 
@@ -55,6 +66,7 @@ class MypycAttrs(TypedDict):
     serializable: NotRequired[bool]
     free_list_len: NotRequired[int]
     acyclic: NotRequired[bool]
+    weakrefs: NotRequired[bool]
 
 
 def is_final_decorator(d: Expression) -> bool:
@@ -353,6 +365,14 @@ def get_func_def(op: FuncDef | Decorator | OverloadedFuncDef) -> FuncDef:
     if isinstance(op, Decorator):
         op = op.func
     return op
+
+
+def get_func_target_symbol(fdef: FuncDef) -> FuncDef | Var:
+    """Return the symbol used to store a possibly redefined function."""
+    original = fdef.original_def
+    if isinstance(original, Decorator):
+        return original.func
+    return original or fdef
 
 
 def concrete_arg_kind(kind: ArgKind) -> ArgKind:

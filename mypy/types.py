@@ -11,13 +11,13 @@ from typing import (
     Final,
     NamedTuple,
     NewType,
+    Self,
     TypeAlias as _TypeAlias,
     TypeGuard,
     TypeVar,
     cast,
     overload,
 )
-from typing_extensions import Self
 
 from librt.internal import (
     read_int as read_int_bare,
@@ -203,6 +203,10 @@ MYPYC_NATIVE_INT_NAMES: Final = (
     "mypy_extensions.i64",
     "mypy_extensions.i32",
     "mypy_extensions.i16",
+    "mypy_extensions.i8",
+    "mypy_extensions.u64",
+    "mypy_extensions.u32",
+    "mypy_extensions.u16",
     "mypy_extensions.u8",
 )
 

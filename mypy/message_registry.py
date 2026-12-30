@@ -107,6 +107,10 @@ INCONSISTENT_ABSTRACT_OVERLOAD: Final = ErrorMessage(
     "Overloaded method has both abstract and non-abstract variants"
 )
 MULTIPLE_OVERLOADS_REQUIRED: Final = ErrorMessage("Single overload definition, multiple required")
+TOO_MANY_OVERLOADS: Final = ErrorMessage(
+    "Not all overload combinations were checked for overlap because there were too many",
+    codes.PERFORMANCE_LIMIT,
+)
 READ_ONLY_PROPERTY_OVERRIDES_READ_WRITE: Final = ErrorMessage(
     "Read-only property cannot override read-write property"
 )
@@ -311,6 +315,9 @@ TYPE_IGNORE_WITH_ERRCODE_ON_MODULE: Final = ErrorMessage(
     codes.SYNTAX,
 )
 INVALID_TYPE_IGNORE: Final = ErrorMessage('Invalid "type: ignore" comment', codes.SYNTAX)
+NO_PREFIX_IN_MYPY_IGNORE: Final = (
+    'Error codes in "mypy: ignore" should not be prefixed with "mypy:"'
+)
 TYPE_COMMENT_SYNTAX_ERROR_VALUE: Final = ErrorMessage(
     'Syntax error in type comment "{}"', codes.SYNTAX
 )

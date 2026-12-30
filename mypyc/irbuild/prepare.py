@@ -13,6 +13,8 @@ Also build a mapping from mypy TypeInfos to ClassIR objects.
 
 from __future__ import annotations
 
+import importlib.machinery
+import os
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import NamedTuple
@@ -33,13 +35,16 @@ from mypy.nodes import (
     NameExpr,
     OverloadedFuncDef,
     RefExpr,
+    StrExpr,
     SymbolNode,
+    TypeAlias,
     TypeInfo,
     Var,
 )
 from mypy.semanal import refers_to_fullname
 from mypy.traverser import TraverserVisitor
 from mypy.types import Instance, Type, get_proper_type
+from mypy.util import is_dunder
 from mypyc.common import (
     FAST_PREFIX,
     GENERATOR_HELPER_NAME,
@@ -71,10 +76,12 @@ from mypyc.ir.rtypes import (
     tuple_rprimitive,
 )
 from mypyc.irbuild.mapper import Mapper
+from mypyc.irbuild.safe_bases import SAFE_STUB_BASE_CLASSES
 from mypyc.irbuild.util import (
     dataclass_type,
     default_attr_name,
     get_func_def,
+    get_mypyc_attr_call,
     get_mypyc_attrs,
     is_class_body_final,
     is_dataclass,
@@ -125,17 +132,28 @@ def build_type_map(
     for module, cdef in classes:
         with catch_errors(module.path, cdef.line):
             if mapper.type_to_ir[cdef.info].is_ext_class:
-                prepare_class_def(module.path, module.fullname, cdef, errors, mapper, options)
+                prepare_class_def(
+                    module.path, module.fullname, cdef, errors, mapper, options, graph
+                )
             else:
                 prepare_non_ext_class_def(
                     module.path, module.fullname, cdef, errors, mapper, options
                 )
+
+    # Set up constructors. This needs the method declarations of all classes. A class
+    # can be prepared before its base class, since the modules of a compilation group
+    # are prepared in name order.
+    for module, cdef in classes:
+        class_ir = mapper.type_to_ir[cdef.info]
+        if class_ir.is_ext_class:
+            prepare_init_method(cdef, class_ir, module.fullname, mapper)
 
     # Validate cross-class properties after all ClassIR flags are populated.
     for module, cdef in classes:
         with catch_errors(module.path, cdef.line):
             if mapper.type_to_ir[cdef.info].is_ext_class:
                 validate_acyclic_class_bases(module.path, cdef, errors, mapper)
+                validate_weakrefs_class_base(module.path, cdef, errors, mapper)
 
     # Prepare implicit attribute accessors as needed if an attribute overrides a property.
     for module, cdef in classes:
@@ -324,11 +342,42 @@ def prepare_method_def(
             # Making the argument implicitly positional-only avoids unnecessary glue methods
             decl.sig.args[1].pos_only = True
             ir.method_decls[PROPSET_PREFIX + node.name] = decl
+        elif (
+            decl.kind == FUNC_NORMAL
+            and not node.func.is_property
+            and not node.func.is_generator
+            and not node.func.is_coroutine
+            and overrides_native_method(cdef, node.name, mapper)
+        ):
+            # Native calls to a decorated override are dispatched through the vtable
+            # to a glue method that calls the decorated attribute. It's internal since
+            # the decorated attribute replaces it in the type dict.
+            decl.internal = True
+            decl.is_decorated_override = True
+            ir.method_decls[node.name] = decl
 
-        if node.func.is_property:
+        # A getter with other decorators isn't a native property. It's set up at runtime
+        # like other decorated methods, and accessed using generic attribute operations.
+        if node.func.is_property and not node.decorators:
             assert node.func.type, f"Expected return type annotation for property '{node.name}'"
             decl.is_prop_getter = True
             ir.property_types[node.name] = decl.sig.ret_type
+
+
+def overrides_native_method(cdef: ClassDef, name: str, mapper: Mapper) -> bool:
+    # Dunders are excluded since they are called through type slots
+    if is_dunder(name):
+        return False
+    for base in cdef.info.mro[1:]:
+        sym = base.names.get(name)
+        if sym is not None:
+            base_ir = mapper.type_to_ir.get(base)
+            return (
+                base_ir is not None
+                and base_ir.is_ext_class
+                and isinstance(sym.node, (FuncDef, Decorator, OverloadedFuncDef))
+            )
+    return False
 
 
 def prepare_fast_path(
@@ -439,6 +488,26 @@ def validate_acyclic_class_bases(
         )
 
 
+def validate_weakrefs_class_base(
+    path: str, cdef: ClassDef, errors: Errors, mapper: Mapper
+) -> None:
+    ir = mapper.type_to_ir[cdef.info]
+    if not ir.has_weakref_slot() or ir.base is None or ir.base.has_weakref_slot():
+        return
+    # The weak reference list field is at a fixed offset that must be the same in a
+    # base class and all its subclasses, so only the class that starts the hierarchy
+    # can introduce it.
+    line = cdef.line
+    for dec in cdef.decorators:
+        call = get_mypyc_attr_call(dec)
+        if call is not None and any(
+            name == "weakrefs" or (isinstance(arg, StrExpr) and arg.value == "weakrefs")
+            for name, arg in zip(call.arg_names, call.args)
+        ):
+            line = call.line
+    errors.error(f'"weakrefs" must be used in the base class "{ir.base.name}" as well', path, line)
+
+
 def _has_own_default_attrs(cdef: ClassDef, ir: ClassIR) -> bool:
     """Whether this class's own body has any default attribute assignment
     that would be emitted into __mypyc_defaults_setup.
@@ -501,6 +570,98 @@ def _check_deletable_declarations(path: str, cdef: ClassDef, ir: ClassIR, errors
                 )
 
 
+def report_needs_non_native_class(errors: Errors, msg: str, path: str, line: int) -> None:
+    errors.error(msg, path, line)
+    errors.note(
+        "Potential workaround: @mypy_extensions.mypyc_attr(native_class=False)", path, line
+    )
+    errors.note(
+        "https://mypyc.readthedocs.io/en/stable/native_classes.html#defining-non-native-classes",
+        path,
+        line,
+    )
+
+
+def check_unknown_base_classes(path: str, cdef: ClassDef, errors: Errors, mapper: Mapper) -> None:
+    """Reject native classes whose layout depends on an Any base."""
+    if not cdef.info.fallback_to_any:
+        return
+
+    base_description = "a base class with an unknown layout"
+    for base_expr in cdef.base_type_exprs:
+        if isinstance(base_expr, IndexExpr):
+            base_expr = base_expr.base
+        if not isinstance(base_expr, (NameExpr, MemberExpr)):
+            continue
+        base_node = base_expr.node
+        if isinstance(base_node, TypeAlias):
+            target = get_proper_type(base_node.target)
+            if isinstance(target, Instance):
+                base_node = target.type
+        if not isinstance(base_node, TypeInfo) or base_node.fallback_to_any:
+            base_description = f'"{base_expr.name}" (unknown base class layout)'
+            break
+    msg = f"Native classes cannot inherit from {base_description}"
+    if any(
+        base.fallback_to_any and base in mapper.type_to_ir and mapper.type_to_ir[base].is_ext_class
+        for base in cdef.info.mro[1:]
+    ):
+        # A native base class already reported the error with the notes
+        errors.error(msg, path, cdef.line)
+    else:
+        report_needs_non_native_class(errors, msg, path, cdef.line)
+
+
+def find_unsupported_base(
+    info: TypeInfo, mapper: Mapper, graph: Graph
+) -> tuple[TypeInfo, str] | None:
+    """Find a non-mypyc base class whose instance layout may conflict with a native class.
+
+    Native classes assume that non-mypyc base classes have the layout of object (or of
+    dict/BaseException, which are checked elsewhere). Regular Python classes defined in
+    source files are fine unless they use __slots__, but stubs don't tell whether a class
+    is implemented in C, so classes defined in stubs must be explicitly allowed.
+
+    Return the base class and a description of the problem, or None if all bases are ok.
+    """
+    seen = set()
+    todo = [base.type for base in info.bases]
+    while todo:
+        base = todo.pop()
+        if base in seen or base.fullname.startswith("builtins."):
+            # Builtin base classes are checked in prepare_class_def
+            continue
+        seen.add(base)
+        base_ir = mapper.type_to_ir.get(base)
+        if base_ir is not None:
+            if not base_ir.is_ext_class:
+                # A compiled non-native class is a regular Python class
+                todo.extend(b.type for b in base.bases)
+            # Native base classes are checked separately
+            continue
+        state = graph.get(base.module_name)
+        path = state.xpath if state is not None else ""
+        if path.endswith(".pyi") or (state is not None and state.tree and state.tree.is_stub):
+            if base.fullname not in SAFE_STUB_BASE_CLASSES:
+                return base, "defined in a stub, so its instance layout is unknown"
+            # The listed classes have a known layout, including their base classes
+            continue
+        if base.slots:
+            return base, "defines __slots__"
+        if is_compiled_module_path(path):
+            return base, "its instance layout is unknown, since it's imported from a C extension"
+        todo.extend(b.type for b in base.bases)
+    return None
+
+
+def is_compiled_module_path(path: str) -> bool:
+    """Is there a C extension next to a Python source file that would be imported instead?"""
+    if not path.endswith(".py"):
+        return False
+    stem = path[:-3]
+    return any(os.path.isfile(stem + suffix) for suffix in importlib.machinery.EXTENSION_SUFFIXES)
+
+
 def prepare_class_def(
     path: str,
     module_name: str,
@@ -508,6 +669,7 @@ def prepare_class_def(
     errors: Errors,
     mapper: Mapper,
     options: CompilerOptions,
+    graph: Graph,
 ) -> None:
     """Populate the interface-level information in a class IR.
 
@@ -517,6 +679,8 @@ def prepare_class_def(
 
     ir = mapper.type_to_ir[cdef.info]
     info = cdef.info
+
+    check_unknown_base_classes(path, cdef, errors, mapper)
 
     attrs, attrs_lines = get_mypyc_attrs(cdef, path, errors)
     if attrs.get("allow_interpreted_subclasses") is True:
@@ -528,7 +692,15 @@ def prepare_class_def(
     if attrs.get("acyclic") is True:
         ir.is_acyclic = True
 
+    if attrs.get("weakrefs") is True:
+        line = attrs_lines["weakrefs"]
+        if ir.is_trait:
+            errors.error('"weakrefs" can\'t be used with traits', path, line)
+        else:
+            ir._weakrefs = True
+
     # Check for subclassing from builtin types
+    reported_base = False
     for cls in info.mro:
         # Special case exceptions and dicts
         # XXX: How do we handle *other* things??
@@ -542,19 +714,29 @@ def prepare_class_def(
                 # isn't in builtins, bad things will happen and we won't
                 # catch it here! But this should catch a lot of the most
                 # common pitfalls.
-                errors.error(
-                    "Inheriting from most builtin types is unimplemented", path, cdef.line
+                report_needs_non_native_class(
+                    errors, "Inheriting from most builtin types is unimplemented", path, cdef.line
                 )
-                errors.note(
-                    "Potential workaround: @mypy_extensions.mypyc_attr(native_class=False)",
-                    path,
-                    cdef.line,
-                )
-                errors.note(
-                    "https://mypyc.readthedocs.io/en/stable/native_classes.html#defining-non-native-classes",
-                    path,
-                    cdef.line,
-                )
+                reported_base = True
+
+    if not reported_base and not info.fallback_to_any:
+        unsupported = find_unsupported_base(info, mapper, graph)
+        if unsupported is not None:
+            base, reason = unsupported
+            report_needs_non_native_class(
+                errors,
+                f'Native classes cannot inherit from "{base.fullname}" ({reason})',
+                path,
+                cdef.line,
+            )
+
+    if ir.builtin_base and ir._weakrefs:
+        errors.error(
+            '"weakrefs" can\'t be used in a class that inherits from a built-in type',
+            path,
+            attrs_lines["weakrefs"],
+        )
+        ir._weakrefs = False
 
     free_list_len = attrs.get("free_list_len")
     if free_list_len is not None:
@@ -610,7 +792,6 @@ def prepare_class_def(
     ir.base_mro = base_mro
 
     prepare_methods_and_attributes(cdef, ir, path, module_name, errors, mapper, options)
-    prepare_init_method(cdef, ir, module_name, mapper)
 
     for base in bases:
         if base.children is not None:
@@ -772,9 +953,30 @@ def check_matching_args(init_sig: FuncSignature, new_sig: FuncSignature) -> bool
     return True
 
 
+def has_non_native_new(cdef: ClassDef, mapper: Mapper) -> bool:
+    """Are instances of a class created by a __new__ method that isn't called natively?
+
+    This is ClassIR.has_non_native_new() for use before the methods have been built.
+    The methods of all classes in the MRO must have been declared.
+    """
+    for info in cdef.info.mro:
+        class_ir = mapper.type_to_ir.get(info)
+        symbol = info.names.get("__new__")
+        if class_ir is None or not class_ir.is_ext_class or symbol is None:
+            continue
+        if isinstance(symbol.node, (FuncDef, Decorator, OverloadedFuncDef)):
+            # A decorated method has no method declaration.
+            return "__new__" not in class_ir.method_decls
+    return False
+
+
 def prepare_init_method(cdef: ClassDef, ir: ClassIR, module_name: str, mapper: Mapper) -> None:
     # Set up a constructor decl
     init_node = cdef.info["__init__"].node
+    if isinstance(init_node, OverloadedFuncDef):
+        init_node = init_node.impl
+    if isinstance(init_node, Decorator):
+        init_node = init_node.func
 
     new_node: SymbolNode | None = None
     new_symbol = cdef.info.get("__new__")
@@ -792,16 +994,22 @@ def prepare_init_method(cdef: ClassDef, ir: ClassIR, module_name: str, mapper: M
         if isinstance(new_node, FuncDef):
             new_sig = mapper.fdef_to_sig(new_node, True)
             args_match = check_matching_args(init_sig, new_sig)
+        if has_non_native_new(cdef, mapper):
+            # The constructor calls the type object with *args, **kwargs.
+            args_match = False
 
         defining_ir = mapper.type_to_ir.get(init_node.info)
         # If there is a nontrivial __init__ that wasn't defined in an
         # extension class, we need to make the constructor take *args,
-        # **kwargs so it can call tp_init.
+        # **kwargs so it can call tp_init. This includes a decorated
+        # __init__, which has no method declaration since it isn't
+        # called natively.
         if (
             (
                 defining_ir is None
                 or not defining_ir.is_ext_class
                 or cdef.info["__init__"].plugin_generated
+                or "__init__" not in defining_ir.method_decls
             )
             and init_node.info.fullname != "builtins.object"
         ) or not args_match:
@@ -1005,7 +1213,11 @@ def adjust_generator_classes_of_methods(mapper: Mapper) -> None:
                 fn_ir.module_name, fn_ir.class_name, fdef, mapper
             )
             # TODO: We could probably support decorators sometimes (static and class method?)
-            if not fdef.is_decorated:
+            if fdef.is_decorated:
+                # We don't specialize the return type, so this private generator class
+                # can't be a base for overrides and can merge its frame and environment.
+                gen_ir.is_final_class = True
+            else:
                 name = fn_ir.name
                 precise_ret_type = True
                 if fn_ir.class_name is not None:
@@ -1059,6 +1271,7 @@ def adjust_generator_classes_of_methods(mapper: Mapper) -> None:
 
     # Add generator inheritance relationships by adjusting MROs.
     for deriv, base in new_bases.items():
+        assert not base.is_final_class, base.fullname
         if base.children is not None:
             base.children.append(deriv)
         while True:

@@ -1,4 +1,5 @@
 from _typeshed import StrPath
+from collections.abc import Sequence
 from py_compile import PycInvalidationMode
 from typing import Any, Protocol, type_check_only
 
@@ -16,7 +17,7 @@ def compile_dir(
     rx: _SupportsSearch | None = None,
     quiet: int = 0,
     legacy: bool = False,
-    optimize: int = -1,
+    optimize: int | Sequence[int] = -1,
     workers: int = 1,
     invalidation_mode: PycInvalidationMode | None = None,
     *,
@@ -32,7 +33,7 @@ def compile_file(
     rx: _SupportsSearch | None = None,
     quiet: int = 0,
     legacy: bool = False,
-    optimize: int = -1,
+    optimize: int | Sequence[int] = -1,
     invalidation_mode: PycInvalidationMode | None = None,
     *,
     stripdir: StrPath | None = None,
@@ -46,6 +47,6 @@ def compile_path(
     force: bool = False,
     quiet: int = 0,
     legacy: bool = False,
-    optimize: int = -1,
+    optimize: int | Sequence[int] = -1,
     invalidation_mode: PycInvalidationMode | None = None,
 ) -> bool: ...
