@@ -3491,19 +3491,41 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             self.msg.annotation_in_unchecked_function(context=s)
 
     def is_typed_lvalue_for_chained_assignment(self, lvalue: Lvalue) -> bool:
+        lvalue_type = self.get_chained_assignment_lvalue_type(lvalue)
+        return lvalue_type is not None and not isinstance(
+            get_proper_type(lvalue_type), (AnyType, PartialType)
+        )
+
+    def get_chained_assignment_lvalue_type(self, lvalue: Lvalue) -> Type | None:
         if isinstance(lvalue, NameExpr):
-            return isinstance(lvalue.node, Var) and lvalue.node.type is not None
-        if isinstance(lvalue, MemberExpr):
-            return not lvalue.is_inferred_def
-        if isinstance(lvalue, IndexExpr):
+            if isinstance(lvalue.node, Var) and lvalue.node.type is not None:
+                return lvalue.node.type
+        elif isinstance(lvalue, MemberExpr):
+            if not lvalue.is_inferred_def:
+                with self.msg.filter_errors():
+                    return self.expr_checker.analyze_ordinary_member_access(lvalue, True, None)
+        elif isinstance(lvalue, IndexExpr):
             base = lvalue.base
+            base_type: Type | None = None
             if isinstance(base, NameExpr) and isinstance(base.node, Var):
-                if base.node.type is None:
-                    return False
-                return not isinstance(get_proper_type(base.node.type), (AnyType, PartialType))
-            if isinstance(base, MemberExpr):
-                return not base.is_inferred_def
-        return False
+                base_type = base.node.type
+            elif isinstance(base, MemberExpr) and not base.is_inferred_def:
+                with self.msg.filter_errors():
+                    base_type = self.expr_checker.analyze_ordinary_member_access(base, False, None)
+            if base_type is None:
+                return None
+            proper_base_type = get_proper_type(base_type)
+            if isinstance(proper_base_type, (AnyType, PartialType)):
+                return None
+            with self.msg.filter_errors():
+                method_type = get_proper_type(
+                    self.expr_checker.analyze_external_member_access(
+                        "__setitem__", proper_base_type, lvalue
+                    )
+                )
+            if isinstance(method_type, CallableType) and len(method_type.arg_types) >= 2:
+                return method_type.arg_types[1]
+        return None
 
     def check_type_alias_rvalue(self, s: AssignmentStmt) -> None:
         with self.msg.filter_errors():

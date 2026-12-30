@@ -2113,6 +2113,12 @@ class C:
         reveal_type(z)  # N: Revealed type is "builtins.list[builtins.int]"
         any_value: Any
         any_value[0] = still_errors = []  # E: Need type annotation for "still_errors" (hint: "still_errors: list[<type>] = ...")
+
+class Headers:
+    def __setitem__(self, key: str, value: Any) -> None: ...
+headers: Headers
+headers["key"] = header_list = ["a", "b"]
+reveal_type(header_list)  # N: Revealed type is "builtins.list[builtins.str]"
 [builtins fixtures/dict-full.pyi]
 
 
