@@ -3530,6 +3530,18 @@ class SemanticAnalyzer(
         Note: this function should be only called for expressions where self.should_wait_rhs()
         returns False, keep these two functions "in sync".
         """
+        if (
+            isinstance(rv, MemberExpr)
+            and isinstance(rv.node, TypeInfo)
+            and rv.node.metaclass_type is not None
+            and rv.node.metaclass_type.type.has_readable_member("__get__")
+            and isinstance(rv.expr, RefExpr)
+            and isinstance(rv.expr.node, (TypeInfo, Var))
+        ):
+            # A nested class whose metaclass defines __get__ is a descriptor:
+            # ``Alias = Outer.Inner`` evaluates to the __get__ result at
+            # runtime, so it defines a regular variable, not a type alias.
+            return False
         if isinstance(rv, RefExpr) and self.is_type_ref(rv, bare=True):
             return True
         if isinstance(rv, IndexExpr) and self.is_type_ref(rv.base, bare=False):

@@ -1825,6 +1825,30 @@ class A:
 a = A()
 reveal_type(a.f)  # N: Revealed type is "builtins.str"
 
+[case testNestedClassWithMetaclassGet]
+from typing import Any, Type
+class Meta(type):
+    def __get__(self, inst: Any, own: Any) -> int: return 12
+class Base(metaclass=Meta): pass
+class Outer:
+    class Inner(Base): pass
+    class Normal: pass
+    def via_self(self) -> None:
+        reveal_type(self.Inner)  # N: Revealed type is "builtins.int"
+        x: int = self.Inner
+reveal_type(Outer.Inner)  # N: Revealed type is "builtins.int"
+x: int = Outer.Inner
+y: str = Outer.Inner  # E: Incompatible types in assignment (expression has type "int", variable has type "str")
+reveal_type(Outer().Inner)  # N: Revealed type is "builtins.int"
+reveal_type(Outer.Normal)  # N: Revealed type is "def () -> __main__.Outer.Normal"
+class Holder:
+    via_meta: Type[Outer.Inner] = Outer.Inner
+    plain: Type[Outer.Normal] = Outer.Normal
+reveal_type(Holder.via_meta)  # N: Revealed type is "builtins.int"
+reveal_type(Holder.plain)  # N: Revealed type is "type[__main__.Outer.Normal]"
+val = Outer.Inner
+reveal_type(val)  # N: Revealed type is "builtins.int"
+
 [case testSettingNonDataDescriptor]
 from typing import Any
 class D:
