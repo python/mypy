@@ -244,6 +244,7 @@ class FineGrainedBuildManager:
         self.triggered = []
         self.updated_modules = []
         changed_modules = dedupe_modules(changed_modules + self.stale)
+        self.stale = []
         initial_set = {id for id, _ in changed_modules}
         self.manager.log_fine_grained(
             "==== update %s ====" % ", ".join(repr(id) for id, _ in changed_modules)
