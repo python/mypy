@@ -639,13 +639,19 @@ class TypeAnalyser(SyntheticTypeVisitor[Type], TypeAnalyzerPluginInterface):
                     t,
                     code=codes.VALID_TYPE,
                 )
+            elif not self.allow_final:
+                self.fail(
+                    "Final can be only used as an outermost qualifier in a variable annotation",
+                    t,
+                    code=codes.VALID_TYPE,
+                )
             else:
-                if not self.allow_final:
+                if len(t.args) > 1:
                     self.fail(
-                        "Final can be only used as an outermost qualifier in a variable annotation",
-                        t,
-                        code=codes.VALID_TYPE,
+                        "Final[...] takes at most one type argument", t, code=codes.VALID_TYPE
                     )
+                elif len(t.args) == 1:
+                    return self.anal_type(t.args[0])
             return AnyType(TypeOfAny.from_error)
         elif fullname in TUPLE_NAMES:
             # Tuple is special because it is involved in builtin import cycle
