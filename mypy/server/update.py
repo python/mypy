@@ -1262,11 +1262,18 @@ def refresh_suppressed_submodules(
     return value is None, we didn't call refresh_file().
     """
     messages = None
-    if path is None or not path.endswith(INIT_SUFFIXES):
+    if path is None:
+        return None
+    if path.endswith(INIT_SUFFIXES):
+        pkgdir = os.path.dirname(path)
+    elif fscache.isdir(path):
+        # Namespace package: the path is the package directory itself,
+        # it does not point to an __init__ file.
+        pkgdir = path
+    else:
         # Only packages have submodules.
         return None
     # Find any submodules present in the directory.
-    pkgdir = os.path.dirname(path)
     try:
         entries = fscache.listdir(pkgdir)
     except FileNotFoundError:
