@@ -678,7 +678,7 @@ def metaclass_instance_for_type_obj(descriptor_type: Type) -> Instance | None:
         # the class object itself is an instance of its metaclass.
         return proper.fallback
     if isinstance(proper, TypeType):
-        item = get_proper_type(proper.item)
+        item = proper.item
         if isinstance(item, Instance):
             return item.type.metaclass_type
     return None
