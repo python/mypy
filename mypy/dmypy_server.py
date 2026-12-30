@@ -704,8 +704,25 @@ class Server:
             add_all_sources_to_changed(sources, changed)
         sources.extend(new_files)
 
+        def update(changed: list[tuple[str, str]], removed: list[tuple[str, str]]) -> list[str]:
+            saved_blocker = fine_grained_manager.blocking_error
+            saved_messages = fine_grained_manager.previous_messages.copy()
+            new_messages = fine_grained_manager.update(changed, removed, followed=True)
+            if saved_blocker is not None and fine_grained_manager.blocking_error is None:
+                changed_ids = {id for id, _ in changed + removed}
+                changed_paths_ = {path for _, path in changed + removed}
+                if saved_blocker[0] not in changed_ids and saved_blocker[1] not in changed_paths_:
+                    # This update didn't mention the module with the blocking error,
+                    # so update() skipped it and dropped the error. The blocking error
+                    # is still relevant, so restore it (the update may have been a
+                    # follow-up such as deleting an unrelated module).
+                    fine_grained_manager.blocking_error = saved_blocker
+                    fine_grained_manager.previous_messages = saved_messages
+                    new_messages = saved_messages
+            return new_messages
+
         # Process changes directly reachable from roots.
-        messages = fine_grained_manager.update(changed, [], followed=True)
+        messages = update(changed, [])
 
         # Follow deps from changed modules (still within graph).
         worklist = changed.copy()
@@ -722,13 +739,13 @@ class Server:
                 sources2, graph, seen, changed_paths
             )
             self.update_sources(new_files)
-            messages = fine_grained_manager.update(changed, [], followed=True)
+            messages = update(changed, [])
             worklist.extend(changed)
 
         t2 = time.time()
 
         def refresh_file(module: str, path: str) -> list[str]:
-            return fine_grained_manager.update([(module, path)], [], followed=True)
+            return update([(module, path)], [])
 
         for module_id, state in list(graph.items()):
             new_messages = refresh_suppressed_submodules(
@@ -748,7 +765,7 @@ class Server:
             new_files = [BuildSource(mod[1], mod[0], followed=True) for mod in new_unsuppressed]
             sources.extend(new_files)
             self.update_sources(new_files)
-            messages = fine_grained_manager.update(new_unsuppressed, [], followed=True)
+            messages = update(new_unsuppressed, [])
 
             for module_id, path in new_unsuppressed:
                 new_messages = refresh_suppressed_submodules(
@@ -769,7 +786,7 @@ class Server:
                 assert module_path is not None
                 to_delete.append((module_id, module_path))
         if to_delete:
-            messages = fine_grained_manager.update([], to_delete)
+            messages = update([], to_delete)
 
         fix_module_deps(graph)
 

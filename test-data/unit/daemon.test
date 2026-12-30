@@ -922,3 +922,48 @@ Found 1 error in 1 file (checked 1 source file)
 [file test.py]
 from xml.etree.ElementTree import Element
 1 + 'a'
+
+[case testDaemonSyntaxErrorWithDeletedFile]
+$ dmypy run -- .
+Daemon started
+Success: no issues found in 2 source files
+$ {python} -c "import os; os.remove('old.py')"
+$ {python} -c "print('def area(w: int, h: int -> int:\n    return w * h')" > new.py
+$ dmypy run -- .
+new.py:1: error: Expected `)`, found `->`
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ dmypy run -- .
+new.py:1: error: Expected `)`, found `->`
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+[file main.py]
+x = 1
+[file old.py]
+y = 1
+
+[case testDaemonSyntaxErrorThenDeletedFile]
+$ dmypy run -- .
+Daemon started
+Success: no issues found in 2 source files
+$ {python} -c "print('def area(w: int, h: int -> int:\n    return w * h')" > new.py
+$ dmypy run -- .
+new.py:1: error: Expected `)`, found `->`
+Found 1 error in 1 file (checked 3 source files)
+== Return code: 1
+$ {python} -c "import os; os.remove('old.py')"
+$ dmypy run -- .
+new.py:1: error: Expected `)`, found `->`
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ dmypy run -- .
+new.py:1: error: Expected `)`, found `->`
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ {python} -c "print('def area(w: int, h: int) -> int:\n    return w * h')" > new.py
+$ dmypy run -- .
+Success: no issues found in 2 source files
+[file main.py]
+x = 1
+[file old.py]
+y = 1
