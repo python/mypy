@@ -1357,9 +1357,7 @@ def analyze_class_attribute_access(
 
     if isinstance(node.node, TypeInfo):
         # A nested class may itself be a descriptor via its metaclass.
-        result = mx.chk.expr_checker.analyze_static_reference(
-            node.node, mx.context, mx.is_lvalue
-        )
+        result = mx.chk.expr_checker.analyze_static_reference(node.node, mx.context, mx.is_lvalue)
         if not mx.is_lvalue:
             result = analyze_descriptor_access(result, mx)
         return result
