@@ -3432,11 +3432,14 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         Handle all kinds of assignment statements (simple, indexed, multiple).
         """
 
-        # In a chained assignment, prefer to check a target with a known type first,
-        # so that its type can provide context for inferring the other targets.
+        # If the rightmost target is a new untyped variable in a chained assignment,
+        # prefer checking another target with a known type first, so that its type
+        # can provide context for inferring the new variable.
         primary_lvalue = s.lvalues[-1]
-        if len(s.lvalues) > 1:
-            for lvalue in reversed(s.lvalues):
+        if len(s.lvalues) > 1 and self.is_untyped_definition_for_chained_assignment(
+            primary_lvalue
+        ):
+            for lvalue in reversed(s.lvalues[:-1]):
                 if self.is_typed_lvalue_for_chained_assignment(lvalue):
                     primary_lvalue = lvalue
                     break
@@ -3489,6 +3492,13 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
         if s.unanalyzed_type and not self.in_checked_function():
             self.msg.annotation_in_unchecked_function(context=s)
+
+    def is_untyped_definition_for_chained_assignment(self, lvalue: Lvalue) -> bool:
+        if isinstance(lvalue, NameExpr):
+            return isinstance(lvalue.node, Var) and lvalue.node.type is None
+        if isinstance(lvalue, MemberExpr):
+            return lvalue.is_inferred_def
+        return False
 
     def is_typed_lvalue_for_chained_assignment(self, lvalue: Lvalue) -> bool:
         lvalue_type = self.get_chained_assignment_lvalue_type(lvalue)
