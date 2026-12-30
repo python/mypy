@@ -3432,12 +3432,21 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         Handle all kinds of assignment statements (simple, indexed, multiple).
         """
 
+        # In a chained assignment, prefer to check a target with a known type first,
+        # so that its type can provide context for inferring the other targets.
+        primary_lvalue = s.lvalues[-1]
+        if len(s.lvalues) > 1:
+            for lvalue in reversed(s.lvalues):
+                if self.is_typed_lvalue_for_chained_assignment(lvalue):
+                    primary_lvalue = lvalue
+                    break
+
         # Avoid type checking type aliases in stubs to avoid false
         # positives about modern type syntax available in stubs such
         # as X | Y.
         if not (s.is_alias_def and self.is_stub):
             with self.enter_final_context(s.is_final_def):
-                self.check_assignment(s.lvalues[-1], s.rvalue, s.type is None)
+                self.check_assignment(primary_lvalue, s.rvalue, s.type is None)
 
         if s.is_alias_def:
             self.check_type_alias_rvalue(s)
@@ -3463,7 +3472,9 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             if not self.has_type(s.rvalue):
                 self.expr_checker.accept(s.rvalue)
             rvalue = self.temp_node(self.lookup_type(s.rvalue), s)
-            for lv in s.lvalues[:-1]:
+            for lv in s.lvalues:
+                if lv is primary_lvalue:
+                    continue
                 with self.enter_final_context(s.is_final_def):
                     self.check_assignment(lv, rvalue, s.type is None)
 
@@ -3478,6 +3489,21 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
         if s.unanalyzed_type and not self.in_checked_function():
             self.msg.annotation_in_unchecked_function(context=s)
+
+    def is_typed_lvalue_for_chained_assignment(self, lvalue: Lvalue) -> bool:
+        if isinstance(lvalue, NameExpr):
+            return isinstance(lvalue.node, Var) and lvalue.node.type is not None
+        if isinstance(lvalue, MemberExpr):
+            return not lvalue.is_inferred_def
+        if isinstance(lvalue, IndexExpr):
+            base = lvalue.base
+            if isinstance(base, NameExpr) and isinstance(base.node, Var):
+                if base.node.type is None:
+                    return False
+                return not isinstance(get_proper_type(base.node.type), (AnyType, PartialType))
+            if isinstance(base, MemberExpr):
+                return not base.is_inferred_def
+        return False
 
     def check_type_alias_rvalue(self, s: AssignmentStmt) -> None:
         with self.msg.filter_errors():

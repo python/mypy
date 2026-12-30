@@ -2094,6 +2094,27 @@ if int():
 if int():
     y = 1
 
+[case testChainedAssignmentUsesTypedTargetOnLeft]
+from typing import Any, Dict, List
+
+typed_list: List[int]
+untyped_target = typed_list = []
+typed_list = another_untyped_target = []
+reveal_type(untyped_target)  # N: Revealed type is "builtins.list[builtins.int]"
+reveal_type(another_untyped_target)  # N: Revealed type is "builtins.list[builtins.int]"
+
+class C:
+    attr: List[int]
+    def __init__(self) -> None:
+        self.attr = y = []
+        reveal_type(y)  # N: Revealed type is "builtins.list[builtins.int]"
+        d: Dict[str, List[int]] = {}
+        d["key"] = z = []
+        reveal_type(z)  # N: Revealed type is "builtins.list[builtins.int]"
+        any_value: Any
+        any_value[0] = still_errors = []  # E: Need type annotation for "still_errors" (hint: "still_errors: list[<type>] = ...")
+[builtins fixtures/dict-full.pyi]
+
 
 -- Star assignment
 -- ---------------
