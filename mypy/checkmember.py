@@ -684,17 +684,17 @@ def metaclass_instance_for_type_obj(descriptor_type: Type) -> Instance | None:
     return None
 
 
-def is_type_obj_with_metaclass_get(descriptor_type: Type, mx: MemberContext) -> bool:
-    """Check whether a type object is a descriptor via its metaclass __get__.
-
-    This is never invoked for assignments: setting ``Holder.attr`` does not
-    call ``__set__`` on the value being stored, it only looks for data
-    descriptors named ``attr`` on ``type(Holder)``.
-    """
-    if mx.is_lvalue:
-        return False
+def is_type_obj_with_metaclass_descriptor(descriptor_type: Type, mx: MemberContext) -> bool:
+    """Check descriptor methods on the metaclass of a stored class object."""
     meta = metaclass_instance_for_type_obj(descriptor_type)
-    return meta is not None and meta.type.has_readable_member("__get__")
+    if meta is None:
+        return False
+    if mx.is_lvalue:
+        # Only instance assignment invokes a descriptor in the owner class.
+        # Assignment on the class itself can only invoke a descriptor on its metaclass.
+        target = get_proper_type(mx.self_type)
+        return isinstance(target, Instance) and meta.type.has_readable_member("__set__")
+    return meta.type.has_readable_member("__get__")
 
 
 def analyze_descriptor_access(descriptor_type: Type, mx: MemberContext) -> Type:
@@ -716,12 +716,9 @@ def analyze_descriptor_access(descriptor_type: Type, mx: MemberContext) -> Type:
         return make_simplified_union(
             [analyze_descriptor_access(typ, mx) for typ in descriptor_type.items]
         )
-    elif is_type_obj_with_metaclass_get(descriptor_type, mx):
-        # A class is itself a descriptor if its metaclass defines __get__:
-        # accessing the class as an attribute of another class (or via a
-        # class attribute holding the class) invokes the metaclass __get__.
-        # Delegate with the metaclass instance standing in for the class
-        # object (the class is an instance of its metaclass).
+    elif is_type_obj_with_metaclass_descriptor(descriptor_type, mx):
+        # A class object can be a descriptor via methods on its metaclass.
+        # Delegate using the metaclass instance in place of the class object.
         assert isinstance(descriptor_type, (FunctionLike, TypeType))
         meta = metaclass_instance_for_type_obj(descriptor_type)
         assert meta is not None

@@ -1849,6 +1849,47 @@ reveal_type(Holder.plain)  # N: Revealed type is "type[__main__.Outer.Normal]"
 val = Outer.Inner
 reveal_type(val)  # N: Revealed type is "builtins.int"
 
+[case testNestedClassMetaclassSet]
+from typing import Any, Type
+class Meta(type):
+    def __get__(self, obj: Any, owner: Any) -> int: return 42
+    def __set__(self, obj: Any, value: str) -> None: pass
+class Base(metaclass=Meta): pass
+class Outer:
+    class Inner(Base): pass
+    def test(self) -> None:
+        self.Inner = "ok"
+        self.Inner = 1  # E: Incompatible types in assignment (expression has type "int", variable has type "str")
+    @classmethod
+    def class_test(cls) -> None:
+        cls.Inner = "no"  # E: Cannot assign to a type  # E: Incompatible types in assignment (expression has type "str", variable has type "type[Inner]")
+obj = Outer()
+obj.Inner = "ok"
+obj.Inner = 1  # E: Incompatible types in assignment (expression has type "int", variable has type "str")
+reveal_type(obj.Inner)  # N: Revealed type is "builtins.int"
+class Holder:
+    value: Type[Outer.Inner] = Outer.Inner
+holder = Holder()
+holder.value = "ok"
+holder.value = 1  # E: Incompatible types in assignment (expression has type "int", variable has type "str")
+Holder.value = "not the setter"  # E: Incompatible types in assignment (expression has type "str", variable has type "type[Inner]")
+[builtins fixtures/classmethod.pyi]
+
+[case testNestedClassMetaclassSetOnly]
+from typing import Any
+class Meta(type):
+    def __set__(self, obj: Any, value: str) -> None: pass
+class Base(metaclass=Meta): pass
+class Outer:
+    class Inner(Base): pass
+    def test(self) -> None:
+        self.Inner = "ok"
+        self.Inner = 1  # E: Incompatible types in assignment (expression has type "int", variable has type "str")
+obj = Outer()
+obj.Inner = "ok"
+obj.Inner = 1  # E: Incompatible types in assignment (expression has type "int", variable has type "str")
+reveal_type(obj.Inner)  # N: Revealed type is "def () -> __main__.Outer.Inner"
+
 [case testSettingNonDataDescriptor]
 from typing import Any
 class D:

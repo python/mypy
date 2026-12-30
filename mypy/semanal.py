@@ -4846,7 +4846,15 @@ class SemanticAnalyzer(
             ):
                 for func in self.scope.functions:
                     mark_as_top_level(func)
-        self.check_lvalue_validity(lval.node, lval)
+        # A nested class can be a data descriptor via its metaclass.  Assigning
+        # it through an instance calls __set__ rather than replacing the class.
+        if not (
+            self.is_self_member_ref(lval)
+            and isinstance(lval.node, TypeInfo)
+            and lval.node.metaclass_type is not None
+            and lval.node.metaclass_type.type.has_readable_member("__set__")
+        ):
+            self.check_lvalue_validity(lval.node, lval)
 
     def is_self_member_ref(self, memberexpr: MemberExpr) -> bool:
         """Does memberexpr to refer to an attribute of self?"""

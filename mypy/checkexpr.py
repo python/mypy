@@ -3695,19 +3695,23 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         An rvalue can be provided optionally to infer better setter type when is_lvalue is True.
         """
         if e.kind is not None and not (
-            not is_lvalue
-            and isinstance(e.node, TypeInfo)
+            isinstance(e.node, TypeInfo)
             and e.node.metaclass_type is not None
-            and e.node.metaclass_type.type.has_readable_member("__get__")
             and isinstance(e.expr, RefExpr)
-            and isinstance(e.expr.node, (TypeInfo, Var))
-            and not is_type_type_context(self.type_context[-1])
+            and (
+                not is_lvalue
+                and e.node.metaclass_type.type.has_readable_member("__get__")
+                and isinstance(e.expr.node, (TypeInfo, Var))
+                and not is_type_type_context(self.type_context[-1])
+                or is_lvalue
+                and e.node.metaclass_type.type.has_readable_member("__set__")
+                and isinstance(e.expr.node, Var)
+            )
         ):
             # This is a reference to a module attribute or a nested class.
-            # Nested classes whose metaclass defines __get__ are descriptors
-            # at runtime when accessed as class attributes, so those fall
-            # through to ordinary member access below (except in type
-            # contexts, where the class itself is meant).
+            # A nested class can be a descriptor through its metaclass.
+            # Reads with __get__ and instance writes with __set__ fall through
+            # to ordinary member access (except reads in type contexts).
             return self.analyze_ref_expr(e)
         else:
             # This is a reference to a non-module attribute.
