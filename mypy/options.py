@@ -79,6 +79,9 @@ OPTIONS_AFFECTING_CACHE: Final = (
         "strict_bytes",
         "fixed_format_cache",
         "untyped_calls_exclude",
+        "deprecated_calls_exclude",
+        "report_deprecated_as_note",
+        "warn_redundant_casts",
         "enable_incomplete_feature",
         "install_types",
     }

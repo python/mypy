@@ -7175,6 +7175,58 @@ tmp/mod.py:6: error: Call to untyped function "draw" in typed context
 [out3]
 tmp/mod.py:6: error: Call to untyped function "draw" in typed context
 
+[case testDeprecatedCallsExcludeAffectsCache]
+# flags: --enable-error-code=deprecated --deprecated-calls-exclude=mod
+# flags2: --enable-error-code=deprecated --deprecated-calls-exclude=other
+# flags3: --enable-error-code=deprecated --deprecated-calls-exclude=mod
+import mod
+[file mod.py]
+from typing_extensions import deprecated
+
+@deprecated("use g instead")
+def f() -> None: ...
+
+f()
+[builtins fixtures/tuple.pyi]
+[out]
+[out2]
+tmp/mod.py:6: error: function mod.f is deprecated: use g instead
+[out3]
+
+[case testReportDeprecatedAsNoteAffectsCache]
+# flags: --enable-error-code=deprecated
+# flags2: --enable-error-code=deprecated --report-deprecated-as-note
+# flags3: --enable-error-code=deprecated
+import mod
+[file mod.py]
+from typing_extensions import deprecated
+
+@deprecated("use g instead")
+def f() -> None: ...
+
+f()
+[builtins fixtures/tuple.pyi]
+[out]
+tmp/mod.py:6: error: function mod.f is deprecated: use g instead
+[out2]
+tmp/mod.py:6: note: function mod.f is deprecated: use g instead
+[out3]
+tmp/mod.py:6: error: function mod.f is deprecated: use g instead
+
+[case testWarnRedundantCastsAffectsCache]
+# flags:
+# flags2: --warn-redundant-casts
+# flags3:
+import mod
+[file mod.py]
+from typing import cast
+
+x = cast(int, 1)
+[out]
+[out2]
+tmp/mod.py:3: error: Redundant cast to "int"
+[out3]
+
 [case testMethodMakeBoundIncremental]
 from a import A
 a = A()
