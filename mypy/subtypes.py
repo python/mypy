@@ -428,7 +428,9 @@ class SubtypeVisitor(TypeVisitor[bool]):
         self.options = subtype_context.options
 
     @staticmethod
-    def build_subtype_kind(subtype_context: SubtypeContext, proper_subtype: bool) -> SubtypeKind:
+    def build_subtype_kind(
+        subtype_context: SubtypeContext, proper_subtype: bool, class_obj: bool = False
+    ) -> SubtypeKind:
         return (
             (1 if state.strict_optional else 0)
             | (2 if proper_subtype else 0)
@@ -439,6 +441,7 @@ class SubtypeVisitor(TypeVisitor[bool]):
             | (64 if subtype_context.ignore_promotions else 0)
             | (128 if subtype_context.erase_instances else 0)
             | (256 if subtype_context.keep_erased_types else 0)
+            | (512 if class_obj else 0)
         )
 
     def _is_subtype(self, left: Type, right: Type) -> bool:
@@ -1385,6 +1388,7 @@ def is_protocol_implementation(
     subtype_kind = SubtypeVisitor.build_subtype_kind(
         subtype_context=SubtypeContext(ignore_pos_arg_names=ignore_names),
         proper_subtype=proper_subtype,
+        class_obj=class_obj,
     )
     type_state.record_subtype_cache_entry(subtype_kind, left, right)
     return True
