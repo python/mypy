@@ -2124,6 +2124,36 @@ class C:
         reveal_type(self.x)  # N: Revealed type is "builtins.int | None"
         reveal_type(self.y)  # N: Revealed type is "builtins.int | None"
 
+[case testPartialNoneTypeInWalrus]
+(x := None)
+
+def f() -> None:
+    global x
+    if bool():
+        x = 1
+    reveal_type(x)  # N: Revealed type is "builtins.int | None"
+
+def outer() -> None:
+    (y := None)
+    def inner() -> None:
+        nonlocal y
+        if bool():
+            y = 1
+        reveal_type(y)  # N: Revealed type is "builtins.int | None"
+
+class C:
+    (x := None)
+    def f(self) -> None:
+        if bool():
+            self.x = 1
+        reveal_type(self.x)  # N: Revealed type is "builtins.int | None"
+
+(z := 1)
+
+def g() -> None:
+    global z
+    z = "s"  # E: Incompatible types in assignment (expression has type "str", variable has type "int")
+
 [case testAttributePartiallyInitializedToNone]
 class A:
     def f(self) -> None:
