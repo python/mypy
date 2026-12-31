@@ -315,6 +315,45 @@ inferred by mypy. This is not valid:
 If you really need this, you can define a generic class with a ``__call__``
 method.
 
+.. _generic-default-values:
+
+Default values for generic parameters
+*************************************
+
+The default value of a parameter whose type contains a type variable doesn't need
+to be valid for every possible value of the type variable. Instead, mypy checks the
+default value at each call site where the argument is omitted, as if the default
+value had been passed explicitly. This means that the default value can also be
+used to infer the value of the type variable (Python 3.12 syntax):
+
+.. code-block:: python
+
+   class Registry[K, V]:
+       def get[T](self, key: K, default: T = None) -> V | T:
+           ...
+
+   def check(registry: Registry[str, int]) -> None:
+       reveal_type(registry.get("a"))     # Revealed type is "builtins.int | None"
+       reveal_type(registry.get("a", 0))  # Revealed type is "builtins.int"
+
+Here ``T`` is inferred to be ``None`` if ``default`` is omitted. If the
+type variable is already determined in some other way, the default value must
+be compatible with it:
+
+.. code-block:: python
+
+   class Box[T]:
+       def put(self, item: T = None) -> None:
+           ...
+
+   Box[int]().put(1)        # OK
+   Box[int | None]().put()  # OK
+   Box[int]().put()         # Error: Default value for argument "item" to "put" of
+                            # "Box" has incompatible type "None"; expected "int"
+
+Mypy still reports an error in the definition if the default value can never be
+valid, for example if it is not compatible with the upper bound of a type variable.
+
 .. _type-variable-upper-bound:
 
 Type variables with upper bounds

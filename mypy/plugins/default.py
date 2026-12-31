@@ -262,6 +262,7 @@ def typed_dict_get_signature_callback(ctx: MethodSigContext) -> CallableType:
             return signature.copy_modified(
                 arg_types=[signature.arg_types[0], make_simplified_union([value_type, tv])],
                 ret_type=ret_type,
+                default_types=signature.default_types,
             )
     return signature
 
@@ -342,8 +343,12 @@ def typed_dict_pop_signature_callback(ctx: MethodSigContext) -> CallableType:
             tv = signature.variables[0]
             assert isinstance(tv, TypeVarType)
             typ = make_simplified_union([value_type, tv])
-            return signature.copy_modified(arg_types=[str_type, typ], ret_type=typ)
-    return signature.copy_modified(arg_types=[str_type, signature.arg_types[1]])
+            return signature.copy_modified(
+                arg_types=[str_type, typ], ret_type=typ, default_types=signature.default_types
+            )
+    return signature.copy_modified(
+        arg_types=[str_type, signature.arg_types[1]], default_types=signature.default_types
+    )
 
 
 def typed_dict_pop_callback(ctx: MethodContext) -> Type:
@@ -401,8 +406,12 @@ def typed_dict_setdefault_signature_callback(ctx: MethodSigContext) -> CallableT
         key = ctx.args[0][0].value
         value_type = ctx.type.items.get(key)
         if value_type:
-            return signature.copy_modified(arg_types=[str_type, value_type])
-    return signature.copy_modified(arg_types=[str_type, signature.arg_types[1]])
+            return signature.copy_modified(
+                arg_types=[str_type, value_type], default_types=signature.default_types
+            )
+    return signature.copy_modified(
+        arg_types=[str_type, signature.arg_types[1]], default_types=signature.default_types
+    )
 
 
 def typed_dict_setdefault_callback(ctx: MethodContext) -> Type:
@@ -530,7 +539,7 @@ def typed_dict_update_signature_callback(ctx: MethodSigContext) -> CallableType:
                 items.append(item)
             if items:
                 arg_type = make_simplified_union(items)
-        return signature.copy_modified(arg_types=[arg_type])
+        return signature.copy_modified(arg_types=[arg_type], default_types=signature.default_types)
     return signature
 
 

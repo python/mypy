@@ -149,7 +149,15 @@ def apply_generic_arguments(
         return callable.copy_modified(variables=[tv for tv in tvars if tv.id not in id_to_type])
     else:
         callable = callable.copy_modified(
-            arg_types=[expand_type(at, id_to_type) for at in callable.arg_types]
+            arg_types=[expand_type(at, id_to_type) for at in callable.arg_types],
+            default_types=(
+                [
+                    expand_type(t, id_to_type) if t is not None else None
+                    for t in callable.default_types
+                ]
+                if callable.default_types is not None
+                else None
+            ),
         )
 
     # Apply arguments to TypeGuard and TypeIs if any.
@@ -208,6 +216,7 @@ def apply_poly(tp: CallableType, poly_tvars: Sequence[TypeVarLikeType]) -> Calla
             arg_types=[t.accept(PolyTranslator(poly_tvars)) for t in tp.arg_types],
             ret_type=tp.ret_type.accept(PolyTranslator(poly_tvars)),
             variables=[],
+            default_types=tp.default_types,
         )
     except PolyTranslationError:
         return None

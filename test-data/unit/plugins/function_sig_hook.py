@@ -20,7 +20,9 @@ def my_hook(ctx: FunctionSigContext) -> CallableType:
     if len(arg1_args) != 1:
         return ctx.default_signature
     arg1_type = ctx.api.get_expression_type(arg1_args[0])
-    return ctx.default_signature.copy_modified(arg_types=[arg1_type], ret_type=arg1_type)
+    return ctx.default_signature.copy_modified(
+        arg_types=[arg1_type], ret_type=arg1_type, default_types=None
+    )
 
 
 def plugin(version: str) -> type[FunctionSigPlugin]:

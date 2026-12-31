@@ -1282,6 +1282,8 @@ class TypeAnalyser(SyntheticTypeVisitor[Type], TypeAnalyzerPluginInterface):
                 type_guard=type_guard,
                 type_is=type_is,
                 unpack_kwargs=unpacked_kwargs,
+                # Default value types are only recorded during type checking.
+                default_types=None,
             )
         return ret
 
