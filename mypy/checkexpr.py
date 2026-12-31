@@ -14,7 +14,7 @@ import mypy.checker
 import mypy.errorcodes as codes
 from mypy import applytype, erasetype, join, message_registry, nodes, operators, types
 from mypy.argmap import ArgTypeExpander, map_actuals_to_formals, map_formals_to_actuals
-from mypy.checker_shared import ExpressionCheckerSharedApi
+from mypy.checker_shared import ExpressionCheckerSharedApi, TypeRange
 from mypy.checkmember import analyze_member_access, has_operator
 from mypy.checkstrformat import StringFormatterChecker
 from mypy.constant_fold import constant_fold_expr
@@ -4661,26 +4661,18 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         elif e.op == "or":
             left_map, right_map = self.chk.find_isinstance_check(e.left)
         elif e.op == "??":
-            typ = get_proper_type(left_type)
-            if isinstance(typ, NoneType):
-                right_type = self.analyze_cond_branch(
-                    {}, e.right, self._combined_context(left_type)
-                )
+            # Split the left type the same way as for `x is None`. This also looks
+            # through type aliases, nested unions and type variables.
+            none_type, not_none_type = mypy.checker.conditional_types(
+                left_type, [TypeRange(NoneType(), is_upper_bound=False)], default=left_type
+            )
+            if isinstance(get_proper_type(none_type), UninhabitedType):
+                # The left operand can't be None, so the right operand is never evaluated.
+                return left_type
+            right_type = self.analyze_cond_branch({}, e.right, self._combined_context(left_type))
+            if isinstance(get_proper_type(not_none_type), UninhabitedType):
                 return right_type
-            if isinstance(typ, UnionType):
-                items = []
-                none_found = False
-                for t in typ.items:
-                    if isinstance(get_proper_type(t), NoneType):
-                        none_found = True
-                        continue
-                    items.append(t)
-                if none_found:
-                    right_type = self.analyze_cond_branch(
-                        {}, e.right, self._combined_context(left_type)
-                    )
-                    return make_simplified_union([*items, right_type])
-            return left_type
+            return make_simplified_union([not_none_type, right_type])
 
         # If left_map is unreachable then we know mypy considers the left expression
         # to be redundant.
