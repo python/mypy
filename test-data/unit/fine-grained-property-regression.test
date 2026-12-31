@@ -1,0 +1,23 @@
+[case testReprocessPropertyAfterInstanceAttributeMethod]
+from sizes import default_size
+
+class Box:
+    def __init__(self) -> None:
+        self._size = 0
+        self.size = default_size()
+
+    @property
+    def size(self) -> int:
+        return self._size
+
+    @size.setter
+    def size(self, value: int) -> None:
+        self._size = value
+[file sizes.py]
+def default_size() -> int:
+    return 1
+[file sizes.py.2]
+def default_size(scale: int = 1) -> int:
+    return scale
+[out]
+==
