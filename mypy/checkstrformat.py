@@ -22,7 +22,7 @@ from mypy import message_registry
 from mypy.checker_shared import TypeCheckerSharedApi
 from mypy.errors import Errors
 from mypy.maptype import map_instance_to_supertype
-from mypy.messages import MessageBuilder
+from mypy.messages import MessageBuilder, format_type_distinctly
 from mypy.nodes import (
     ARG_NAMED,
     ARG_POS,
@@ -59,6 +59,7 @@ from mypy.types import (
     UnionType,
     UnpackType,
     find_unpack_in_list,
+    flatten_nested_unions,
     get_proper_type,
     get_proper_types,
 )
@@ -358,11 +359,27 @@ class StringFormatterChecker:
                     or spec.conversion
                 ):
                     # TODO: add support for some custom specs like datetime?
-                    self.msg.fail(
-                        f'Unrecognized format specification "{spec.format_spec[1:]}"',
-                        call,
-                        code=codes.STRING_FORMATTING,
-                    )
+                    format_spec = spec.format_spec[1:]
+                    message = f'Unrecognized format specification "{format_spec}"'
+                    typ = get_proper_type(actual_type)
+                    if isinstance(typ, UnionType) and not spec.conversion:
+                        items = flatten_nested_unions(typ.items)
+                        unsupported = [
+                            item
+                            for item in items
+                            if not custom_special_method(item, "__format__", check_all=True)
+                        ]
+                        if 0 < len(unsupported) < len(items):
+                            unsupported_type, union_type = format_type_distinctly(
+                                UnionType.make_union(unsupported),
+                                UnionType.make_union(items),
+                                options=self.chk.options,
+                            )
+                            message = (
+                                f"Type {unsupported_type} in union {union_type} "
+                                f'does not support format specification "{format_spec}"'
+                            )
+                    self.msg.fail(message, call, code=codes.STRING_FORMATTING)
                     continue
             # Adjust expected and actual types.
             if not spec.conv_type:

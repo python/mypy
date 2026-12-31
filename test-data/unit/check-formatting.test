@@ -388,7 +388,52 @@ class Good:
 '{:{}OMG{}}'.format(Bad(), 'too', 'dynamic')
 
 x: Union[Good, Bad]
-'{:OMG}'.format(x)  # E: Unrecognized format specification "OMG"
+'{:OMG}'.format(x)  # E: Type "Bad" in union "Good | Bad" does not support format specification "OMG"
+[builtins fixtures/primitives.pyi]
+
+[case testFormatCallCustomFormatSpecUnion]
+from typing import Any, Optional, Union
+class Bad:
+    ...
+class Good:
+    def __format__(self, spec: str) -> str: ...
+class AlsoGood:
+    def __format__(self, spec: str) -> str: ...
+A = Optional[Good]
+
+x: Optional[Good]
+y: Union[Good, Bad, int]
+z: A
+t: Union[Good, Any]
+u: Union[Good, AlsoGood]
+nested: Union[A, AlsoGood]
+all_unsupported: Union[Bad, int]
+'{:%d}'.format(x)  # E: Type "None" in union "Good | None" does not support format specification "%d"
+'{:%Y}'.format(y)  # E: Type "Bad | int" in union "Good | Bad | int" does not support format specification "%Y"
+'{:%d}'.format(z)  # E: Type "None" in union "Good | None" does not support format specification "%d"
+'{!s:%d}'.format(x)  # E: Unrecognized format specification "%d"
+'{:%d}'.format(t)
+'{:%d}'.format(u)
+'{:%d}'.format(nested)  # E: Type "None" in union "Good | AlsoGood | None" does not support format specification "%d"
+'{:%d}'.format(all_unsupported)  # E: Unrecognized format specification "%d"
+
+if x is not None:
+    '{:%d}'.format(x)
+[builtins fixtures/primitives.pyi]
+
+[case testFormatCallCustomFormatSpecNestedUnion]
+from typing import Optional, Union
+class Bad:
+    ...
+class Good:
+    def __format__(self, spec: str) -> str: ...
+A = Union[Good, Bad]
+B = Optional[Good]
+
+x: Union[A, None]
+y: Union[B, int]
+'{:%d}'.format(x)  # E: Type "Bad | None" in union "Good | Bad | None" does not support format specification "%d"
+'{:%d}'.format(y)  # E: Type "int | None" in union "Good | int | None" does not support format specification "%d"
 [builtins fixtures/primitives.pyi]
 
 [case testFormatCallFormatTypes]
