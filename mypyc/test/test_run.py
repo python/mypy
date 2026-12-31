@@ -29,7 +29,12 @@ from mypyc.errors import Errors
 from mypyc.options import CompilerOptions
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
-from mypyc.test.runtime_object_cache import RUNTIME_CACHE_DIR, compile_jobs, get_runtime_objects
+from mypyc.test.runtime_object_cache import (
+    RUNTIME_CACHE_DIR,
+    USE_RUNTIME_CACHE,
+    compile_jobs,
+    get_runtime_objects,
+)
 from mypyc.test.test_serialization import check_serialization_roundtrip
 from mypyc.test.testutil import (
     ICODE_GEN_BUILTINS,
@@ -102,6 +107,11 @@ files = [
 
 if sys.version_info >= (3, 12):
     files.append("run-python312.test")
+
+# Don't use cached runtime object files in these test files. Instead, use the default
+# build mode where runtime C files are #included in the generated C, so that this mode
+# is tested on all platforms, including with files that are only needed by some tests.
+UNCACHED_RUNTIME_FILES = {"run-librt-strings.test"}
 
 setup_format = """\
 from setuptools import setup
@@ -292,7 +302,9 @@ class TestRun(MypycDataSuite):
         librt = has_test_name_tag(testcase.name, "librt")
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
-        cache_runtime = sys.platform == "linux"
+        cache_runtime = (
+            USE_RUNTIME_CACHE and os.path.basename(testcase.file) not in UNCACHED_RUNTIME_FILES
+        )
         # With include_runtime_files=False, the runtime C files are copied to the build
         # directory as separate sources (instead of being #included in generated C),
         # so that they can be replaced with cached object files.

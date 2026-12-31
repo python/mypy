@@ -22,6 +22,10 @@ import pytest
 
 RUNTIME_CACHE_DIR = pytest.StashKey[str]()
 
+# This isn't used on Windows, since MSVC compiles the runtime files so quickly that
+# caching them didn't make tests any faster.
+USE_RUNTIME_CACHE = sys.platform != "win32"
+
 
 def extra_runtime_sources() -> list[str]:
     """Return runtime C files that a test only needs in some cases.

@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import os.path
 import shutil
-import sys
 import tempfile
 from typing import Any
 
 import pytest
 
-from mypyc.test.runtime_object_cache import RUNTIME_CACHE_DIR
+from mypyc.test.runtime_object_cache import RUNTIME_CACHE_DIR, USE_RUNTIME_CACHE
 
 pytest_plugins = ["mypy.test.data"]
 
@@ -17,7 +16,7 @@ def pytest_configure(config: pytest.Config) -> None:
     mypy_source_root = os.path.dirname(os.path.abspath(__file__))
     if os.getcwd() != mypy_source_root:
         os.chdir(mypy_source_root)
-    if sys.platform == "linux":
+    if USE_RUNTIME_CACHE:
         # Directory for cached mypyc runtime object files (see
         # mypyc/test/runtime_object_cache.py). The main process creates it and
         # passes it to xdist workers.
