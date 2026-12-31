@@ -1836,11 +1836,13 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
     bool retried_after_execution = false;
     while ((lock_result = CPyImport_AcquireLock(lock_api, module_name, &module_lock)) ==
            CPY_LOCK_DEADLOCK) {
-        PyObject *partial = PyDict_GetItemWithError(PyImport_GetModuleDict(), module_name);
-        if (partial != NULL &&
-                (*module_static == NULL || partial == (PyObject *)*module_static)) {
+        PyObject *partial;
+        int found = PyDict_GetItemRef(PyImport_GetModuleDict(), module_name, &partial);
+        if (found < 0) {
+            return NULL;
+        }
+        if (found && (*module_static == NULL || partial == (PyObject *)*module_static)) {
             CPyImport_ReplaceModuleCacheUnverified(module_cache, partial);
-            Py_INCREF(partial);
             return partial;
         }
         // Multiple threads can detect the same cycle concurrently on a
@@ -1848,16 +1850,14 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
         // is temporarily absent during importlib's pop/reinsert, retry once to
         // wait for finalization. If it's still missing quit and report an error
         // to not spin infinitely.
-        if (partial == NULL && !PyErr_Occurred() && CPyImport_IsExecuted(state) &&
-                !retried_after_execution) {
+        if (!found && CPyImport_IsExecuted(state) && !retried_after_execution) {
             retried_after_execution = true;
             continue;
         }
-        if (!PyErr_Occurred()) {
-            PyErr_Format(PyExc_ImportError,
-                         "import deadlock for native module '%U' without a partial module",
-                         module_name);
-        }
+        Py_XDECREF(partial);
+        PyErr_Format(PyExc_ImportError,
+                     "import deadlock for native module '%U' without a partial module",
+                     module_name);
         return NULL;
     }
     if (lock_result == CPY_LOCK_ERROR) {
@@ -1870,47 +1870,47 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
         return NULL;
     }
 
-    PyObject *existing = PyDict_GetItemWithError(module_dict, module_name);
-    if (existing != NULL) {
-        if (*module_static != NULL) {
-            if (existing == (PyObject *)*module_static) {
-                // Acquiring the module lock synchronizes with a regular import.
-                // A recursive acquisition can still happen during finalization,
-                // so also verify the spec and parent binding before publishing.
-                if (CPyImport_IsExecuted(state)
-                        && !CPyImport_IsModuleInitializing(existing)) {
-                    int is_bound = CPyImport_IsBoundToParent(existing, module_name);
-                    if (is_bound < 0) {
-                        CPyImport_ReleaseLockPreservingException(module_lock);
-                        return NULL;
-                    }
-                    if (is_bound) {
-                        // Publish the verified cache value before the completion
-                        // flag. An acquire-load of initialized can then trust the
-                        // cached module without re-reading it for validation.
-                        CPyImport_ReplaceModuleCache(module_cache, existing);
-                        CPyImport_SetInitialized(state, true);
-                    }
-                }
-                if (!CPyImport_IsInitialized(state)) {
-                    CPyImport_ReplaceModuleCacheUnverified(module_cache, existing);
-                }
-                Py_INCREF(existing);
-                if (CPyImport_ReleaseLock(module_lock) < 0) {
-                    Py_DECREF(existing);
-                    existing = NULL;
-                }
-                return existing;
-            }
-            CPyImport_SetModuleReplacedError(module_name);
-            CPyImport_ReleaseLockPreservingException(module_lock);
-            return NULL;
-        }
-    }
-    if (PyErr_Occurred()) {
+    PyObject *existing;
+    if (PyDict_GetItemRef(module_dict, module_name, &existing) < 0) {
         CPyImport_ReleaseLockPreservingException(module_lock);
         return NULL;
     }
+    if (existing != NULL && *module_static != NULL) {
+        if (existing == (PyObject *)*module_static) {
+            // Acquiring the module lock synchronizes with a regular import.
+            // A recursive acquisition can still happen during finalization,
+            // so also verify the spec and parent binding before publishing.
+            if (CPyImport_IsExecuted(state)
+                    && !CPyImport_IsModuleInitializing(existing)) {
+                int is_bound = CPyImport_IsBoundToParent(existing, module_name);
+                if (is_bound < 0) {
+                    Py_DECREF(existing);
+                    CPyImport_ReleaseLockPreservingException(module_lock);
+                    return NULL;
+                }
+                if (is_bound) {
+                    // Publish the verified cache value before the completion
+                    // flag. An acquire-load of initialized can then trust the
+                    // cached module without re-reading it for validation.
+                    CPyImport_ReplaceModuleCache(module_cache, existing);
+                    CPyImport_SetInitialized(state, true);
+                }
+            }
+            if (!CPyImport_IsInitialized(state)) {
+                CPyImport_ReplaceModuleCacheUnverified(module_cache, existing);
+            }
+            if (CPyImport_ReleaseLock(module_lock) < 0) {
+                Py_DECREF(existing);
+                existing = NULL;
+            }
+            return existing;
+        }
+        Py_DECREF(existing);
+        CPyImport_SetModuleReplacedError(module_name);
+        CPyImport_ReleaseLockPreservingException(module_lock);
+        return NULL;
+    }
+    Py_XDECREF(existing);
 
     if (CPyImport_IsInitialized(state) ||
             CPyImport_GetModuleCache(module_cache) == (PyObject *)*module_static) {
