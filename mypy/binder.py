@@ -526,9 +526,13 @@ class ConditionalTypeBinder:
                     self.put(expr, declared_type)
             else:
                 self.put(expr, declared_type)
-        elif isinstance(p_declared, AnyType):
+        elif isinstance(p_declared, AnyType) or (
+            isinstance(p_declared, Instance)
+            and p_declared.type.fullname == "types.ModuleType"
+            and p_declared.extra_attrs is None
+        ):
             # Mirroring the first case above, we don't narrow to a precise type if the variable
-            # has an explicit `Any` type annotation.
+            # has an explicit `Any` or `types.ModuleType` type annotation.
             if isinstance(expr, RefExpr) and isinstance(expr.node, Var) and expr.node.is_inferred:
                 self.put(expr, type)
             else:

@@ -1594,12 +1594,16 @@ class ExtraAttrs:
         self.mod_name = mod_name
 
     def __hash__(self) -> int:
-        return hash((tuple(self.attrs.items()), tuple(sorted(self.immutable))))
+        return hash((tuple(self.attrs.items()), tuple(sorted(self.immutable)), self.mod_name))
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ExtraAttrs):
             return NotImplemented
-        return self.attrs == other.attrs and self.immutable == other.immutable
+        return (
+            self.attrs == other.attrs
+            and self.immutable == other.immutable
+            and self.mod_name == other.mod_name
+        )
 
     def copy(self) -> ExtraAttrs:
         return ExtraAttrs(self.attrs.copy(), self.immutable.copy(), self.mod_name)

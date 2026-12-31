@@ -402,6 +402,7 @@ class SnapshotTypeVisitor(TypeVisitor[SnapshotItem]):
             extra_attrs = (
                 tuple(sorted((k, v.accept(self)) for k, v in typ.extra_attrs.attrs.items())),
                 tuple(typ.extra_attrs.immutable),
+                encode_optional_str(typ.extra_attrs.mod_name),
             )
         else:
             extra_attrs = ()
