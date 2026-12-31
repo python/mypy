@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import glob
 import os.path
 import re
@@ -22,7 +23,7 @@ from mypy.options import Options
 from mypy.test.config import mypyc_output_dir, test_temp_dir
 from mypy.test.data import DataDrivenTestCase
 from mypy.test.helpers import assert_module_equivalence, perform_file_operations
-from mypyc.build import construct_groups
+from mypyc.build import construct_groups, import_distutils
 from mypyc.codegen import emitmodule
 from mypyc.codegen.emitmodule import collect_source_dependencies
 from mypyc.errors import Errors
@@ -116,6 +117,26 @@ setup(name='test_run_output',
 WORKDIR = "build"
 
 
+@functools.cache
+def cache_msvc_environment() -> None:
+    """Make setuptools look up the MSVC environment only once per process.
+
+    Otherwise setuptools runs vcvarsall.bat for each build, which takes several
+    seconds, often much longer than compiling the C code of a test case.
+    """
+    ccompiler, _ = import_distutils()
+    compiler = ccompiler.new_compiler(compiler="msvc")
+    # Find the module via the compiler, since its name depends on the setuptools version,
+    # and it can be imported under multiple names (only one of which is used in builds).
+    module: Any = sys.modules[type(compiler).__module__]
+    # This is a private function, so a setuptools update may break this. Fail instead of
+    # silently making tests slow again (setuptools is pinned in test-requirements.txt).
+    assert hasattr(
+        module, "_get_vc_env"
+    ), "setuptools internals have changed; update cache_msvc_environment()"
+    module._get_vc_env = functools.cache(module._get_vc_env)
+
+
 def run_setup(script_name: str, script_args: list[str]) -> bool:
     """Run a setup script in a somewhat controlled environment.
 
@@ -129,6 +150,9 @@ def run_setup(script_name: str, script_args: list[str]) -> bool:
 
     Returns whether the setup succeeded.
     """
+    if sys.platform == "win32":
+        cache_msvc_environment()
+
     save_argv = sys.argv.copy()
     g = {"__file__": script_name}
     try:
