@@ -138,15 +138,15 @@ static int _CPy_IsSafeMetaClass(PyTypeObject *metaclass) {
     }
 
     bool matches = false;
-    if (PyUnicode_CompareWithASCIIString(module, "typing") == 0 &&
+    if (PyUnicode_EqualToUTF8(module, "typing") &&
             (strcmp(metaclass->tp_name, "TypingMeta") == 0
              || strcmp(metaclass->tp_name, "GenericMeta") == 0
              || strcmp(metaclass->tp_name, "_ProtocolMeta") == 0)) {
         matches = true;
-    } else if (PyUnicode_CompareWithASCIIString(module, "typing_extensions") == 0 &&
+    } else if (PyUnicode_EqualToUTF8(module, "typing_extensions") &&
                strcmp(metaclass->tp_name, "_ProtocolMeta") == 0) {
         matches = true;
-    } else if (PyUnicode_CompareWithASCIIString(module, "abc") == 0 &&
+    } else if (PyUnicode_EqualToUTF8(module, "abc") &&
                strcmp(metaclass->tp_name, "ABCMeta") == 0) {
         matches = true;
     }
