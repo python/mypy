@@ -10,8 +10,12 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
+import tempfile
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from contextlib import contextmanager
+from typing import IO, Any
 
 import filelock
 import pytest
@@ -60,6 +64,19 @@ def compile_jobs(config: pytest.Config) -> int:
         return os.cpu_count() or 1
 
 
+@contextmanager
+def redirect_stderr_fd(file: IO[bytes]) -> Iterator[None]:
+    """Redirect stderr to a file, including the stderr of subprocesses."""
+    sys.stderr.flush()
+    saved = os.dup(2)
+    try:
+        os.dup2(file.fileno(), 2)
+        yield
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved)
+
+
 def get_runtime_objects(
     cache_root: str, *, opt_level: str, experimental_features: bool, jobs: int
 ) -> dict[str, str]:
@@ -68,6 +85,9 @@ def get_runtime_objects(
     The file names are relative to lib-rt. If the object files for this build
     configuration don't exist yet, compile them using up to 'jobs' compiler
     processes. A file lock ensures that only one worker compiles them.
+
+    If the compilation fails, remember the error and raise it again on later calls,
+    since otherwise each test would slowly try to compile the files again.
     """
     from mypyc.build import get_cflags, import_distutils, include_dir
     from mypyc.common import RUNTIME_C_FILES
@@ -105,7 +125,11 @@ def get_runtime_objects(
     # This is written after everything has been compiled, so that we can detect
     # (and redo) an incomplete build.
     marker = os.path.join(build_dir, ".complete")
+    failed_marker = os.path.join(cache_root, key + ".failed")
     with filelock.FileLock(os.path.join(cache_root, key + ".lock"), timeout=300):
+        if os.path.isfile(failed_marker):
+            with open(failed_marker, encoding="utf-8") as f:
+                raise RuntimeError(f.read())
         if not (os.path.isfile(marker) and all(os.path.isfile(path) for path in objects)):
             shutil.rmtree(build_dir, ignore_errors=True)
             # Create the output directories before starting threads, since mkpath() isn't
@@ -121,10 +145,23 @@ def get_runtime_objects(
                     extra_postargs=cflags,
                 )
 
-            # Each compile() call runs the C compiler in a subprocess, so threads are enough.
-            with ThreadPoolExecutor(max_workers=jobs) as executor:
-                # Iterate over the results so that any exceptions are raised.
-                list(executor.map(compile_one, sources))
+            with tempfile.TemporaryFile() as stderr:
+                try:
+                    # Each compile() call runs the C compiler in a subprocess, so threads
+                    # are enough.
+                    with (
+                        redirect_stderr_fd(stderr),
+                        ThreadPoolExecutor(max_workers=jobs) as executor,
+                    ):
+                        # Iterate over the results so that any exceptions are raised.
+                        list(executor.map(compile_one, sources))
+                except Exception as err:
+                    stderr.seek(0)
+                    output = stderr.read().decode("utf-8", errors="replace")
+                    message = f"Compiling mypyc runtime files failed: {err}\n\n{output}"
+                    with open(failed_marker, "w", encoding="utf-8") as f:
+                        f.write(message)
+                    raise RuntimeError(message) from err
             with open(marker, "w") as f:
                 f.write("ok\n")
     return dict(zip(names, objects))

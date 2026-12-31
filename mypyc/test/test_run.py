@@ -173,7 +173,6 @@ class TestRun(MypycDataSuite):
     multi_file = False
     separate = False  # If True, using separate (incremental) compilation
     strict_dunder_typing = False
-    cache_runtime_objects = True
 
     def run_case(self, testcase: DataDrivenTestCase) -> None:
         with pytest.MonkeyPatch.context() as mp:
@@ -293,7 +292,7 @@ class TestRun(MypycDataSuite):
         librt = has_test_name_tag(testcase.name, "librt")
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
-        cache_runtime = self.cache_runtime_objects and sys.platform == "linux"
+        cache_runtime = sys.platform == "linux"
         # With include_runtime_files=False, the runtime C files are copied to the build
         # directory as separate sources (instead of being #included in generated C),
         # so that they can be replaced with cached object files.
