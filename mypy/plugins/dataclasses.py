@@ -54,7 +54,7 @@ from mypy.plugins.common import (
 from mypy.semanal_shared import find_dataclass_transform_spec, require_bool_literal_argument
 from mypy.server.trigger import make_wildcard_trigger
 from mypy.state import state
-from mypy.typeops import map_type_from_supertype, try_getting_literals_from_type
+from mypy.typeops import get_all_type_vars, map_type_from_supertype, try_getting_literals_from_type
 from mypy.types import (
     AnyType,
     CallableType,
@@ -419,11 +419,44 @@ class DataclassTransformer:
         Stashes the signature of 'dataclasses.replace(...)' for this specific dataclass
         to be used later whenever 'dataclasses.replace' is called for this dataclass.
         """
+        info = self._cls.info
+        args = [attr.to_argument(info, of="replace") for attr in attributes]
+        init = info.get("__init__")
+        if init is not None and not init.plugin_generated:
+            init_type = get_proper_type(init.type)
+            if isinstance(init_type, FunctionLike):
+                init_info = info.get_containing_type_info("__init__")
+                assert init_info is not None
+                init_arg_types: dict[str, list[Type]] = {}
+                generic_args: set[str] = set()
+                for sig in init_type.items:
+                    local_vars = {var.id for var in sig.variables}
+                    for name, kind, typ in zip(
+                        sig.arg_names[1:], sig.arg_kinds[1:], sig.arg_types[1:]
+                    ):
+                        if name is not None and (kind.is_positional() or kind.is_named()):
+                            init_arg_types.setdefault(name, []).append(typ)
+                            if local_vars and any(
+                                var.id in local_vars for var in get_all_type_vars(typ)
+                            ):
+                                generic_args.add(name)
+                for arg in args:
+                    name = arg.variable.name
+                    if name in init_arg_types and name not in generic_args:
+                        typ = UnionType.make_union(init_arg_types[name])
+                        with state.strict_optional_set(self._api.options.strict_optional):
+                            if init_info is not info:
+                                typ = map_type_from_supertype(typ, info, init_info)
+                            if init_info.self_type is not None:
+                                typ = expand_type(
+                                    typ, {init_info.self_type.id: fill_typevars(info)}
+                                )
+                        arg.type_annotation = arg.variable.type = typ
         add_method_to_class(
             self._api,
             self._cls,
             _INTERNAL_REPLACE_SYM_NAME,
-            args=[attr.to_argument(self._cls.info, of="replace") for attr in attributes],
+            args=args,
             return_type=NoneType(),
             is_staticmethod=True,
         )
