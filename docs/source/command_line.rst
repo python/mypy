@@ -827,8 +827,11 @@ of the above sections.
     strict will catch type errors as long as intentional methods like type ignore
     or casting were not used.)
 
-    Note: the :option:`--warn-unreachable` flag
-    is not automatically enabled by the strict flag.
+    Note: :option:`--strict` does not enable every optional check.
+    For example, :option:`--warn-unreachable`, :option:`--disallow-any-unimported`,
+    :option:`--disallow-any-expr`, :option:`--disallow-any-decorated`,
+    :option:`--disallow-any-explicit`, and optional error codes (enabled via
+    :option:`--enable-error-code`, see :ref:`error-codes-optional`) are not enabled by default.
 
     The strict flag does not take precedence over other strict-related flags.
     Directly specifying a flag of alternate behavior will override the
