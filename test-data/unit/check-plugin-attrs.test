@@ -272,6 +272,62 @@ A(1) != 1
 1 != A(1)
 [builtins fixtures/plugin_attrs.pyi]
 
+[case testAttrsDefineOrderDefault]
+import attr
+import attrs
+
+@attrs.define
+class A:
+    a: int
+A(1) < A(2)  # E: Unsupported left operand type for < ("A")
+A(1) == A(2)
+
+@attrs.define(order=True)
+class B:
+    a: int
+B(1) < B(2)
+
+@attr.define
+class C:
+    a: int
+C(1) < C(2)  # E: Unsupported left operand type for < ("C")
+
+@attr.mutable
+class D:
+    a: int
+D(1) < D(2)  # E: Unsupported left operand type for < ("D")
+
+@attr.frozen
+class E:
+    a: int
+E(1) < E(2)  # E: Unsupported left operand type for < ("E")
+
+@attr.frozen(order=True)
+class F:
+    a: int
+F(1) < F(2)
+
+@attr.s
+class G:
+    a = attr.ib()
+G(1) < G(2)
+
+@attr.s(eq=False)
+class H:
+    a = attr.ib()
+H(1) < H(2)  # E: Unsupported left operand type for < ("H")
+
+@attrs.define(order=None)
+class I:
+    a: int
+I(1) < I(2)
+
+@attrs.define(eq=False, order=None)
+class J:
+    a: int
+J(1) < J(2)  # E: Unsupported left operand type for < ("J")
+[builtins fixtures/plugin_attrs.pyi]
+
 [case testAttrsCmpEqOrderValues]
 from attr import attrib, attrs
 @attrs(cmp=True)

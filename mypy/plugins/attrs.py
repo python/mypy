@@ -238,10 +238,16 @@ class Attribute:
             self.init_type = None
 
 
-def _determine_eq_order(ctx: mypy.plugin.ClassDefContext) -> bool:
+def _determine_eq_order(
+    ctx: mypy.plugin.ClassDefContext, order_default: bool | None = None
+) -> bool:
     """
     Validate the combination of *cmp*, *eq*, and *order*. Derive the effective
     value of order.
+
+    *order_default* is the decorator's own default for an omitted *order*
+    argument: None for the decorators that mirror *eq*, False for
+    ``attrs.define``/``frozen``/``mutable`` and their ``attr.*`` aliases.
     """
     cmp = _get_decorator_optional_bool_argument(ctx, "cmp")
     eq = _get_decorator_optional_bool_argument(ctx, "eq")
@@ -259,7 +265,10 @@ def _determine_eq_order(ctx: mypy.plugin.ClassDefContext) -> bool:
         eq = True
 
     if order is None:
-        order = eq
+        if order_default is not None and not _has_decorator_argument(ctx, "order"):
+            order = order_default
+        else:
+            order = eq
 
     if eq is False and order is True:
         ctx.api.fail("eq must be True if order is True", ctx.reason)
@@ -295,6 +304,11 @@ def _get_decorator_optional_bool_argument(
         return default
 
 
+def _has_decorator_argument(ctx: mypy.plugin.ClassDefContext, name: str) -> bool:
+    """Whether the decorator call passes *name* at all, even as None."""
+    return isinstance(ctx.reason, CallExpr) and _get_argument(ctx.reason, name) is not None
+
+
 def attr_tag_callback(ctx: mypy.plugin.ClassDefContext) -> None:
     """Record that we have an attrs class in the main semantic analysis pass.
 
@@ -310,6 +324,7 @@ def attr_class_maker_callback(
     auto_attribs_default: bool | None = False,
     frozen_default: bool = False,
     slots_default: bool = False,
+    order_default: bool | None = None,
 ) -> bool:
     """Add necessary dunder methods to classes decorated with attr.s.
 
@@ -331,7 +346,7 @@ def attr_class_maker_callback(
         # This hook is called during semantic analysis, but it uses a bunch of
         # type-checking ops, so it needs the strict optional set properly.
         return attr_class_maker_callback_impl(
-            ctx, auto_attribs_default, frozen_default, slots_default
+            ctx, auto_attribs_default, frozen_default, slots_default, order_default
         )
 
 
@@ -340,12 +355,13 @@ def attr_class_maker_callback_impl(
     auto_attribs_default: bool | None,
     frozen_default: bool,
     slots_default: bool,
+    order_default: bool | None = None,
 ) -> bool:
     info = ctx.cls.info
 
     init = _get_decorator_bool_argument(ctx, "init", True)
     frozen = _get_frozen(ctx, frozen_default)
-    order = _determine_eq_order(ctx)
+    order = _determine_eq_order(ctx, order_default)
     slots = _get_decorator_bool_argument(ctx, "slots", slots_default)
 
     auto_attribs = _get_decorator_optional_bool_argument(ctx, "auto_attribs", auto_attribs_default)
