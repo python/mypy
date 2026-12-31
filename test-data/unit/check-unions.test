@@ -1347,3 +1347,17 @@ def foo(x: Union[int, str, tuple]):
     else:
         reveal_type(x)  # N: Revealed type is "builtins.int | builtins.str | builtins.tuple[Any, ...]"
 [builtins fixtures/tuple.pyi]
+
+[case testInferenceUnionTypeVarBoundWithVariadicTuple]
+from typing import TypeVar
+
+class MyTuple(tuple[int, str]): ...
+
+T = TypeVar("T", bound=str | MyTuple)
+
+def f(x: T | tuple[T, ...], /) -> T: ...
+
+b = MyTuple((1, ""))
+reveal_type(f(b))  # N: Revealed type is "tuple[builtins.int, builtins.str, fallback=__main__.MyTuple]"
+reveal_type(f("x"))  # N: Revealed type is "builtins.str"
+[builtins fixtures/tuple.pyi]

@@ -581,8 +581,8 @@ def any_constraints(options: list[list[Constraint] | None], *, eager: bool) -> l
                 merged_options.append([merge_with_any(c) for c in option])
             return any_constraints(list(merged_options), eager=eager)
 
-    # If normal logic didn't work, try excluding trivially unsatisfiable constraint (due to
-    # upper bounds) from each option, and comparing them again.
+    # If normal logic didn't work, try excluding trivially unsatisfiable options (due to
+    # upper bounds), and comparing them again.
     filtered_options = [filter_satisfiable(o) for o in options]
     if filtered_options != options:
         return any_constraints(filtered_options, eager=eager)
@@ -601,27 +601,24 @@ def any_constraints(options: list[list[Constraint] | None], *, eager: bool) -> l
 
 
 def filter_satisfiable(option: list[Constraint] | None) -> list[Constraint] | None:
-    """Keep only constraints that can possibly be satisfied.
+    """Return None if any constraint in option cannot possibly be satisfied.
 
-    Currently, we filter out constraints where target is not a subtype of the upper bound.
-    Since those can be never satisfied. We may add more cases in future if it improves type
-    inference.
+    Currently, we filter out options that contain a constraint where target is not a subtype
+    of the upper bound, since those can never be satisfied. We may add more cases in future if
+    it improves type inference.
     """
     if not option:
         return option
 
-    satisfiable = []
     for c in option:
         if isinstance(c.origin_type_var, TypeVarType) and c.origin_type_var.values:
-            if any(
+            if not any(
                 mypy.subtypes.is_subtype(c.target, value) for value in c.origin_type_var.values
             ):
-                satisfiable.append(c)
-        elif mypy.subtypes.is_subtype(c.target, c.origin_type_var.upper_bound):
-            satisfiable.append(c)
-    if not satisfiable:
-        return None
-    return satisfiable
+                return None
+        elif not mypy.subtypes.is_subtype(c.target, c.origin_type_var.upper_bound):
+            return None
+    return option
 
 
 def exclude_non_meta_vars(option: list[Constraint] | None) -> list[Constraint] | None:
