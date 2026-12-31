@@ -208,6 +208,11 @@ def serve(server: IPCServer, ctx: ServerContext) -> None:
     sccs = SccsDataMessage.read(buf).sccs
     manager.scc_by_id = {scc.id: scc for scc in sccs}
     manager.top_order = [scc.id for scc in sccs]
+    # The coordinator computes these hashes together with the SCCs, after it
+    # has sent the graph. They go into the cache files we write.
+    for scc in sccs:
+        for id in scc.mod_ids:
+            graph[id].trans_dep_hash = scc.trans_dep_hash
 
     if platform.python_implementation() == "CPython":
         gc.freeze()

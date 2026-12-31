@@ -249,7 +249,7 @@ class TypeCheckSuite(DataSuite):
 
         if res:
             if options.cache_dir != os.devnull:
-                self.verify_cache(module_data, res.manager, blocker, incremental_step)
+                self.verify_cache(module_data, res.manager, res.graph, blocker, incremental_step)
 
             name = "targets"
             if incremental_step:
@@ -284,6 +284,7 @@ class TypeCheckSuite(DataSuite):
         self,
         module_data: list[tuple[str, str, str]],
         manager: build.BuildManager,
+        graph: build.Graph,
         blocker: bool,
         step: int,
     ) -> None:
@@ -296,11 +297,33 @@ class TypeCheckSuite(DataSuite):
             missing_paths = self.find_missing_cache_files(modules, manager)
             if missing_paths:
                 raise AssertionError(f"cache data missing for {missing_paths} on run {step}")
+            wrong_hashes = self.find_wrong_trans_dep_hashes(manager, graph)
+            if wrong_hashes:
+                raise AssertionError(
+                    f"cache has wrong transitive dependency hash for {wrong_hashes} on run {step}"
+                )
         assert os.path.isfile(os.path.join(manager.options.cache_dir, ".gitignore"))
         cachedir_tag = os.path.join(manager.options.cache_dir, "CACHEDIR.TAG")
         assert os.path.isfile(cachedir_tag)
         with open(cachedir_tag) as f:
             assert f.read().startswith("Signature: 8a477f597d28d172789f06886806bc55")
+
+    def find_wrong_trans_dep_hashes(
+        self, manager: build.BuildManager, graph: build.Graph
+    ) -> list[str]:
+        """Find modules checked in this run whose cache lacks this run's dependency hash.
+
+        In parallel mode, the workers write the cache, but the coordinator computes the hash.
+        """
+        wrong = []
+        for id in sorted(manager.rechecked_modules):
+            state = graph.get(id)
+            if state is None or state.path is None:
+                continue
+            meta_pair = build.find_cache_meta(id, state.path, manager)
+            if meta_pair is not None and meta_pair[0].trans_dep_hash != state.trans_dep_hash:
+                wrong.append(id)
+        return wrong
 
     def find_module_files(self, manager: build.BuildManager) -> dict[str, str]:
         return {id: module.path for id, module in manager.modules.items()}
