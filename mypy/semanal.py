@@ -2146,7 +2146,7 @@ class SemanticAnalyzer(
             # available before an earlier method assigns to it through self.
             body = defn.defs.body
 
-            def defines_or_infers_vars(stmt: Statement) -> bool:
+            def defines_or_infers_vars(stmt) -> bool:
                 if isinstance(stmt, FuncDef):
                     return stmt.def_or_infer_vars
                 if isinstance(stmt, Decorator):
