@@ -1394,19 +1394,20 @@ CPy_COLD void CPy_AttributeError(const char *filename, const char *funcname, con
 #define CPy_TRASHCAN_BEGIN(op, dealloc) Py_TRASHCAN_BEGIN(op, dealloc)
 #define CPy_TRASHCAN_END(op) Py_TRASHCAN_END
 
-// Tweaked version of _PyArg_Parser in CPython
+// Similar to _PyArg_Parser in CPython
+// Except we don't need a format string, because the compiler knows the signature
+// kwtuple and next are written at runtime, when the interned keyword names are first needed
 typedef struct CPyArg_Parser {
-    const char *format;
-    const char * const *keywords;
     const char *fname;
-    const char *custom_msg;
-    int pos;               /* number of positional-only arguments */
-    int min;               /* minimal number of arguments */
-    int max;               /* maximal number of positional arguments */
-    int has_required_kws;  /* are there any keyword-only arguments? */
-    int required_kwonly_start;
-    int varargs;           /* does the function accept *args or **kwargs? */
-    PyObject *kwtuple;     /* tuple of keyword parameter names */
+    const char * const *keywords;
+    int nparams;                 // Excludes *args and **kwargs
+    int pos;                     // Number of positional-only parameters
+    int min;                     // Number of required positional parameters
+    int max;                     // Number of positional parameters
+    int required_kwonly_start;   // nparams if all keyword-only parameters have defaults
+    int has_star;
+    int has_star2;
+    PyObject *kwtuple;
     struct CPyArg_Parser *next;
 } CPyArg_Parser;
 

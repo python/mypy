@@ -1115,6 +1115,9 @@ def kwonly4(*, x: int, y: int) -> Tuple[int, int]:
 def kwonly5(x: int, *, y: int = 0) -> Tuple[int, int]:
     return x, y
 
+def kwonly6(*, x: int, scale: float = 0.5, y: int) -> Tuple[int, float, int]:
+    return x, scale, y
+
 def varargs1(*args: int) -> Tuple[int, ...]:
     return args
 
@@ -1146,7 +1149,7 @@ class B(A):
 # test both native calls and calls via the C API.
 
 from native import (
-    kwonly1, kwonly2, kwonly3, kwonly4, kwonly5,
+    kwonly1, kwonly2, kwonly3, kwonly4, kwonly5, kwonly6,
     varargs1, varargs2, varargs3, varargs4,
     A, B
 )
@@ -1175,6 +1178,9 @@ assert kwonly4(y=2, x=1) == (1, 2)
 
 assert kwonly5(10) == (10, 0)
 assert kwonly5(10, y=20) == (10, 20)
+
+assert kwonly6(y=2, x=1) == (1, 0.5, 2)
+assert kwonly6(scale=0.0, x=1, y=2) == (1, 0.0, 2)
 
 # varargs tests
 assert varargs1() == ()
@@ -1213,9 +1219,12 @@ assert x.g(1) == ((1,), {})
 [file driver.py]
 from testutil import assertRaises
 from native import (
-    kwonly1, kwonly2, kwonly3, kwonly4,
+    kwonly1, kwonly2, kwonly3, kwonly4, kwonly5, kwonly6,
     varargs1, varargs2, varargs3, varargs4,
 )
+
+with assertRaises(TypeError, "missing required keyword-only argument 'y'"):
+    kwonly6(x=1)
 
 # Run the non-exceptional tests in both interpreted and compiled mode
 import other
@@ -1244,6 +1253,12 @@ with assertRaises(TypeError, "missing required keyword-only argument 'x'"):
     kwonly4(y=1)
 with assertRaises(TypeError, "missing required keyword-only argument 'x'"):
     kwonly4()
+
+with assertRaises(TypeError, "takes exactly 1 positional argument (2 given)"):
+    kwonly5(10, 20)
+
+with assertRaises(TypeError, "missing required keyword-only argument 'x'"):
+    kwonly6(scale=0.0, y=2)
 
 with assertRaises(TypeError, "'x' is an invalid keyword argument for varargs1()"):
     varargs1(x=10)
