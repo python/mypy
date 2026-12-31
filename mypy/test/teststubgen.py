@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import os.path
 import re
@@ -119,6 +120,22 @@ class StubgenCmdLineSuite(unittest.TestCase):
             finally:
                 sys.stdout = sys.__stdout__
                 os.chdir(current)
+
+    def test_import_error_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = parse_options(["-p", "no_such_stubgen_package_xyz", "--output", tmp])
+            captured_output = io.StringIO()
+            with contextlib.redirect_stdout(captured_output):
+                with pytest.raises(SystemExit) as exc_info:
+                    generate_stubs(opts)
+            assert exc_info.value.code == 1
+            assert "No module named 'no_such_stubgen_package_xyz'" in captured_output.getvalue()
+
+            opts = parse_options(
+                ["-p", "no_such_stubgen_package_xyz", "--output", tmp, "--ignore-errors"]
+            )
+            with contextlib.redirect_stdout(captured_output):
+                generate_stubs(opts)
 
     def make_file(self, *path: str, content: str = "") -> None:
         file = os.path.join(*path)
