@@ -1,9 +1,9 @@
 #ifndef LIBRT_RANDOM_API_H
 #define LIBRT_RANDOM_API_H
 
+#include <Python.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <Python.h>
 #include "librt_random.h"
 
 int
