@@ -139,6 +139,26 @@ TEST_F(CAPITest, test_cached_ints) {
     }
 }
 
+TEST_F(CAPITest, test_multi_digit_ints) {
+    // Exercise nonzero low and middle digits on both sides of the tagged limits.
+    const long long values[] = {
+        (1LL << 30) + 7, (1LL << 60) - 1, (1LL << 60) + (1LL << 30) + 7,
+        (1LL << 62) - 1, 1LL << 62, (1LL << 62) + 1, (1LL << 62) + (1LL << 30)
+    };
+    for (long long magnitude : values) {
+        for (int sign : {-1, 1}) {
+            long long n = sign * magnitude;
+            PyObject *obj = PyLong_FromLongLong(n);
+            int overflow;
+            Py_ssize_t result = CPyLong_AsSsize_tAndOverflow(obj, &overflow);
+            bool fits = n >= CPY_TAGGED_MIN && n <= CPY_TAGGED_MAX;
+            EXPECT_EQ(overflow, fits ? 0 : sign);
+            EXPECT_EQ(result, fits ? n : -1);
+            Py_DECREF(obj);
+        }
+    }
+}
+
 TEST_F(CAPITest, test_obj_to_short_int) {
     EXPECT_EQ(CPyTagged_FromObject(int_from_str("0")), CPyTagged_ShortFromInt(0));
     EXPECT_EQ(CPyTagged_FromObject(int_from_str("1234")), CPyTagged_ShortFromInt(1234));

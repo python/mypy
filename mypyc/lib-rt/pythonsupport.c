@@ -185,102 +185,59 @@ init_subclass(PyTypeObject *type, PyObject *kwds)
     return 0;
 }
 
+// Slow path of CPyLong_AsSsize_tAndOverflow for multi-digit integers.
+Py_ssize_t
+CPyLong_AsSsize_tAndOverflow_(PyObject *vv, int *overflow)
+{
+    PyLongObject *v = (PyLongObject *)vv;
 #if CPY_3_12_FEATURES
-
-// Slow path of CPyLong_AsSsize_tAndOverflow (non-inlined)
-Py_ssize_t
-CPyLong_AsSsize_tAndOverflow_(PyObject *vv, int *overflow)
-{
-    PyLongObject *v = (PyLongObject *)vv;
-    size_t x, prev;
-    Py_ssize_t res;
-    Py_ssize_t i;
-    int sign;
-
-    *overflow = 0;
-
-    res = -1;
-    i = CPY_LONG_TAG(v);
-
-    sign = 1;
-    x = 0;
-    if (i & CPY_SIGN_NEGATIVE) {
-        sign = -1;
-    }
-    i >>= CPY_NON_SIZE_BITS;
-    while (--i >= 0) {
-        prev = x;
-        x = (x << PyLong_SHIFT) + CPY_LONG_DIGIT(v, i);
-        if ((x >> PyLong_SHIFT) != prev) {
-            *overflow = sign;
-            goto exit;
-        }
-    }
-    /* Haven't lost any bits, but casting to long requires extra
-     * care.
-     */
-    if (x <= (size_t)CPY_TAGGED_MAX) {
-        res = (Py_ssize_t)x * sign;
-    }
-    else if (sign < 0 && x == CPY_TAGGED_ABS_MIN) {
-        res = CPY_TAGGED_MIN;
-    }
-    else {
-        *overflow = sign;
-        /* res is already set to -1 */
-    }
-  exit:
-    return res;
-}
-
+    Py_ssize_t n = CPY_LONG_SIZE(v);
+    // The sign bits are 0 for positive and 2 for negative.
+    int sign = 1 - (int)(CPY_LONG_TAG(v) & CPY_SIGN_MASK);
 #else
-
-// Slow path of CPyLong_AsSsize_tAndOverflow (non-inlined, Python 3.11 and earlier)
-Py_ssize_t
-CPyLong_AsSsize_tAndOverflow_(PyObject *vv, int *overflow)
-{
-    /* This version by Tim Peters */
-    PyLongObject *v = (PyLongObject *)vv;
-    size_t x, prev;
-    Py_ssize_t res;
-    Py_ssize_t i;
-    int sign;
-
-    *overflow = 0;
-
-    res = -1;
-    i = Py_SIZE(v);
-
-    sign = 1;
-    x = 0;
-    if (i < 0) {
-        sign = -1;
-        i = -(i);
+    Py_ssize_t n = Py_SIZE(v);
+    int sign = n < 0 ? -1 : 1;
+    if (n < 0) {
+        n = -n;
     }
-    while (--i >= 0) {
-        prev = x;
-        x = (x << PyLong_SHIFT) + CPY_LONG_DIGIT(v, i);
-        if ((x >> PyLong_SHIFT) != prev) {
-            *overflow = sign;
-            goto exit;
+#endif
+    *overflow = 0;
+#if SIZEOF_VOID_P == 8 && PYLONG_BITS_IN_DIGIT == 30
+    // Two 30-bit digits always fit in a short tagged integer on 64-bit hosts.
+    if (n == 2) {
+        Py_ssize_t x = ((Py_ssize_t)CPY_LONG_DIGIT(v, 1) << 30) | CPY_LONG_DIGIT(v, 0);
+        return x * sign;
+    }
+    if (n == 3) {
+        digit hi = CPY_LONG_DIGIT(v, 2);
+        Py_ssize_t lo = ((Py_ssize_t)CPY_LONG_DIGIT(v, 1) << 30) | CPY_LONG_DIGIT(v, 0);
+        if (hi < 4) {
+            return (((Py_ssize_t)hi << 60) | lo) * sign;
+        }
+        if (hi == 4 && sign < 0 && lo == 0) {
+            return CPY_TAGGED_MIN;
         }
     }
-    /* Haven't lost any bits, but casting to long requires extra
-     * care.
-     */
-    if (x <= (size_t)CPY_TAGGED_MAX) {
-        res = (Py_ssize_t)x * sign;
-    }
-    else if (sign < 0 && x == CPY_TAGGED_ABS_MIN) {
-        res = CPY_TAGGED_MIN;
-    }
-    else {
+    if (n >= 3) {
         *overflow = sign;
-        /* res is already set to -1 */
+        return -1;
     }
-  exit:
-    return res;
-}
-
-
 #endif
+
+    size_t x = 0;
+    while (--n >= 0) {
+        size_t prev = x;
+        x = (x << PyLong_SHIFT) | CPY_LONG_DIGIT(v, n);
+        if ((x >> PyLong_SHIFT) != prev) {
+            *overflow = sign;
+            return -1;
+        }
+    }
+    if (x <= (size_t)CPY_TAGGED_MAX) {
+        return (Py_ssize_t)x * sign;
+    } else if (sign < 0 && x == CPY_TAGGED_ABS_MIN) {
+        return CPY_TAGGED_MIN;
+    }
+    *overflow = sign;
+    return -1;
+}
