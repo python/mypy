@@ -3104,6 +3104,109 @@ def _f(): pass
 [out]
 from .b import _f as _f
 
+[case testNoReexportOfImportsUsedInAnnotations_semanal]
+# flags: --export-less
+from typing import TYPE_CHECKING
+from b import FirstErrorType, WorkingType
+if TYPE_CHECKING:
+    from c import SecondErrorType
+
+def foobar(one: FirstErrorType, two: "SecondErrorType") -> None:
+    pass
+
+def spamandeggs() -> WorkingType:
+    return WorkingType()
+
+[out]
+from b import FirstErrorType, WorkingType
+from c import SecondErrorType
+
+def foobar(one: FirstErrorType, two: SecondErrorType) -> None: ...
+def spamandeggs() -> WorkingType: ...
+
+[case testNoReexportOfAliasesTypeVarsAndCallable_semanal]
+from collections.abc import Callable
+from b import Alias, T, VarAlias
+
+x: VarAlias
+
+def f(cb: Callable[[int], int], t: T, a: Alias) -> None: ...
+
+[file b.py]
+from typing import TypeVar
+T = TypeVar("T")
+Alias = int
+VarAlias = str
+
+[out]
+from b import Alias, T, VarAlias
+from collections.abc import Callable
+
+x: VarAlias
+
+def f(cb: Callable[[int], int], t: T, a: Alias) -> None: ...
+
+[case testNoReexportOfImportsUsedInTypeArguments]
+from typing import Callable
+from b import A, B
+
+def f(x: list[A], cb: Callable[[B], None]) -> None: ...
+
+[out]
+from b import A, B
+from typing import Callable
+
+def f(x: list[A], cb: Callable[[B], None]) -> None: ...
+
+[case testNoReexportOfTypeCheckingImports_semanal]
+# modules: p.a
+
+[file p/__init__.py]
+
+[file p/a.py]
+from typing import TYPE_CHECKING
+from p.b import Runtime
+
+if TYPE_CHECKING:
+    from p.b import Hint, Unused
+
+def f(x: Hint, r: Runtime) -> None: ...
+
+[file p/b.py]
+class Runtime: ...
+class Hint: ...
+class Unused: ...
+
+[out]
+from p.b import Hint, Runtime as Runtime, Unused as Unused
+
+def f(x: Hint, r: Runtime) -> None: ...
+
+[case testTypeCheckingImportsInAll_semanal]
+# modules: p.a
+
+[file p/__init__.py]
+
+[file p/a.py]
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from p.b import Hint
+
+__all__ = ['Hint', 'f']
+
+def f(x: Hint) -> None: ...
+
+[file p/b.py]
+class Hint: ...
+
+[out]
+from p.b import Hint as Hint
+
+__all__ = ['Hint', 'f']
+
+def f(x: Hint) -> None: ...
+
 [case testHideDunderModuleAttributes]
 from m import (
     __about__,

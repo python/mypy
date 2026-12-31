@@ -92,6 +92,7 @@ from mypy.nodes import (
     FloatExpr,
     FuncBase,
     FuncDef,
+    FuncItem,
     GeneratorExpr,
     IfStmt,
     Import,
@@ -488,6 +489,16 @@ class ReferenceFinder(mypy.mixedtraverser.MixedTraverserVisitor):
         if not block.is_unreachable:
             super().visit_block(block)
 
+    def visit_func(self, o: FuncItem) -> None:
+        super().visit_func(o)
+        # Also visit annotations as written: after semantic analysis, type aliases, type
+        # variables, Callable and names from modules that weren't analyzed lose their names.
+        self.visit_optional_type(o.unanalyzed_type)
+
+    def visit_assignment_stmt(self, o: AssignmentStmt) -> None:
+        super().visit_assignment_stmt(o)
+        self.visit_optional_type(o.unanalyzed_type)
+
     def visit_name_expr(self, e: NameExpr) -> None:
         self.refs.add(e.name)
 
@@ -498,6 +509,7 @@ class ReferenceFinder(mypy.mixedtraverser.MixedTraverserVisitor):
     def visit_unbound_type(self, t: UnboundType) -> None:
         if t.name:
             self.add_ref(t.name)
+        super().visit_unbound_type(t)
 
     def visit_tuple_type(self, t: TupleType) -> None:
         # Ignore fallback
@@ -1268,7 +1280,12 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
                 # Vendored six -- translate into plain 'import six'.
                 self.visit_import(Import([("six", None)]))
                 continue
-            if self.should_reexport(name, full_module, as_name is not None):
+            # A name imported under 'if TYPE_CHECKING:' and used in this module is there for
+            # annotations and doesn't exist at runtime, so it isn't re-exported. An unused one
+            # is left alone: modules that load names lazily use such imports to declare them.
+            if self.should_reexport(name, full_module, as_name is not None) and not (
+                o.is_mypy_only and name in self.referenced_names
+            ):
                 self.import_tracker.reexport(name)
                 as_name = name
             import_names.append((name, as_name))
