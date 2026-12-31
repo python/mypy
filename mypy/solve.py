@@ -257,6 +257,13 @@ def _join_sorted_key(t: Type) -> int:
 
     if isinstance(t, Overloaded):
         return 1
+    # Joining tuples with literal last-known values first can widen those
+    # literals before a union bound is considered. Prefer a tuple that already
+    # contains a union, matching the top-level union ordering above.
+    if isinstance(t, TupleType) and any(
+        isinstance(get_proper_type(item), UnionType) for item in t.items
+    ):
+        return -2
     return 0
 
 
