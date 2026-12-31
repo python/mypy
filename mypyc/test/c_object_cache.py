@@ -1,7 +1,12 @@
-"""Cache of compiled lib-rt files, to speed up mypyc run tests.
+"""Cache of compiled lib-rt C files, to speed up mypyc run tests.
 
-Compiling lib-rt is slow compared to compiling a typical test case, so
-we only do it once per test session and share the results between all tests.
+These are the C support files that are linked into every compiled extension.
+Compiling them is slow compared to compiling a typical test case, so we only do
+it once per test session and share the object files between all tests.
+
+This doesn't include the librt package (librt.strings, etc.), which contains
+separate extension modules that compiled code can import. See librt_cache.py
+for how tests build it.
 """
 
 from __future__ import annotations
@@ -19,13 +24,13 @@ from typing import IO, Any
 import filelock
 import pytest
 
-LIB_RT_CACHE_DIR = pytest.StashKey[str]()
+C_OBJECT_CACHE_DIR = pytest.StashKey[str]()
 
 # On Windows the cache didn't make tests any faster.
-USE_LIB_RT_CACHE = sys.platform != "win32"
+USE_C_OBJECT_CACHE = sys.platform != "win32"
 
 
-def extra_runtime_sources() -> list[str]:
+def optional_lib_rt_files() -> list[str]:
     """Return lib-rt C files that are only needed by some tests.
 
     New dependencies defined in mypyc.ir.deps are included automatically.
@@ -42,20 +47,14 @@ def extra_runtime_sources() -> list[str]:
     return sources
 
 
-def compile_jobs(config: pytest.Config) -> int:
+def compile_jobs() -> int:
     """Return how many C compiler processes to use when filling the cache.
 
     Other test workers are idle while they wait for the cache, so we can use as many
-    processes as there are workers. If tests aren't run in parallel, use the default
-    number of workers.
+    processes as there are workers. If tests aren't run in parallel, use all CPUs.
     """
-    count: object = os.environ.get("PYTEST_XDIST_WORKER_COUNT")
-    if count is None and hasattr(config.hook, "pytest_xdist_auto_num_workers"):
-        count = config.hook.pytest_xdist_auto_num_workers(config=config)
-    try:
-        return max(1, int(count))  # type: ignore[call-overload]
-    except (TypeError, ValueError):
-        return os.cpu_count() or 1
+    workers = os.environ.get("PYTEST_XDIST_WORKER_COUNT")
+    return int(workers) if workers else os.cpu_count() or 1
 
 
 @contextmanager
@@ -71,7 +70,7 @@ def redirect_stderr_fd(file: IO[bytes]) -> Iterator[None]:
         os.close(saved)
 
 
-def get_runtime_objects(
+def get_cached_objects(
     cache_root: str, *, opt_level: str, experimental_features: bool, jobs: int
 ) -> dict[str, str]:
     """Return a dict from C file names (relative to lib-rt) to object files.
@@ -82,14 +81,14 @@ def get_runtime_objects(
     from mypyc.common import RUNTIME_C_FILES
 
     ccompiler, sysconfig = import_distutils()
-    compiler: Any = ccompiler.new_compiler()
+    compiler = ccompiler.new_compiler()
     sysconfig.customize_compiler(compiler)
     cflags = get_cflags(
         compiler_type=compiler.compiler_type,
         opt_level=opt_level,
         experimental_features=experimental_features,
     )
-    names = list(RUNTIME_C_FILES) + extra_runtime_sources()
+    names = list(RUNTIME_C_FILES) + optional_lib_rt_files()
     sources = [os.path.join(include_dir(), name) for name in names]
     include_dirs = [include_dir()]
     for plat_specific in (False, True):
@@ -119,7 +118,7 @@ def get_runtime_objects(
         if os.path.isfile(failed_marker):
             with open(failed_marker, encoding="utf-8") as f:
                 raise RuntimeError(f.read())
-        if not (os.path.isfile(marker) and all(os.path.isfile(path) for path in objects)):
+        if not os.path.isfile(marker):
             shutil.rmtree(build_dir, ignore_errors=True)
             # The compiler would also create these, but not in a thread-safe way.
             for obj in objects:
@@ -153,19 +152,19 @@ def get_runtime_objects(
     return dict(zip(names, objects))
 
 
-def use_runtime_objects(extensions: list[Any], objects: dict[str, str], build_dir: str) -> None:
+def link_cached_objects(extensions: list[Any], objects: dict[str, str], build_dir: str) -> None:
     """Make extensions use cached object files instead of compiling the lib-rt files.
 
     This is called from the setup.py of each test, and build_dir is where the test
     has its copies of the lib-rt files.
     """
-    runtime_paths = {
+    objects_by_source = {
         os.path.abspath(os.path.join(build_dir, name)): obj for name, obj in objects.items()
     }
     for ext in extensions:
         sources = []
         for source in ext.sources:
-            obj = runtime_paths.get(os.path.abspath(source))
+            obj = objects_by_source.get(os.path.abspath(source))
             if obj is None:
                 sources.append(source)
             else:

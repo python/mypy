@@ -27,14 +27,14 @@ from mypyc.codegen import emitmodule
 from mypyc.codegen.emitmodule import collect_source_dependencies
 from mypyc.errors import Errors
 from mypyc.options import CompilerOptions
+from mypyc.test.c_object_cache import (
+    C_OBJECT_CACHE_DIR,
+    USE_C_OBJECT_CACHE,
+    compile_jobs,
+    get_cached_objects,
+)
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
-from mypyc.test.runtime_object_cache import (
-    LIB_RT_CACHE_DIR,
-    USE_LIB_RT_CACHE,
-    compile_jobs,
-    get_runtime_objects,
-)
 from mypyc.test.test_serialization import check_serialization_roundtrip
 from mypyc.test.testutil import (
     ICODE_GEN_BUILTINS,
@@ -115,13 +115,13 @@ UNCACHED_TEST_FILES = {"run-librt-strings.test"}
 setup_format = """\
 from setuptools import setup
 from mypyc.build import mypycify
-from mypyc.test.runtime_object_cache import use_runtime_objects
+from mypyc.test.c_object_cache import link_cached_objects
 
 extensions = mypycify({}, separate={}, skip_cgen_input={!r}, strip_asserts=False,
                      multi_file={}, opt_level='{}', install_librt={},
                      experimental_features={}, depends_on_librt_internal={},
                      include_runtime_files={})
-use_runtime_objects(extensions, {!r}, 'build')
+link_cached_objects(extensions, {!r}, 'build')
 setup(name='test_run_output', ext_modules=extensions)
 """
 
@@ -301,11 +301,11 @@ class TestRun(MypycDataSuite):
         librt = has_test_name_tag(testcase.name, "librt")
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
-        cache_runtime = (
-            USE_LIB_RT_CACHE and os.path.basename(testcase.file) not in UNCACHED_TEST_FILES
+        use_object_cache = (
+            USE_C_OBJECT_CACHE and os.path.basename(testcase.file) not in UNCACHED_TEST_FILES
         )
         # The cache only works if lib-rt files aren't #included in the generated C.
-        include_runtime_files = False if cache_runtime else None
+        include_runtime_files = False if use_object_cache else None
         result = None
         try:
             compiler_options = CompilerOptions(
@@ -353,22 +353,19 @@ class TestRun(MypycDataSuite):
             check_serialization_roundtrip(ir)
 
         opt_level = 3 if benchmark_build else int(os.environ.get("MYPYC_OPT_LEVEL", 0))
-        runtime_objects = (
-            get_runtime_objects(
-                testcase.config.stash[LIB_RT_CACHE_DIR],
+        cached_objects = {}
+        if use_object_cache:
+            cached_objects = get_cached_objects(
+                testcase.config.stash[C_OBJECT_CACHE_DIR],
                 opt_level=str(opt_level),
                 experimental_features=experimental_features,
-                jobs=compile_jobs(testcase.config),
+                jobs=compile_jobs(),
             )
-            if cache_runtime
-            else {}
-        )
-        if cache_runtime:
-            # If this fails, extra_runtime_sources() probably needs to be updated.
+            # If this fails, optional_lib_rt_files() probably needs to be updated.
             required = {path for path, _, _ in deps}
             if librt_internal:
                 required.add("internal/librt_internal_api.c")
-            missing = required - runtime_objects.keys()
+            missing = required - cached_objects.keys()
             assert not missing, f"lib-rt files missing from object cache: {sorted(missing)}"
 
         setup_file = os.path.abspath(os.path.join(WORKDIR, "setup.py"))
@@ -386,7 +383,7 @@ class TestRun(MypycDataSuite):
                     experimental_features,
                     librt_internal,
                     include_runtime_files,
-                    runtime_objects,
+                    cached_objects,
                 )
             )
 
