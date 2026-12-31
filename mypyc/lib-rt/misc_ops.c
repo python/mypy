@@ -69,21 +69,21 @@ int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
     *outp = NULL;
 
     if (CPy_ExceptionMatches(PyExc_GeneratorExit)) {
-        _m = PyObject_GetAttr(iter, mypyc_interned_str.close_);
-        if (_m) {
+        int found = PyObject_GetOptionalAttr(iter, mypyc_interned_str.close_, &_m);
+        if (found < 0)
+            return 2;
+        if (found) {
             res = PyObject_CallNoArgs(_m);
             Py_DECREF(_m);
             if (!res)
                 return 2;
             Py_DECREF(res);
-        } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            PyErr_Clear();
-        } else {
-            return 2;
         }
     } else {
-        _m = PyObject_GetAttr(iter, mypyc_interned_str.throw_);
-        if (_m) {
+        int found = PyObject_GetOptionalAttr(iter, mypyc_interned_str.throw_, &_m);
+        if (found < 0)
+            return 2;
+        if (found) {
             // The exception already carries its traceback. The three-argument
             // form of throw() is deprecated since Python 3.12.
             PyObject *value = CPy_GetExcValue();
@@ -102,10 +102,6 @@ int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
                     return 2;
                 }
             }
-        } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            PyErr_Clear();
-        } else {
-            return 2;
         }
     }
 
@@ -536,13 +532,13 @@ CPyPickle_GetState(PyObject *obj)
     int i;
     for (i = 0; i < PyTuple_GET_SIZE(attrs); i++) {
         PyObject *key = PyTuple_GET_ITEM(attrs, i);
-        PyObject *value = PyObject_GetAttr(obj, key);
-        if (!value) {
-            if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-                PyErr_Clear();
-                continue;
-            }
+        PyObject *value;
+        int found = PyObject_GetOptionalAttr(obj, key, &value);
+        if (found < 0) {
             goto fail;
+        }
+        if (!found) {
+            continue;
         }
         int result = PyDict_SetItem(state, key, value);
         Py_DECREF(value);
@@ -1740,15 +1736,12 @@ static int CPyImport_IsBoundToParent(PyObject *module, PyObject *module_name) {
         Py_DECREF(child_name);
         return -1;
     }
-    PyObject *child = PyObject_GetAttr(parent_module, child_name);
+    PyObject *child;
+    int found = PyObject_GetOptionalAttr(parent_module, child_name, &child);
     Py_DECREF(parent_module);
     Py_DECREF(child_name);
-    if (child == NULL) {
-        if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            PyErr_Clear();
-            return 0;
-        }
-        return -1;
+    if (found <= 0) {
+        return found;
     }
     int result = child == module;
     Py_DECREF(child);
