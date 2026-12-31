@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import gc
+
+# Imports create many long-lived objects, so running GC during them is a waste of time.
+# GC is enabled again in mypy.build once we have set the GC thresholds.
+gc.disable()
+
 import os
 import sys
 

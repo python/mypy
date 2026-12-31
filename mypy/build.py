@@ -487,6 +487,8 @@ def build_inner(
         # Run gc less frequently, as otherwise we can spend a large fraction of
         # cpu in gc. This seems the most reasonable place to tune garbage collection.
         gc.set_threshold(200 * 1000, 30, 30)
+    # GC is disabled during imports when using the command line (see __main__.py).
+    gc.enable()
 
     data_dir = default_data_dir()
     fscache = fscache or FileSystemCache()
