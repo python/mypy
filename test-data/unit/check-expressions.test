@@ -723,7 +723,78 @@ if int():
     s = A() < B()
 if int():
     n = A() < B() # E: Incompatible types in assignment (expression has type "str", variable has type "int")
-    s = object() < B() # E: Unsupported operand types for > ("B" and "object")
+    s = object() < B() # E: Unsupported operand types for < ("object" and "B")
+
+[case testReverseComparisonOperatorErrorMessage]
+def f(x: int | None, y: int | None) -> None:
+    x < 0   # E: Unsupported operand types for < ("None" and "int") \
+            # N: Left operand is of type "int | None"
+    x <= 0  # E: Unsupported operand types for <= ("None" and "int") \
+            # N: Left operand is of type "int | None"
+    x > 0   # E: Unsupported operand types for > ("None" and "int") \
+            # N: Left operand is of type "int | None"
+    x >= 0  # E: Unsupported operand types for >= ("None" and "int") \
+            # N: Left operand is of type "int | None"
+
+    0 < x   # E: Unsupported operand types for < ("int" and "None") \
+            # N: Right operand is of type "int | None"
+    0 <= x  # E: Unsupported operand types for <= ("int" and "None") \
+            # N: Right operand is of type "int | None"
+    0 > x   # E: Unsupported operand types for > ("int" and "None") \
+            # N: Right operand is of type "int | None"
+    0 >= x  # E: Unsupported operand types for >= ("int" and "None") \
+            # N: Right operand is of type "int | None"
+
+    None < 0   # E: Unsupported operand types for < ("None" and "int")
+    None <= 0  # E: Unsupported operand types for <= ("None" and "int")
+    None > 0   # E: Unsupported operand types for > ("None" and "int")
+    None >= 0  # E: Unsupported operand types for >= ("None" and "int")
+
+    0 <= x < 10  # E: Unsupported operand types for <= ("int" and "None") \
+                 # N: Right operand is of type "int | None" \
+                 # E: Unsupported operand types for < ("None" and "int") \
+                 # N: Left operand is of type "int | None"
+
+    x >= y  # E: Unsupported operand types for >= ("int" and "None") \
+            # E: Unsupported operand types for >= ("None" and "int") \
+            # E: Unsupported left operand type for >= ("None") \
+            # N: Both left and right operands are unions
+
+    x + 0  # E: Unsupported operand types for + ("None" and "int") \
+           # N: Left operand is of type "int | None"
+
+    (0).__le__(None)  # E: Unsupported operand types for <= ("int" and "None")
+[builtins fixtures/ops.pyi]
+
+[case testReverseComparisonOperatorCustomClassErrorMessage]
+class Base:
+    def __lt__(self, other: int) -> bool: ...
+    def __eq__(self, other: int) -> bool: ...  # type: ignore[override]
+    def __ne__(self, other: int) -> bool: ...  # type: ignore[override]
+
+class Sub(Base):
+    def __gt__(self, other: str) -> bool: ...
+    def __eq__(self, other: str) -> bool: ...  # type: ignore[override]
+    def __ne__(self, other: str) -> bool: ...  # type: ignore[override]
+
+class OnlyReverse:
+    def __lt__(self, other: int) -> bool: ...
+    def __le__(self, other: int) -> bool: ...
+    def __gt__(self, other: int) -> bool: ...
+    def __ge__(self, other: int) -> bool: ...
+
+class Plain:
+    pass
+
+Base() < Sub()   # E: Unsupported operand types for < ("Base" and "Sub")
+Base() == Sub()  # E: Unsupported operand types for == ("Base" and "Sub")
+Base() != Sub()  # E: Unsupported operand types for != ("Base" and "Sub")
+
+Plain() < OnlyReverse()   # E: Unsupported operand types for < ("Plain" and "OnlyReverse")
+Plain() <= OnlyReverse()  # E: Unsupported operand types for <= ("Plain" and "OnlyReverse")
+Plain() > OnlyReverse()   # E: Unsupported operand types for > ("Plain" and "OnlyReverse")
+Plain() >= OnlyReverse()  # E: Unsupported operand types for >= ("Plain" and "OnlyReverse")
+[builtins fixtures/ops.pyi]
 
 [case testReversibleComparisonWithExtraArgument]
 class C:
