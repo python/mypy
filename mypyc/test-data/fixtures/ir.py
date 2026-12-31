@@ -2,6 +2,7 @@
 # test cases.
 
 import _typeshed
+import abc  # Protocols only get the ABCMeta metaclass if this is loaded
 import types
 from typing import (
     Self, TypeVar, Generic, List, Iterator, Iterable, Dict, Optional, Tuple, Any, Set,
