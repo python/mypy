@@ -111,6 +111,10 @@ class ClassIR:
         self.is_decorated = False
         # Does this inherit from a Python class?
         self.inherits_python = False
+        # Does the class body define __format__ (not inherited)? Unlike method_decls, this
+        # also covers decorated methods and assignments. Unlike methods, this is available
+        # before the class has been compiled.
+        self.defines_format = False
         # Is weak reference support explicitly requested via @mypyc_attr(weakrefs=True)?
         # Use supports_weakrefs() to also consider base classes.
         self._weakrefs = False
@@ -562,6 +566,7 @@ class ClassIR:
             "is_decorated": self.is_decorated,
             "is_final_class": self.is_final_class,
             "inherits_python": self.inherits_python,
+            "defines_format": self.defines_format,
             "_weakrefs": self._weakrefs,
             "has_dict": self.has_dict,
             "allow_interpreted_subclasses": self.allow_interpreted_subclasses,
@@ -634,6 +639,7 @@ class ClassIR:
         ir.is_decorated = data["is_decorated"]
         ir.is_final_class = data["is_final_class"]
         ir.inherits_python = data["inherits_python"]
+        ir.defines_format = data["defines_format"]
         ir._weakrefs = data["_weakrefs"]
         ir.has_dict = data["has_dict"]
         ir.allow_interpreted_subclasses = data["allow_interpreted_subclasses"]
