@@ -1,8 +1,7 @@
-"""Cache of compiled mypyc runtime library object files for run tests.
+"""Cache of compiled lib-rt files, to speed up mypyc run tests.
 
-The lib-rt C files are compiled once per pytest session and build
-configuration, and the object files are linked into each test extension.
-All xdist workers share the same cache directory.
+Compiling lib-rt is slow compared to compiling a typical test case, so
+we only do it once per test session and share the results between all tests.
 """
 
 from __future__ import annotations
@@ -20,28 +19,20 @@ from typing import IO, Any
 import filelock
 import pytest
 
-RUNTIME_CACHE_DIR = pytest.StashKey[str]()
+LIB_RT_CACHE_DIR = pytest.StashKey[str]()
 
-# This isn't used on Windows, since MSVC compiles the runtime files so quickly that
-# caching them didn't make tests any faster.
-USE_RUNTIME_CACHE = sys.platform != "win32"
+# On Windows the cache didn't make tests any faster.
+USE_LIB_RT_CACHE = sys.platform != "win32"
 
 
 def extra_runtime_sources() -> list[str]:
-    """Return runtime C files that a test only needs in some cases.
+    """Return lib-rt C files that are only needed by some tests.
 
-    These are needed in addition to RUNTIME_C_FILES. The *_extra_ops.c files
-    implement rarely used primitives, and they are kept separate so that they
-    are only compiled when needed. The librt_*_api.c files are used to call
-    librt modules from compiled code (they don't implement the modules).
-
-    The list is derived from the SourceDep and Capsule constants in
-    mypyc.ir.deps, so that new dependencies are cached automatically. Note that
-    static_data.c is #included by init.c, so it must not be compiled separately.
+    New dependencies defined in mypyc.ir.deps are included automatically.
     """
     from mypyc.ir import deps
 
-    # This is used if depends_on_librt_internal is set, and has no SourceDep.
+    # This one isn't defined in mypyc.ir.deps.
     sources = ["internal/librt_internal_api.c"]
     for value in vars(deps).values():
         if isinstance(value, deps.SourceDep):
@@ -54,10 +45,9 @@ def extra_runtime_sources() -> list[str]:
 def compile_jobs(config: pytest.Config) -> int:
     """Return how many C compiler processes to use when filling the cache.
 
-    While one xdist worker compiles the runtime files, the other workers just
-    wait, so we can run as many processes as there are workers. If not running
-    in parallel (e.g. -n0), use the number of workers that -n auto would pick
-    (this respects PYTEST_XDIST_AUTO_NUM_WORKERS).
+    Other test workers are idle while they wait for the cache, so we can use as many
+    processes as there are workers. If tests aren't run in parallel, use the default
+    number of workers.
     """
     count: object = os.environ.get("PYTEST_XDIST_WORKER_COUNT")
     if count is None and hasattr(config.hook, "pytest_xdist_auto_num_workers"):
@@ -70,7 +60,7 @@ def compile_jobs(config: pytest.Config) -> int:
 
 @contextmanager
 def redirect_stderr_fd(file: IO[bytes]) -> Iterator[None]:
-    """Redirect stderr to a file, including the stderr of subprocesses."""
+    """Redirect stderr to a file, including output from subprocesses."""
     sys.stderr.flush()
     saved = os.dup(2)
     try:
@@ -84,14 +74,9 @@ def redirect_stderr_fd(file: IO[bytes]) -> Iterator[None]:
 def get_runtime_objects(
     cache_root: str, *, opt_level: str, experimental_features: bool, jobs: int
 ) -> dict[str, str]:
-    """Return a dict that maps runtime C file names to cached object files.
+    """Return a dict from C file names (relative to lib-rt) to object files.
 
-    The file names are relative to lib-rt. If the object files for this build
-    configuration don't exist yet, compile them using up to 'jobs' compiler
-    processes. A file lock ensures that only one worker compiles them.
-
-    If the compilation fails, remember the error and raise it again on later calls,
-    since otherwise each test would slowly try to compile the files again.
+    Compile the files first if this is the first test that needs them.
     """
     from mypyc.build import get_cflags, import_distutils, include_dir
     from mypyc.common import RUNTIME_C_FILES
@@ -115,7 +100,7 @@ def get_runtime_objects(
         os.path.join(include_dir(), subdir)
         for subdir in sorted({os.path.dirname(name) for name in names} - {""})
     )
-    # Cached objects can only be reused if the compiler, flags and include paths match.
+    # Tests can use different build options, and each combination needs its own files.
     configuration = (
         compiler.compiler_type,
         compiler.compiler_so,
@@ -126,9 +111,9 @@ def get_runtime_objects(
     key = hashlib.sha256(repr(configuration).encode()).hexdigest()[:16]
     build_dir = os.path.join(cache_root, key)
     objects = compiler.object_filenames(sources, output_dir=build_dir)
-    # This is written after everything has been compiled, so that we can detect
-    # (and redo) an incomplete build.
+    # This only exists if the build finished, so that we never use a partial build.
     marker = os.path.join(build_dir, ".complete")
+    # If the build fails, remember the error so that the remaining tests fail quickly.
     failed_marker = os.path.join(cache_root, key + ".failed")
     with filelock.FileLock(os.path.join(cache_root, key + ".lock"), timeout=300):
         if os.path.isfile(failed_marker):
@@ -136,8 +121,7 @@ def get_runtime_objects(
                 raise RuntimeError(f.read())
         if not (os.path.isfile(marker) and all(os.path.isfile(path) for path in objects)):
             shutil.rmtree(build_dir, ignore_errors=True)
-            # Create the output directories before starting threads, since mkpath() isn't
-            # thread safe.
+            # The compiler would also create these, but not in a thread-safe way.
             for obj in objects:
                 os.makedirs(os.path.dirname(obj), exist_ok=True)
 
@@ -151,18 +135,16 @@ def get_runtime_objects(
 
             with tempfile.TemporaryFile() as stderr:
                 try:
-                    # Each compile() call runs the C compiler in a subprocess, so threads
-                    # are enough.
                     with (
                         redirect_stderr_fd(stderr),
                         ThreadPoolExecutor(max_workers=jobs) as executor,
                     ):
-                        # Iterate over the results so that any exceptions are raised.
+                        # Use list() to propagate exceptions.
                         list(executor.map(compile_one, sources))
                 except Exception as err:
                     stderr.seek(0)
                     output = stderr.read().decode("utf-8", errors="replace")
-                    message = f"Compiling mypyc runtime files failed: {err}\n\n{output}"
+                    message = f"Compiling lib-rt files failed: {err}\n\n{output}"
                     with open(failed_marker, "w", encoding="utf-8") as f:
                         f.write(message)
                     raise RuntimeError(message) from err
@@ -172,11 +154,10 @@ def get_runtime_objects(
 
 
 def use_runtime_objects(extensions: list[Any], objects: dict[str, str], build_dir: str) -> None:
-    """Link cached object files into extensions instead of compiling runtime files.
+    """Make extensions use cached object files instead of compiling the lib-rt files.
 
-    Remove the runtime C files under build_dir from the sources of each extension
-    and add the corresponding object files instead. Other sources, such as the
-    generated C files, are kept as is.
+    This is called from the setup.py of each test, and build_dir is where the test
+    has its copies of the lib-rt files.
     """
     runtime_paths = {
         os.path.abspath(os.path.join(build_dir, name)): obj for name, obj in objects.items()

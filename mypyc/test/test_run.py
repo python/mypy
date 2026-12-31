@@ -30,8 +30,8 @@ from mypyc.options import CompilerOptions
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
 from mypyc.test.runtime_object_cache import (
-    RUNTIME_CACHE_DIR,
-    USE_RUNTIME_CACHE,
+    LIB_RT_CACHE_DIR,
+    USE_LIB_RT_CACHE,
     compile_jobs,
     get_runtime_objects,
 )
@@ -108,10 +108,9 @@ files = [
 if sys.version_info >= (3, 12):
     files.append("run-python312.test")
 
-# Don't use cached runtime object files in these test files. Instead, use the default
-# build mode where runtime C files are #included in the generated C, so that this mode
-# is tested on all platforms, including with files that are only needed by some tests.
-UNCACHED_RUNTIME_FILES = {"run-librt-strings.test"}
+# These test files don't use the lib-rt object cache, so that we also test the default
+# way of building lib-rt. This file was picked since it uses many optional C files.
+UNCACHED_TEST_FILES = {"run-librt-strings.test"}
 
 setup_format = """\
 from setuptools import setup
@@ -303,11 +302,9 @@ class TestRun(MypycDataSuite):
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
         cache_runtime = (
-            USE_RUNTIME_CACHE and os.path.basename(testcase.file) not in UNCACHED_RUNTIME_FILES
+            USE_LIB_RT_CACHE and os.path.basename(testcase.file) not in UNCACHED_TEST_FILES
         )
-        # With include_runtime_files=False, the runtime C files are copied to the build
-        # directory as separate sources (instead of being #included in generated C),
-        # so that they can be replaced with cached object files.
+        # The cache only works if lib-rt files aren't #included in the generated C.
         include_runtime_files = False if cache_runtime else None
         result = None
         try:
@@ -358,7 +355,7 @@ class TestRun(MypycDataSuite):
         opt_level = 3 if benchmark_build else int(os.environ.get("MYPYC_OPT_LEVEL", 0))
         runtime_objects = (
             get_runtime_objects(
-                testcase.config.stash[RUNTIME_CACHE_DIR],
+                testcase.config.stash[LIB_RT_CACHE_DIR],
                 opt_level=str(opt_level),
                 experimental_features=experimental_features,
                 jobs=compile_jobs(testcase.config),
@@ -367,14 +364,12 @@ class TestRun(MypycDataSuite):
             else {}
         )
         if cache_runtime:
-            # Check that all runtime C files that this test needs are cached. If this
-            # fails, the dependency is probably not defined as a SourceDep or Capsule
-            # constant in mypyc.ir.deps (see extra_runtime_sources()).
+            # If this fails, extra_runtime_sources() probably needs to be updated.
             required = {path for path, _, _ in deps}
             if librt_internal:
                 required.add("internal/librt_internal_api.c")
             missing = required - runtime_objects.keys()
-            assert not missing, f"Runtime sources missing from object cache: {sorted(missing)}"
+            assert not missing, f"lib-rt files missing from object cache: {sorted(missing)}"
 
         setup_file = os.path.abspath(os.path.join(WORKDIR, "setup.py"))
         # We pass the C file information to the build script via setup.py unfortunately
