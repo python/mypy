@@ -977,7 +977,8 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
             if (
                 isinstance(lvalue, NameExpr)
                 and self.is_alias_expression(o.rvalue)
-                and not self.is_private_name(lvalue.name)
+                # Keep private type variables, since public names in the stub use them.
+                and (not self.is_private_name(lvalue.name) or self.is_typevar_like(o.rvalue))
             ):
                 is_explicit_type_alias = (
                     o.unanalyzed_type and getattr(o.type, "name", None) == "TypeAlias"
@@ -1156,6 +1157,9 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
         self.add(f"{self._indent}{lvalue.name}: {incomplete}\n")
         self._state = VAR
 
+    def is_typevar_like(self, expr: Expression) -> bool:
+        return isinstance(expr, CallExpr) and self.get_fullname(expr.callee) in TYPE_VAR_LIKE_NAMES
+
     def is_alias_expression(self, expr: Expression, top_level: bool = True) -> bool:
         """Return True for things that look like target for an alias.
 
@@ -1163,7 +1167,7 @@ class ASTStubGenerator(BaseStubGenerator, mypy.traverser.TraverserVisitor):
         or module alias.
         """
         # Assignment of TypeVar(...)  and other typevar-likes are passed through
-        if isinstance(expr, CallExpr) and self.get_fullname(expr.callee) in TYPE_VAR_LIKE_NAMES:
+        if self.is_typevar_like(expr):
             return True
         elif isinstance(expr, EllipsisExpr):
             return not top_level
