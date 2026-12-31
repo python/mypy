@@ -2146,19 +2146,22 @@ class SemanticAnalyzer(
             # available before an earlier method assigns to it through self.
             body = defn.defs.body
 
-            def defines_or_infers_vars(stmt) -> bool:
-                if isinstance(stmt, FuncDef):
-                    return stmt.def_or_infer_vars
-                if isinstance(stmt, Decorator):
-                    return stmt.func.def_or_infer_vars
-                if isinstance(stmt, OverloadedFuncDef):
-                    return stmt.def_or_infer_vars
-                return False
-
-            deferred = [stmt for stmt in body if defines_or_infers_vars(stmt)]
+            deferred: list[Statement] = []
+            regular: list[Statement] = []
+            for stmt in body:
+                if (
+                    isinstance(stmt, FuncDef)
+                    and stmt.def_or_infer_vars
+                    or isinstance(stmt, Decorator)
+                    and stmt.func.def_or_infer_vars
+                    or isinstance(stmt, OverloadedFuncDef)
+                    and stmt.def_or_infer_vars
+                ):
+                    deferred.append(stmt)
+                else:
+                    regular.append(stmt)
             if deferred:
-                defn.defs.body = [stmt for stmt in body if not defines_or_infers_vars(stmt)]
-                defn.defs.body.extend(deferred)
+                defn.defs.body = regular + deferred
             try:
                 defn.defs.accept(self)
             finally:
