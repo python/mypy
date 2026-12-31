@@ -458,7 +458,10 @@ def _analyze_class(
             if isinstance(node, PlaceholderNode):
                 # This node is not ready yet.
                 continue
-            assert isinstance(node, Var), node
+            if not isinstance(node, Var):
+                # The attribute was replaced by a generated method (e.g. __lt__ from
+                # order=True) when this class was processed before.
+                continue
             node.is_initialized_in_class = False
 
     # Traverse the MRO and collect attributes from the parents.
