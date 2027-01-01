@@ -9084,6 +9084,96 @@ def test_read_corrupted_data() -> None:
             print(">>>", e, data)
             raise
 
+[case testInferAcyclicForScalarFields]
+import gc
+from typing import Generic, TypeVar, final
+from mypy_extensions import i64, mypyc_attr
+
+class Empty:
+    pass
+
+@final
+class Pair:
+    xy: tuple[float, float]
+
+class Point:
+    def __init__(self, x: float, y: i64, visible: bool) -> None:
+        self.x = x
+        self.y = y
+        self.visible = visible
+
+T = TypeVar('T')
+
+class WithGenericBase(Generic[T]):
+    x: float
+
+class Tagged:
+    n: int
+
+class Parent:
+    x: float
+
+class Child(Parent):
+    ref: object
+
+class Finalizer:
+    x: float
+    def __del__(self) -> None:
+        pass
+
+@mypyc_attr(weakrefs=True)
+class WithWeakrefs:
+    x: float
+
+@final
+@mypyc_attr(acyclic=False)
+class KeepTracked:
+    x: float
+
+def test_tracking() -> None:
+    assert not gc.is_tracked(Empty())
+    assert not gc.is_tracked(Pair())
+    p = Point(2.25, -17, True)
+    assert not gc.is_tracked(p)
+    assert p.x == 2.25 and p.y == -17 and p.visible
+    assert gc.is_tracked(WithGenericBase[int]())
+    assert gc.is_tracked(Parent())
+    assert gc.is_tracked(Child())
+    assert gc.is_tracked(Finalizer())
+    assert gc.is_tracked(WithWeakrefs())
+    assert gc.is_tracked(KeepTracked())
+
+def test_nested_dealloc() -> None:
+    # On CPython 3.11, 50 nested lists put Point at the trashcan threshold.
+    nested: object = Point(2.25, -17, True)
+    for _ in range(50):
+        nested = [nested]
+    del nested
+
+[file driver.py]
+import gc
+from native import Tagged, test_nested_dealloc, test_tracking
+
+test_tracking()
+test_nested_dealloc()
+
+collected = []
+
+class BigInt(int):
+    def __del__(self):
+        collected.append(True)
+
+owner = Tagged()
+assert gc.is_tracked(owner)
+# Values too large to store inline retain the original int subclass instance.
+n = BigInt(1 << 100)
+owner.n = n
+assert owner.n is n
+n.owner = owner
+del owner, n
+gc.collect()
+assert collected == [True]
+
 [case testAcyclicClass]
 import gc
 from mypy_extensions import mypyc_attr

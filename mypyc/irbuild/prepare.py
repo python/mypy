@@ -87,6 +87,7 @@ from mypyc.irbuild.util import (
     is_dataclass,
     is_decorated_class,
     is_extension_class,
+    is_final_decorator,
     is_trait,
 )
 from mypyc.options import CompilerOptions
@@ -147,6 +148,8 @@ def build_type_map(
         class_ir = mapper.type_to_ir[cdef.info]
         if class_ir.is_ext_class:
             prepare_init_method(cdef, class_ir, module.fullname, mapper)
+            if can_infer_acyclic(cdef, class_ir):
+                class_ir.is_acyclic = True
 
     # Validate cross-class properties after all ClassIR flags are populated.
     for module, cdef in classes:
@@ -449,6 +452,21 @@ def get_removed_base_fullname(expr: Expression) -> str | None:
     if isinstance(expr, RefExpr):
         return expr.fullname
     return None
+
+
+def can_infer_acyclic(cdef: ClassDef, ir: ClassIR) -> bool:
+    """Can we prove instances have no outgoing references for the GC to visit?"""
+    return (
+        # Only standalone native classes with no inherited or dynamic storage.
+        ir.has_no_subclasses()
+        and not ir.inherits_python
+        and len(ir.mro) == 1
+        and not cdef.type_args
+        and all(is_final_decorator(d) for d in cdef.decorators)
+        # GC tracking also affects finalizer behavior after resurrection.
+        and "__del__" not in cdef.info.names
+        and all(not t.is_refcounted for t in ir.attributes.values())
+    )
 
 
 def find_non_acyclic_base(cdef: ClassDef, mapper: Mapper) -> str | None:

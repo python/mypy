@@ -252,7 +252,8 @@ class ClassIR:
 
         # If True, the class does not participate in cyclic garbage collection.
         # This can improve performance but is only safe if instances can never
-        # be part of reference cycles. Derived from @mypyc_attr(acyclic=True).
+        # be part of reference cycles. Derived from @mypyc_attr(acyclic=True)
+        # or inferred for classes with no reference-counted fields.
         self.is_acyclic = False
 
         # Is this a class inheriting from enum.Enum? Such classes can be special-cased.
