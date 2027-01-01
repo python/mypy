@@ -2029,6 +2029,27 @@ class Some(Generic[T]):
 s: Some[Any]
 reveal_type(s.method(42))  # N: Revealed type is "builtins.bool"
 
+[case testOverloadInheritedSelfNarrowerSelfTypeWithAnyReceiver]
+from typing import Any, Generic, Self, TypeVar, overload
+
+T = TypeVar("T")
+
+class Base:
+    @overload
+    def pick(self, value: int) -> Self: ...
+    @overload
+    def pick(self, value: object) -> object: ...
+    def pick(self, value: object) -> object:
+        return self
+
+class Child(Base, Generic[T]):
+    pass
+
+def check(dynamic: Child[Any], known: Child[object]) -> None:
+    reveal_type(dynamic.pick(1))  # N: Revealed type is "__main__.Child[Any]"
+    reveal_type(known.pick(1))  # N: Revealed type is "__main__.Child[builtins.object]"
+    dynamic.pick(1).missing()  # E: "Child[Any]" has no attribute "missing"
+
 [case testOverloadOnOverloadWithType]
 from typing import Any, Type, TypeVar, overload
 from mod import MyInt

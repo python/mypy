@@ -7200,7 +7200,17 @@ def any_causes_overload_ambiguity(
     if bound_args is not None:
         matching_bound = [bound_args[idx] for idx, _ in items]
         if not all_same_types(matching_bound):
-            return True
+            # One self-type may be narrower than the rest, as with the arguments
+            # above: Self in an inherited method binds to the receiver, while the
+            # other overload keeps the base type. Then the first such overload
+            # wins instead of the receiver's Any making the call ambiguous.
+            narrowest = [
+                bound
+                for bound in matching_bound
+                if all(is_subtype(bound, other) for other in matching_bound)
+            ]
+            if not narrowest or any(not is_same_type(narrowest[0], b) for b in narrowest[1:]):
+                return True
     return False
 
 
