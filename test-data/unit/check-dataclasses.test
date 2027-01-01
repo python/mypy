@@ -2988,3 +2988,29 @@ nt: XOK.NT
 reveal_type(td)  # N: Revealed type is "TypedDict('__main__.XOK.TD', {'a': builtins.int})"
 reveal_type(nt)  # N: Revealed type is "tuple[builtins.int, fallback=__main__.XOK.NT]"
 [builtins fixtures/dict.pyi]
+
+[case testDataclassCallableFieldImplementsSettableProtocol]
+from dataclasses import dataclass
+from typing import Callable, Protocol
+
+class P(Protocol):
+    cb: Callable[[int], None]
+
+@dataclass
+class MutableDC:
+    cb: Callable[[int], None]
+
+@dataclass(frozen=True)
+class FrozenDC:
+    cb: Callable[[int], None]
+
+def f(x: int) -> None:
+    pass
+
+p1: P = MutableDC(f)
+p2: P = FrozenDC(f)
+[builtins fixtures/dataclasses.pyi]
+[typing fixtures/typing-full.pyi]
+[out]
+main:19: error: Incompatible types in assignment (expression has type "FrozenDC", variable has type "P")
+main:19: note: Protocol member P.cb expected settable variable, got read-only attribute

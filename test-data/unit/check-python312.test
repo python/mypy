@@ -248,6 +248,100 @@ inv2: Invariant[int] = Invariant[float]([1])  # E: Incompatible types in assignm
 [builtins fixtures/tuple.pyi]
 [typing fixtures/typing-full.pyi]
 
+[case testPEP695InferVarianceSettableContravariantAttribute]
+from dataclasses import dataclass
+from typing import Callable, Final
+
+class WritableAttr[T]:
+    def __init__(self, cb: Callable[[T], None]) -> None:
+        self.cb = cb
+
+wa1: WritableAttr[object]
+wa2: WritableAttr[int]
+if int():
+    wa1 = wa2
+if int():
+    wa2 = wa1
+
+class SettableProp[T]:
+    def __init__(self, cb: Callable[[T], None]) -> None:
+        self._cb = cb
+
+    @property
+    def cb(self) -> Callable[[T], None]:
+        return self._cb
+
+    @cb.setter
+    def cb(self, value: Callable[[T], None]) -> None:
+        self._cb = value
+
+sp1: SettableProp[object]
+sp2: SettableProp[int]
+if int():
+    sp1 = sp2
+if int():
+    sp2 = sp1
+
+@dataclass
+class MutableDC[T]:
+    cb: Callable[[T], None]
+
+mdc1: MutableDC[object]
+mdc2: MutableDC[int]
+if int():
+    mdc1 = mdc2
+if int():
+    mdc2 = mdc1
+
+class ReadOnlyProp[T]:
+    def __init__(self, cb: Callable[[T], None]) -> None:
+        self._cb = cb
+
+    @property
+    def cb(self) -> Callable[[T], None]:
+        return self._cb
+
+rp1: ReadOnlyProp[object]
+rp2: ReadOnlyProp[int]
+if int():
+    rp1 = rp2
+if int():
+    rp2 = rp1
+
+class FinalAttr[T]:
+    def __init__(self, cb: Callable[[T], None]) -> None:
+        self.cb: Final[Callable[[T], None]] = cb
+
+fa1: FinalAttr[object]
+fa2: FinalAttr[int]
+if int():
+    fa1 = fa2
+if int():
+    fa2 = fa1
+
+@dataclass(frozen=True)
+class FrozenDC[T]:
+    cb: Callable[[T], None]
+
+fdc1: FrozenDC[object]
+fdc2: FrozenDC[int]
+if int():
+    fdc1 = fdc2
+if int():
+    fdc2 = fdc1
+[builtins fixtures/dataclasses.pyi]
+[typing fixtures/typing-full.pyi]
+[out]
+main:11: error: Incompatible types in assignment (expression has type "WritableAttr[int]", variable has type "WritableAttr[object]")
+main:13: error: Incompatible types in assignment (expression has type "WritableAttr[object]", variable has type "WritableAttr[int]")
+main:30: error: Incompatible types in assignment (expression has type "SettableProp[int]", variable has type "SettableProp[object]")
+main:32: error: Incompatible types in assignment (expression has type "SettableProp[object]", variable has type "SettableProp[int]")
+main:41: error: Incompatible types in assignment (expression has type "MutableDC[int]", variable has type "MutableDC[object]")
+main:43: error: Incompatible types in assignment (expression has type "MutableDC[object]", variable has type "MutableDC[int]")
+main:56: error: Incompatible types in assignment (expression has type "ReadOnlyProp[int]", variable has type "ReadOnlyProp[object]")
+main:67: error: Incompatible types in assignment (expression has type "FinalAttr[int]", variable has type "FinalAttr[object]")
+main:78: error: Incompatible types in assignment (expression has type "FrozenDC[int]", variable has type "FrozenDC[object]")
+
 [case testPEP695InferVarianceCalculateOnDemand]
 class Covariant[T]:
     def __init__(self) -> None:
