@@ -274,7 +274,17 @@ def snapshot_definition(node: SymbolNode | None, common: SymbolSnapshot) -> Symb
             setter_type,  # multi-part properties are stored as OverloadedFuncDef
         )
     elif isinstance(node, Var):
-        return ("Var", common, snapshot_optional_type(node.type), node.is_final)
+        return (
+            "Var",
+            common,
+            snapshot_optional_type(node.type),
+            node.is_final,
+            # These affect assignment checks in dependent modules (e.g. frozen
+            # dataclass fields and properties becoming read-only).
+            node.is_property,
+            node.is_settable_property,
+            node.is_classvar,
+        )
     elif isinstance(node, Decorator):
         # Note that decorated methods are represented by Decorator instances in
         # a symbol table since we need to preserve information about the
@@ -286,6 +296,9 @@ def snapshot_definition(node: SymbolNode | None, common: SymbolSnapshot) -> Symb
             "Decorator",
             node.is_overload,
             snapshot_optional_type(node.var.type),
+            # Setter-ability affects assignment checks in dependent modules
+            # (e.g. cached_property vs plain property).
+            node.var.is_settable_property,
             snapshot_definition(node.func, common),
         )
     elif isinstance(node, TypeInfo):
@@ -297,6 +310,8 @@ def snapshot_definition(node: SymbolNode | None, common: SymbolSnapshot) -> Symb
             node.is_abstract,
             node.is_enum,
             node.is_protocol,
+            node.runtime_protocol,
+            node.is_final,
             node.fallback_to_any,
             node.meta_fallback_to_any,
             node.is_named_tuple,
