@@ -72,6 +72,7 @@ Contents
    duck_type_compatibility
    stubs
    generics
+   glossary
    more_types
    literal_types
    typed_dict
