@@ -147,14 +147,24 @@ class FileSystemCache:
         assert basename == "__init__.py", path
         assert not os.path.exists(path), path  # Not cached!
         dirname = os.path.normpath(dirname)
-        st = os.stat(dirname)  # May raise OSError
+        dir_st = os.stat(dirname)  # May raise OSError
         # Get stat result as a list so we can modify it.
-        seq: list[float] = list(st)
+        seq: list[float] = list(dir_st)
         seq[stat.ST_MODE] = stat.S_IFREG | 0o444
         seq[stat.ST_INO] = 1
         seq[stat.ST_NLINK] = 1
         seq[stat.ST_SIZE] = 0
-        st = os.stat_result(seq)
+        # Preserve the directory's nanosecond timestamps: a plain
+        # os.stat_result(seq) leaves st_mtime_ns (and friends) as
+        # None, which cache metadata cannot serialize.
+        st = os.stat_result(
+            seq,
+            {
+                "st_atime_ns": dir_st.st_atime_ns,
+                "st_mtime_ns": dir_st.st_mtime_ns,
+                "st_ctime_ns": dir_st.st_ctime_ns,
+            },
+        )
         # Make listdir() and read() also pretend this file exists.
         self.fake_package_cache.add(dirname)
         return st
