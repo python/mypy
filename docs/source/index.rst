@@ -8,6 +8,8 @@ Welcome to mypy documentation!
 
 Mypy is a static type checker for Python.
 
+For additional guides and community-maintained material, see the `mypy wiki <https://github.com/python/mypy/wiki>`_.
+
 Type checkers help ensure that you're using variables and functions in your code
 correctly. With mypy, add type hints (:pep:`484`)
 to your Python programs, and mypy will warn you when you use those types
