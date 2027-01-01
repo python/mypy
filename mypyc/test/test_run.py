@@ -44,6 +44,7 @@ from mypyc.test.testutil import (
     assert_test_output,
     fudge_dir_mtimes,
     has_test_name_tag,
+    make_process_temp_dir,
     show_c,
     use_custom_builtins,
 )
@@ -147,6 +148,51 @@ def cache_msvc_environment() -> None:
         module, "_get_vc_env"
     ), "setuptools internals have changed; update cache_msvc_environment()"
     module._get_vc_env = functools.cache(module._get_vc_env)
+
+
+def make_mypy_options() -> Options:
+    options = Options()
+    options.use_builtins_fixtures = True
+    options.show_traceback = True
+    options.strict_optional = True
+    options.strict_bytes = True
+    options.disable_bytearray_promotion = True
+    options.disable_memoryview_promotion = True
+    options.python_version = sys.version_info[:2]
+    options.export_types = True
+    options.preserve_asts = True
+    options.allow_empty_bodies = True
+    options.check_untyped_defs = True
+    return options
+
+
+@functools.cache
+def fixture_cache_dir() -> str:
+    """Return a mypy cache directory that only contains the default fixtures.
+
+    Test cases start with a copy of it, since processing the fixtures is slow.
+    """
+    temp_dir = make_process_temp_dir("mypyc-run-fixtures-")
+    shutil.copyfile(ICODE_GEN_BUILTINS, os.path.join(temp_dir, "builtins.pyi"))
+    shutil.copyfile(TESTUTIL_PATH, os.path.join(temp_dir, "testutil.py"))
+    options = make_mypy_options()
+    options.cache_dir = os.path.join(temp_dir, "cache")
+    result = emitmodule.parse_and_typecheck(
+        sources=[build.BuildSource(None, "__main__", "import testutil")],
+        options=options,
+        compiler_options=CompilerOptions(),
+        groups=[],
+        alt_lib_path=temp_dir,
+    )
+    result.manager.metastore.close()
+    return options.cache_dir
+
+
+def reset_mypy_cache(cache_dir: str) -> None:
+    """Clear the mypy cache, except for the default fixtures."""
+    if os.path.isdir(cache_dir):
+        shutil.rmtree(cache_dir)
+    shutil.copytree(fixture_cache_dir(), cache_dir)
 
 
 def run_setup(script_name: str, script_args: list[str]) -> bool:
@@ -259,19 +305,10 @@ class TestRun(MypycDataSuite):
             benchmark_build or "Benchmark" in testcase.name
         )
 
-        options = Options()
-        options.use_builtins_fixtures = True
-        options.show_traceback = True
-        options.strict_optional = True
-        options.strict_bytes = True
-        options.disable_bytearray_promotion = True
-        options.disable_memoryview_promotion = True
-        options.python_version = sys.version_info[:2]
-        options.export_types = True
-        options.preserve_asts = True
-        options.allow_empty_bodies = True
-        options.incremental = self.separate
-        options.check_untyped_defs = True
+        options = make_mypy_options()
+        if incremental_step == 1 or not self.separate:
+            # Only separate compilation can reuse results from the previous step.
+            reset_mypy_cache(options.cache_dir)
 
         # Avoid checking modules/packages named 'unchecked', to provide a way
         # to test interacting with code we don't have types for.
@@ -507,7 +544,7 @@ class TestRun(MypycDataSuite):
                 testcase, outlines, msg, expected, incremental_step=incremental_step
             )
 
-        if incremental_step > 1 and options.incremental:
+        if incremental_step > 1 and self.separate:
             suffix = "" if incremental_step == 2 else str(incremental_step - 1)
             expected_rechecked = testcase.expected_rechecked_modules.get(incremental_step - 1)
             if expected_rechecked is not None:

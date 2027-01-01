@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os.path
 import sys
 
@@ -16,6 +17,7 @@ from mypyc.test.testutil import (
     assert_test_output,
     build_ir_for_single_file,
     infer_ir_build_options_from_test_name,
+    make_process_temp_dir,
     remove_comment_lines,
     replace_word_size,
     use_custom_builtins,
@@ -81,6 +83,12 @@ if sys.version_info >= (3, 15):
     files.append("irbuild-python315.test")
 
 
+@functools.cache
+def shared_mypy_cache_dir() -> str:
+    """Return a cache directory shared by test cases, so that fixtures are only processed once."""
+    return make_process_temp_dir("mypyc-irbuild-cache-")
+
+
 class TestGenOps(MypycDataSuite):
     files = files
     base_path = test_temp_dir
@@ -96,8 +104,12 @@ class TestGenOps(MypycDataSuite):
             expected_output = remove_comment_lines(testcase.output)
             expected_output = replace_word_size(expected_output)
             name = testcase.name
+            # If a test case defines extra modules using [file ...] or uses custom fixtures
+            # (e.g. [typing ...]), don't use the shared cache. Otherwise, another test case
+            # could pick up a cached module with the same name.
+            cache_dir = None if testcase.files else shared_mypy_cache_dir()
             try:
-                ir = build_ir_for_single_file(testcase.input, options)
+                ir = build_ir_for_single_file(testcase.input, options, cache_dir=cache_dir)
             except CompileError as e:
                 actual = e.messages
             else:

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import os
 import os.path
 import re
 import shutil
+import tempfile
 from collections.abc import Callable, Generator
 
 from mypy import build
@@ -73,6 +75,13 @@ def use_custom_builtins(builtins_path: str, testcase: DataDrivenTestCase) -> Gen
             os.remove(builtins)
 
 
+def make_process_temp_dir(prefix: str) -> str:
+    """Create a temporary directory that is deleted when the test process exits."""
+    path = tempfile.mkdtemp(prefix=prefix)
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return path
+
+
 def perform_test(
     func: Callable[[DataDrivenTestCase], None], builtins_path: str, testcase: DataDrivenTestCase
 ) -> None:
@@ -95,14 +104,25 @@ def perform_test(
 
 
 def build_ir_for_single_file(
-    input_lines: list[str], compiler_options: CompilerOptions | None = None
+    input_lines: list[str],
+    compiler_options: CompilerOptions | None = None,
+    *,
+    cache_dir: str | None = None,
 ) -> list[FuncIR]:
-    return build_ir_for_single_file2(input_lines, compiler_options)[0].functions
+    module, _, _, _ = build_ir_for_single_file2(input_lines, compiler_options, cache_dir=cache_dir)
+    return module.functions
 
 
 def build_ir_for_single_file2(
-    input_lines: list[str], compiler_options: CompilerOptions | None = None
+    input_lines: list[str],
+    compiler_options: CompilerOptions | None = None,
+    *,
+    cache_dir: str | None = None,
 ) -> tuple[ModuleIR, MypyFile, dict[Expression, Type], Mapper]:
+    """Build IR for a single-file program.
+
+    Only use a mypy cache if cache_dir is given.
+    """
     program_text = "\n".join(input_lines)
 
     flags = re.search("# flags: (.*)$", program_text, flags=re.MULTILINE)
@@ -129,6 +149,11 @@ def build_ir_for_single_file2(
     options.disable_bytearray_promotion = True
     options.disable_memoryview_promotion = True
     options.per_module_options["__main__"] = {"mypyc": True}
+    if cache_dir is not None:
+        options.cache_dir = cache_dir
+    else:
+        options.incremental = False
+        options.cache_dir = os.devnull
 
     source = build.BuildSource("main", "__main__", program_text)
     # Construct input as a single source.
