@@ -15,6 +15,7 @@ import hashlib
 import os
 import shutil
 import sys
+import sysconfig as std_sysconfig
 import tempfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -24,9 +25,6 @@ from typing import IO, Any
 import pytest
 
 C_OBJECT_CACHE_DIR = pytest.StashKey[str]()
-
-# On Windows the cache didn't make tests any faster.
-USE_C_OBJECT_CACHE = sys.platform != "win32"
 
 
 def optional_lib_rt_files() -> list[str]:
@@ -57,16 +55,19 @@ def compile_jobs() -> int:
 
 
 @contextmanager
-def redirect_stderr_fd(file: IO[bytes]) -> Iterator[None]:
-    """Redirect stderr to a file, including output from subprocesses."""
+def redirect_output_fds(file: IO[bytes]) -> Iterator[None]:
+    """Redirect stdout and stderr to a file, including output from subprocesses."""
+    sys.stdout.flush()
     sys.stderr.flush()
-    saved = os.dup(2)
+    saved = [(fd, os.dup(fd)) for fd in (1, 2)]
     try:
-        os.dup2(file.fileno(), 2)
+        for fd, _ in saved:
+            os.dup2(file.fileno(), fd)
         yield
     finally:
-        os.dup2(saved, 2)
-        os.close(saved)
+        for fd, saved_fd in saved:
+            os.dup2(saved_fd, fd)
+            os.close(saved_fd)
 
 
 def get_cached_objects(
@@ -82,6 +83,10 @@ def get_cached_objects(
     ccompiler, sysconfig = import_distutils()
     compiler = ccompiler.new_compiler()
     sysconfig.customize_compiler(compiler)
+    if sys.platform == "win32" and std_sysconfig.get_config_var("Py_GIL_DISABLED"):
+        # Setuptools also does this in build_ext, since on Windows pyconfig.h is shared
+        # with the default build.
+        compiler.define_macro("Py_GIL_DISABLED", "1")
     cflags = get_cflags(
         compiler_type=compiler.compiler_type,
         opt_level=opt_level,
@@ -101,7 +106,7 @@ def get_cached_objects(
     # Tests can use different build options, and each combination needs its own files.
     configuration = (
         compiler.compiler_type,
-        compiler.compiler_so,
+        getattr(compiler, "compiler_so", None),  # Not defined for MSVC
         cflags,
         include_dirs,
         [(var, os.environ.get(var)) for var in ("CC", "CXX", "CFLAGS", "CPPFLAGS")],
@@ -127,6 +132,10 @@ def get_cached_objects(
             for obj in objects:
                 os.makedirs(os.path.dirname(obj), exist_ok=True)
 
+            if compiler.compiler_type == "msvc":
+                # This would otherwise happen on first use, but not in a thread-safe way.
+                compiler.initialize()
+
             def compile_one(source: str) -> None:
                 compiler.compile(
                     [source],
@@ -135,17 +144,17 @@ def get_cached_objects(
                     extra_postargs=cflags,
                 )
 
-            with tempfile.TemporaryFile() as stderr:
+            with tempfile.TemporaryFile() as output_file:
                 try:
                     with (
-                        redirect_stderr_fd(stderr),
+                        redirect_output_fds(output_file),
                         ThreadPoolExecutor(max_workers=jobs) as executor,
                     ):
                         # Use list() to propagate exceptions.
                         list(executor.map(compile_one, sources))
                 except Exception as err:
-                    stderr.seek(0)
-                    output = stderr.read().decode("utf-8", errors="replace")
+                    output_file.seek(0)
+                    output = output_file.read().decode("utf-8", errors="replace")
                     message = f"Compiling lib-rt files failed: {err}\n\n{output}"
                     with open(failed_marker, "w", encoding="utf-8") as f:
                         f.write(message)

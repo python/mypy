@@ -896,10 +896,11 @@ def get_cflags(
             "/wd4101",  # unreferenced local variable
             "/wd4146",  # negating unsigned int
         ]
-        if multi_file:
+        if multi_file or opt_level == "d":
             # Disable whole program optimization in multi-file mode so
             # that we actually get the compilation speed and memory
-            # use wins that multi-file mode is intended for.
+            # use wins that multi-file mode is intended for. It also
+            # only slows down unoptimized builds.
             cflags += ["/GL-", "/wd9025"]  # warning about overriding /GL
         if log_trace:
             cflags.append("/DMYPYC_LOG_TRACE")
