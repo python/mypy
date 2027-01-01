@@ -28,6 +28,12 @@ from mypyc.codegen import emitmodule
 from mypyc.codegen.emitmodule import collect_source_dependencies
 from mypyc.errors import Errors
 from mypyc.options import CompilerOptions
+from mypyc.test.c_object_cache import (
+    C_OBJECT_CACHE_DIR,
+    USE_C_OBJECT_CACHE,
+    compile_jobs,
+    get_cached_objects,
+)
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
 from mypyc.test.test_serialization import check_serialization_roundtrip
@@ -103,15 +109,21 @@ files = [
 if sys.version_info >= (3, 12):
     files.append("run-python312.test")
 
+# These test files don't use the lib-rt object cache, so that we also test the default
+# way of building lib-rt. This file was picked since it uses many optional C files.
+UNCACHED_TEST_FILES = {"run-librt-strings.test"}
+
 setup_format = """\
 from setuptools import setup
 from mypyc.build import mypycify
+from mypyc.test.c_object_cache import link_cached_objects
 
-setup(name='test_run_output',
-      ext_modules=mypycify({}, separate={}, skip_cgen_input={!r}, strip_asserts=False,
-                           multi_file={}, opt_level='{}', install_librt={},
-                           experimental_features={}, depends_on_librt_internal={}),
-)
+extensions = mypycify({}, separate={}, skip_cgen_input={!r}, strip_asserts=False,
+                     multi_file={}, opt_level='{}', install_librt={},
+                     experimental_features={}, depends_on_librt_internal={},
+                     include_runtime_files={})
+link_cached_objects(extensions, {!r}, 'build')
+setup(name='test_run_output', ext_modules=extensions)
 """
 
 WORKDIR = "build"
@@ -313,6 +325,11 @@ class TestRun(MypycDataSuite):
         librt = has_test_name_tag(testcase.name, "librt")
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
+        use_object_cache = (
+            USE_C_OBJECT_CACHE and os.path.basename(testcase.file) not in UNCACHED_TEST_FILES
+        )
+        # The cache only works if lib-rt files aren't #included in the generated C.
+        include_runtime_files = False if use_object_cache else None
         result = None
         try:
             compiler_options = CompilerOptions(
@@ -323,6 +340,7 @@ class TestRun(MypycDataSuite):
                 experimental_features=experimental_features,
                 strict_traceback_checks=True,
                 strict_accept_checks=True,
+                include_runtime_files=include_runtime_files,
             )
             result = emitmodule.parse_and_typecheck(
                 sources=sources,
@@ -359,6 +377,20 @@ class TestRun(MypycDataSuite):
             check_serialization_roundtrip(ir)
 
         opt_level = 3 if benchmark_build else int(os.environ.get("MYPYC_OPT_LEVEL", 0))
+        cached_objects = {}
+        if use_object_cache:
+            cached_objects = get_cached_objects(
+                testcase.config.stash[C_OBJECT_CACHE_DIR],
+                opt_level=str(opt_level),
+                experimental_features=experimental_features,
+                jobs=compile_jobs(),
+            )
+            # If this fails, optional_lib_rt_files() probably needs to be updated.
+            required = {path for path, _, _ in deps}
+            if librt_internal:
+                required.add("internal/librt_internal_api.c")
+            missing = required - cached_objects.keys()
+            assert not missing, f"lib-rt files missing from object cache: {sorted(missing)}"
 
         setup_file = os.path.abspath(os.path.join(WORKDIR, "setup.py"))
         # We pass the C file information to the build script via setup.py unfortunately
@@ -374,6 +406,8 @@ class TestRun(MypycDataSuite):
                     False,  # install_librt - use cached version instead
                     experimental_features,
                     librt_internal,
+                    include_runtime_files,
+                    cached_objects,
                 )
             )
 
