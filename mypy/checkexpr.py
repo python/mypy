@@ -343,6 +343,10 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         ] = {}
         self.freshen_cache: dict[tuple[Context, CallableType], CallableType] = {}
         self.in_lambda_expr = False
+        # Classes whose ``__call__`` attribute is currently being resolved in
+        # check_call(). A class that declares ``__call__`` with its own type
+        # (directly or through another class) would otherwise recurse forever.
+        self.resolving_call_types: set[TypeInfo] = set()
 
         self._literal_true: Instance | None = None
         self._literal_false: Instance | None = None
@@ -508,7 +512,14 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
                 self.visit_call_expr_inner(e)
             # It's really a special form that only looks like a call.
             return self.accept(e.analyzed, self.type_context[-1])
-        return self.visit_call_expr_inner(e, allow_none_return=allow_none_return)
+        # Each call expression resolves ``__call__`` independently, including
+        # nested calls in arguments (for example ``f(f(1))``).
+        outer_resolving = self.resolving_call_types
+        self.resolving_call_types = set()
+        try:
+            return self.visit_call_expr_inner(e, allow_none_return=allow_none_return)
+        finally:
+            self.resolving_call_types = outer_resolving
 
     def refers_to_typeddict(self, base: Expression) -> bool:
         if not isinstance(base, RefExpr):
@@ -1625,6 +1636,10 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         elif isinstance(callee, UnionType):
             return self.check_union_call(callee, args, arg_kinds, arg_names, context)
         elif isinstance(callee, Instance):
+            if callee.type in self.resolving_call_types:
+                # The class declares ``__call__`` with a type that leads back
+                # to the same class, so following it would recurse forever.
+                return self.msg.not_callable(callee, context), AnyType(TypeOfAny.from_error)
             call_function = analyze_member_access(
                 "__call__",
                 callee,
@@ -1641,16 +1656,20 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             call_function = self.transform_callee_type(
                 callable_name, call_function, args, arg_kinds, context, arg_names, callee
             )
-            result = self.check_call(
-                call_function,
-                args,
-                arg_kinds,
-                context,
-                arg_names,
-                callable_node,
-                callable_name,
-                callee,
-            )
+            self.resolving_call_types.add(callee.type)
+            try:
+                result = self.check_call(
+                    call_function,
+                    args,
+                    arg_kinds,
+                    context,
+                    arg_names,
+                    callable_node,
+                    callable_name,
+                    callee,
+                )
+            finally:
+                self.resolving_call_types.discard(callee.type)
             if callable_node:
                 # check_call() stored "call_function" as the type, which is incorrect.
                 # Override the type.

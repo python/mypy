@@ -118,6 +118,10 @@ class SubtypeContext:
         self.erase_instances = erase_instances
         self.keep_erased_types = keep_erased_types
         self.options = options
+        # (class, target) pairs currently resolving an Instance's ``__call__``
+        # attribute. Shared by recursive subtype calls so a self-referential
+        # ``__call__`` annotation cannot loop forever.
+        self._resolving_calls: list[tuple[TypeInfo, Type]] = []
 
     def check_context(self, proper_subtype: bool) -> None:
         # Historically proper and non-proper subtypes were defined using different helpers
@@ -653,7 +657,14 @@ class SubtypeVisitor(TypeVisitor[bool]):
             # Special case: Instance can be a subtype of Callable / Overloaded.
             call = find_member("__call__", left, left, is_operator=True)
             if call:
-                return self._is_subtype(call, right)
+                key = (left.type, right)
+                if key in self.subtype_context._resolving_calls:
+                    return False
+                self.subtype_context._resolving_calls.append(key)
+                try:
+                    return self._is_subtype(call, right)
+                finally:
+                    self.subtype_context._resolving_calls.pop()
             return False
         else:
             return False
