@@ -922,3 +922,21 @@ Found 1 error in 1 file (checked 1 source file)
 [file test.py]
 from xml.etree.ElementTree import Element
 1 + 'a'
+
+[case testUsedBeforeDefPreservedAfterOtherFileChanges]
+$ dmypy start -- --no-error-summary
+Daemon started
+$ dmypy check -- .
+app.py:1: error: Name "main" is used before definition  [used-before-def]
+== Return code: 1
+$ {python} -c "print('y = 2')" >other.py
+$ dmypy check -- .
+app.py:1: error: Name "main" is used before definition  [used-before-def]
+== Return code: 1
+[file app.py]
+main()
+
+def main() -> None:
+    print("hi")
+[file other.py]
+x = 1

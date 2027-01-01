@@ -1043,6 +1043,8 @@ def reprocess_nodes(
         if graph[module_id].type_checker().check_second_pass(allow_constructor_cache=False):
             more = True
 
+    graph[module_id].detect_possibly_undefined_vars()
+
     if manager.options.export_types:
         manager.all_types.update(graph[module_id].type_map())
 
