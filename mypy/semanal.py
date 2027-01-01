@@ -1132,7 +1132,8 @@ class SemanticAnalyzer(
             self.fail("Unpack item in ** parameter must be a TypedDict", last_type)
             new_arg_types = typ.arg_types[:-1] + [AnyType(TypeOfAny.from_error)]
             return typ.copy_modified(arg_types=new_arg_types)
-        overlap = set(typ.arg_names) & set(p_last_type.items)
+        # Optional TypedDict items can be shadowed by explicit parameters.
+        overlap = set(typ.arg_names) & set(p_last_type.required_keys)
         # It is OK for TypedDict to have a key named 'kwargs'.
         overlap.discard(typ.arg_names[-1])
         if overlap:

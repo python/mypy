@@ -808,6 +808,29 @@ def foo(name: str, **kwargs: Unpack[Person]) -> None:  # E: Overlap between para
 [builtins fixtures/dict.pyi]
 [typing fixtures/typing-typeddict.pyi]
 
+[case testUnpackWithDuplicateOptionalKeywords]
+from typing import TypedDict
+from typing_extensions import Unpack
+
+class Opts(TypedDict, total=False):
+    verbose: bool
+    other: str
+
+def do_a(*, verbose: bool = False, **kwargs: Unpack[Opts]) -> None: ...
+def do_b(**kwargs: Unpack[Opts]) -> None: ...
+
+def do_thing(cmd: str, **kwargs: Unpack[Opts]) -> None:
+    if cmd == "a":
+        do_a(**kwargs)
+    else:
+        do_b(**kwargs)
+
+do_a(verbose=True)
+do_a(other="x")
+do_a(verbose=True, other="x")
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
 [case testUnpackWithDuplicateKeywordKwargs]
 from typing_extensions import Unpack
 from typing import Dict, List, TypedDict
