@@ -6,12 +6,15 @@ whole tree.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import sysconfig
+from tempfile import TemporaryDirectory
 
 import mypy
 from mypy.test.config import test_temp_dir
@@ -51,6 +54,21 @@ class PythonCmdlineSuite(DataSuite):
             test_python_cmdline(testcase, step)
 
 
+@functools.cache
+def stdlib_cache() -> TemporaryDirectory[str]:
+    """Create a mypy cache that only contains builtins and its dependencies.
+
+    Type checking these from scratch is much slower than the rest of a typical test.
+    """
+    cache = TemporaryDirectory()
+    # Tests can only use the cache if they have compatible options, so use the same
+    # default options as test_python_cmdline().
+    args = ["--config-file=", "--allow-empty-bodies", f"--cache-dir={cache.name}", "-c", "pass"]
+    env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.abspath(mypy.__path__[0]))}
+    subprocess.run([python3_path, "-m", "mypy", *args], env=env, check=True, cwd=cache.name)
+    return cache
+
+
 def test_python_cmdline(testcase: DataDrivenTestCase, step: int) -> None:
     assert testcase.old_cwd is not None, "test was not properly set up"
     # Write the program to a file.
@@ -80,6 +98,10 @@ def test_python_cmdline(testcase: DataDrivenTestCase, step: int) -> None:
         env["PYTHONPATH"] += os.pathsep + extra_path
     if existing:
         env["PYTHONPATH"] += os.pathsep + existing
+    # Use a copy of the stdlib cache, so that tests can't affect each other.
+    env["MYPY_CACHE_DIR"] = os.path.abspath("cmdline_cache")
+    if step == 1:
+        shutil.copytree(stdlib_cache().name, env["MYPY_CACHE_DIR"])
     cwd = os.path.join(test_temp_dir, custom_cwd or "")
     args = [arg.replace("$CWD", os.path.abspath(cwd)) for arg in args]
     process = subprocess.Popen(
