@@ -112,6 +112,23 @@ Some other options, as specified in their description,
 may only be set in the global section (``[mypy]``).
 
 
+Checking multiple Python versions in one repository
+**************************************************
+
+The :confval:`python_version` option is global to a mypy invocation. It cannot be set
+independently for individual modules in one run. If a monorepo contains directories that
+support different Python versions, run mypy separately for each group of modules and pass
+the matching version on the command line::
+
+    mypy --python-version 3.9 legacy_package/
+    mypy --python-version 3.12 current_package/
+
+You can use separate configuration files with :option:`--config-file` when the groups also
+need different mypy options. Keeping each invocation focused on one compatibility target
+makes the selected Python version explicit and avoids applying one version to the entire
+repository by accident.
+
+
 Inverting option values
 ***********************
 
