@@ -2137,7 +2137,35 @@ class SemanticAnalyzer(
         self.enter_class(defn.info)
         if any(b.self_type is not None for b in defn.info.mro):
             self.setup_self_type()
-        defn.defs.accept(self)
+        if self.recurse_into_functions:
+            defn.defs.accept(self)
+        else:
+            # During fine-grained reprocessing, methods that define or infer
+            # attributes are analyzed as part of the class top level. Process
+            # the other class members first so that a later property is
+            # available before an earlier method assigns to it through self.
+            body = defn.defs.body
+
+            deferred: list[Statement] = []
+            regular: list[Statement] = []
+            for stmt in body:
+                if (
+                    isinstance(stmt, FuncDef)
+                    and stmt.def_or_infer_vars
+                    or isinstance(stmt, Decorator)
+                    and stmt.func.def_or_infer_vars
+                    or isinstance(stmt, OverloadedFuncDef)
+                    and stmt.def_or_infer_vars
+                ):
+                    deferred.append(stmt)
+                else:
+                    regular.append(stmt)
+            if deferred:
+                defn.defs.body = regular + deferred
+            try:
+                defn.defs.accept(self)
+            finally:
+                defn.defs.body = body
         self.apply_class_plugin_hooks(defn)
         self.leave_class()
 
