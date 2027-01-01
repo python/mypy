@@ -61,7 +61,10 @@ class CantImport(Exception):
 
 
 def walk_packages(
-    inspect: ModuleInspect, packages: list[str], verbose: bool = False
+    inspect: ModuleInspect,
+    packages: list[str],
+    verbose: bool = False,
+    failed_modules: list[str] | None = None,
 ) -> Iterator[str]:
     """Iterates through all packages and sub-packages in the given list.
 
@@ -79,16 +82,18 @@ def walk_packages(
             print(f"Trying to import {package_name!r} for runtime introspection")
         try:
             prop = inspect.get_package_properties(package_name)
-        except InspectError:
+        except InspectError as e:
             if verbose:
                 tb = traceback.format_exc()
                 sys.stderr.write(tb)
-            report_missing(package_name)
+            report_missing(package_name, str(e))
+            if failed_modules is not None:
+                failed_modules.append(package_name)
             continue
         yield prop.name
         if prop.is_c_module:
             # Recursively iterate through the subpackages
-            yield from walk_packages(inspect, prop.subpackages, verbose)
+            yield from walk_packages(inspect, prop.subpackages, verbose, failed_modules)
         else:
             yield from prop.subpackages
 

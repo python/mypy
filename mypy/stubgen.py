@@ -235,6 +235,7 @@ class Options:
         self.quiet = quiet
         self.export_less = export_less
         self.include_docstrings = include_docstrings
+        self.failed_modules: list[str] = []
 
 
 class StubSource:
@@ -1597,7 +1598,11 @@ def collect_build_targets(
         else:
             # Using imports is the default, since we can also find C modules.
             py_modules, c_modules = find_module_paths_using_imports(
-                options.modules, options.packages, options.verbose, options.quiet
+                options.modules,
+                options.packages,
+                options.verbose,
+                options.quiet,
+                options.failed_modules,
             )
     else:
         # Use mypy native source collection for files and directories.
@@ -1614,7 +1619,7 @@ def collect_build_targets(
 
 
 def find_module_paths_using_imports(
-    modules: list[str], packages: list[str], verbose: bool, quiet: bool
+    modules: list[str], packages: list[str], verbose: bool, quiet: bool, failed_modules: list[str]
 ) -> tuple[list[StubSource], list[StubSource]]:
     """Find path and runtime value of __all__ (if possible) for modules and packages.
 
@@ -1623,7 +1628,7 @@ def find_module_paths_using_imports(
     with ModuleInspect() as inspect:
         py_modules: list[StubSource] = []
         c_modules: list[StubSource] = []
-        found = list(walk_packages(inspect, packages, verbose))
+        found = list(walk_packages(inspect, packages, verbose, failed_modules))
         modules = modules + found
         modules = [
             mod for mod in modules if not is_non_library_module(mod)
@@ -1637,6 +1642,7 @@ def find_module_paths_using_imports(
                     sys.stderr.write(tb)
                 if not quiet:
                     report_missing(mod, e.message, tb)
+                failed_modules.append(mod)
                 continue
             if not result:
                 c_modules.append(StubSource(mod))
@@ -1897,6 +1903,8 @@ def generate_stubs(options: Options) -> None:
             print(f"Generated {files[0]}")
         else:
             print(f"Generated files under {common_dir_prefix(files)}" + os.sep)
+    if options.failed_modules and not options.ignore_errors:
+        raise SystemExit(1)
 
 
 HEADER = """%(prog)s [-h] [more options, see -h]
