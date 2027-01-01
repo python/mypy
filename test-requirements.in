@@ -8,6 +8,6 @@ filelock>=3.3.0
 lxml>=6.1.2; python_version<'3.16'
 psutil>=4.0
 pytest>=8.1.0
-pytest-xdist>=1.34.0
+pytest-xdist>=3.2.0
 pytest-cov>=2.10.0
 setuptools>=77.0.3
