@@ -49,6 +49,10 @@ def strip_type(typ: Type) -> Type:
     orig_typ = typ
     typ = get_proper_type(typ)
     if isinstance(typ, CallableType):
+        if typ.name == "<lambda>":
+            # Keep the lambda marker: unlike a function name, it identifies
+            # the runtime type of the callable (a plain function).
+            return typ
         return typ.copy_modified(name=None)
     elif isinstance(typ, Overloaded):
         return Overloaded([cast(CallableType, strip_type(item)) for item in typ.items])

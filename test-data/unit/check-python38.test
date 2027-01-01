@@ -206,9 +206,9 @@ h(1)
 reveal_type(i())  # N: Revealed type is "Any"
 reveal_type(i(1))  # N: Revealed type is "Any"
 f(arg=0)  # E: Unexpected keyword argument "arg" for "f"
-g(arg=0)  # E: Unexpected keyword argument "arg"
+g(arg=0)  # E: Unexpected keyword argument "arg" for <lambda>
 h(arg=0)  # E: Unexpected keyword argument "arg" for "h"
-i(arg=0)  # E: Unexpected keyword argument "arg"
+i(arg=0)  # E: Unexpected keyword argument "arg" for <lambda>
 
 [case testWalrus]
 from typing import Final, NamedTuple, Optional, List
