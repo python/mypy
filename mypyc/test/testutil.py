@@ -153,6 +153,7 @@ def build_ir_for_single_file2(
         options.cache_dir = cache_dir
     else:
         options.incremental = False
+        options.cache_dir = os.devnull
 
     source = build.BuildSource("main", "__main__", program_text)
     # Construct input as a single source.
