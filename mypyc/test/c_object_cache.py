@@ -21,7 +21,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import IO, Any
 
-import filelock
 import pytest
 
 C_OBJECT_CACHE_DIR = pytest.StashKey[str]()
@@ -114,6 +113,10 @@ def get_cached_objects(
     marker = os.path.join(build_dir, ".complete")
     # If the build fails, remember the error so that the remaining tests fail quickly.
     failed_marker = os.path.join(cache_root, key + ".failed")
+    # Import here, since conftest.py imports this module, and filelock may not be available
+    # if only running mypy tests (e.g. when testing Pyodide wheels).
+    import filelock
+
     with filelock.FileLock(os.path.join(cache_root, key + ".lock"), timeout=300):
         if os.path.isfile(failed_marker):
             with open(failed_marker, encoding="utf-8") as f:
