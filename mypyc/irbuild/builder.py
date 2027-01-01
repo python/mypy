@@ -5,7 +5,7 @@ See the docstring of class IRBuilder for more information.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Any, Final, overload
 
@@ -69,9 +69,7 @@ from mypy.util import module_prefix, split_target
 from mypy.visitor import ExpressionVisitor, StatementVisitor
 from mypyc.common import (
     BITMAP_BITS,
-    EXT_SUFFIX,
     GENERATOR_ATTRIBUTE_PREFIX,
-    IS_FREE_THREADED,
     KEEP_ALIVE_SHORT_LIVED,
     KEEP_ALIVE_WHOLE_EXPRESSION,
     SELF_NAME,
@@ -121,7 +119,6 @@ from mypyc.ir.rtypes import (
     RVec,
     bitmap_rprimitive,
     bool_rprimitive,
-    bytes_rprimitive,
     c_pointer_rprimitive,
     c_pyssize_t_rprimitive,
     dict_rprimitive,
@@ -160,6 +157,7 @@ from mypyc.irbuild.util import bytes_from_str, get_func_def, is_constant
 from mypyc.irbuild.vec import vec_set_item
 from mypyc.options import CompilerOptions
 from mypyc.primitives.dict_ops import dict_get_item_op, dict_set_item_op
+from mypyc.primitives.exc_ops import no_err_occurred_op
 from mypyc.primitives.generic_ops import iter_op, next_op, py_setattr_op
 from mypyc.primitives.list_ops import (
     list_get_item_int64_op,
@@ -252,8 +250,14 @@ class IRBuilder:
         self.classes: list[ClassIR] = []
         self.final_names: list[tuple[str, RType]] = []
         self.type_var_names: list[str] = []
-        self.callable_class_names: set[str] = set()
+        # Names of generated classes (callable and environment classes), used to
+        # keep the names unique within the module
+        self.generated_class_names: set[str] = set()
         self.options = options
+        # Nodes passed to accept() so far, if strict_accept_checks is enabled (test only)
+        self.accepted_nodes: set[Statement | Expression] | None = (
+            set() if options.strict_accept_checks else None
+        )
 
         # Keep track of the number of lambdas instantiated so we avoid name conflicts.
         self.lambda_counter = 0
@@ -320,6 +324,27 @@ class IRBuilder:
 
     # High-level control
 
+    def unique_class_name(self, base_name: str) -> str:
+        """Return a unique name for a generated class, based on base_name.
+
+        We allow multiple definitions of a nested function with the same name,
+        since this is valid in if-else blocks. Example:
+
+            if True:
+                def foo():          ---->    foo_obj()
+                    return True
+            else:
+                def foo():          ---->    foo_obj_0()
+                    return False
+        """
+        name = base_name
+        count = 0
+        while name in self.generated_class_names:
+            name = f"{base_name}_{count}"
+            count += 1
+        self.generated_class_names.add(name)
+        return name
+
     def set_module(self, module_name: str, module_path: str) -> None:
         """Set the name and path of the current module.
 
@@ -330,18 +355,38 @@ class IRBuilder:
         self.builder.set_module(module_name, module_path)
 
     @overload
-    def accept(self, node: Expression, *, can_borrow: bool = False) -> Value: ...
+    def accept(
+        self, node: Expression, *, can_borrow: bool = False, allow_duplicate: bool = False
+    ) -> Value: ...
 
     @overload
-    def accept(self, node: Statement) -> None: ...
+    def accept(self, node: Statement, *, allow_duplicate: bool = False) -> None: ...
 
-    def accept(self, node: Statement | Expression, *, can_borrow: bool = False) -> Value | None:
+    def accept(
+        self,
+        node: Statement | Expression,
+        *,
+        can_borrow: bool = False,
+        allow_duplicate: bool = False,
+    ) -> Value | None:
         """Transform an expression or a statement.
 
         If can_borrow is true, prefer to generate a borrowed reference.
         Borrowed references are faster since they don't require reference count
         manipulation, but they are only safe to use in specific contexts.
+
+        If allow_duplicate is true, node may have been transformed before, since we
+        intentionally generate another copy of the code (only matters if
+        strict_accept_checks is enabled, see allow_duplicate_accepts()).
         """
+        if self.accepted_nodes is not None:
+            if allow_duplicate:
+                with self.allow_duplicate_accepts():
+                    if isinstance(node, Expression):
+                        return self.accept(node, can_borrow=can_borrow)
+                    self.accept(node)
+                    return None
+            self.check_not_accepted(node)
         with self.catch_errors(node.line):
             if isinstance(node, Expression):
                 self.expression_depth += 1
@@ -374,6 +419,31 @@ class IRBuilder:
                 except UnsupportedException:
                     pass
                 return None
+
+    @contextmanager
+    def allow_duplicate_accepts(self) -> Generator[None]:
+        """Allow transforming nodes that were transformed before (strict_accept_checks).
+
+        Use this when intentionally generating another copy of some code, such as a
+        second version of a function. Nodes transformed in the block are still checked
+        against each other, so that a node evaluated twice within the copy is caught.
+        """
+        old = self.accepted_nodes
+        if old is not None:
+            self.accepted_nodes = set()
+        try:
+            yield
+        finally:
+            self.accepted_nodes = old
+
+    def check_not_accepted(self, node: Statement | Expression) -> None:
+        """Assert that node hasn't been transformed before (strict_accept_checks only)."""
+        assert self.accepted_nodes is not None
+        assert node not in self.accepted_nodes, (
+            f"{type(node).__name__} accepted twice "
+            f"({self.module_path}, line {node.line}), so it may be evaluated twice"
+        )
+        self.accepted_nodes.add(node)
 
     def flush_keep_alives(self, line: int, *, scope: int = KEEP_ALIVE_SHORT_LIVED) -> None:
         self.builder.flush_keep_alives(line, scope=scope)
@@ -491,8 +561,10 @@ class IRBuilder:
     ) -> Value:
         return self.builder.primitive_op(desc, args, line, result_type)
 
-    def int_op(self, type: RType, lhs: Value, rhs: Value, op: int, line: int) -> Value:
-        return self.builder.int_op(type, lhs, rhs, op, line)
+    def int_op(
+        self, type: RType, lhs: Value, rhs: Value, op: int, line: int, *, no_overflow: bool = False
+    ) -> Value:
+        return self.builder.int_op(type, lhs, rhs, op, line, no_overflow=no_overflow)
 
     def compare_tuples(self, lhs: Value, rhs: Value, op: str, line: int) -> Value:
         return self.builder.compare_tuples(lhs, rhs, op, line)
@@ -589,7 +661,7 @@ class IRBuilder:
                 shared_lib_file = self.py_get_attr(shared_lib_obj, "__file__", line)
             else:
                 shared_lib_file = self.none_object(line)
-            ext_suffix = self.load_str(EXT_SUFFIX, line)
+            ext_suffix = self.load_str(self.options.target_python.ext_suffix, line)
             is_pkg = self.is_package_module(module)
             value = self.call_c(
                 native_import_op,
@@ -929,11 +1001,12 @@ class IRBuilder:
             self.add(Assign(target.register, rvalue_reg, line))
         elif isinstance(target, AssignmentTargetAttr):
             if isinstance(target.obj_type, RInstance):
-                setattr = target.obj_type.class_ir.get_method("__setattr__")
-                if setattr:
+                # Look at the method declarations, since the method bodies are added as
+                # they are compiled, and "__setattr__" may be compiled after this.
+                if target.obj_type.class_ir.has_method("__setattr__"):
                     key = self.load_str(target.attr, line)
                     boxed_reg = self.builder.box(rvalue_reg)
-                    call = MethodCall(target.obj, setattr.name, [key, boxed_reg], line)
+                    call = MethodCall(target.obj, "__setattr__", [key, boxed_reg], line)
                     self.add(call)
                 else:
                     rvalue_reg = self.coerce_rvalue(rvalue_reg, target.type, line)
@@ -993,7 +1066,7 @@ class IRBuilder:
             index: Value
             if is_list_rprimitive(rvalue.type):
                 index = Integer(i, c_pyssize_t_rprimitive)
-                if not IS_FREE_THREADED:
+                if not self.options.target_python.free_threaded:
                     item_value = self.primitive_op(list_get_item_unsafe_op, [rvalue, index], line)
                 else:
                     item_value = self.primitive_op(list_get_item_int64_op, [rvalue, index], line)
@@ -1018,6 +1091,7 @@ class IRBuilder:
         self.add(Branch(ritem, error_block, ok_block, Branch.IS_ERROR))
 
         self.activate_block(error_block)
+        self.call_c(no_err_occurred_op, [], line)
         self.add(
             RaiseStandardError(RaiseStandardError.VALUE_ERROR, "not enough values to unpack", line)
         )
@@ -1034,13 +1108,18 @@ class IRBuilder:
         # This may be the whole lvalue list if there is no starred value
         split_idx = target.star_idx if target.star_idx is not None else len(target.items)
 
-        # Assign values before the first starred value
-        for litem in target.items[:split_idx]:
+        # Get all the values before assigning anything, to match Python evaluation order
+        values = []
+
+        # Get values before the first starred value
+        for _ in range(split_idx):
             ritem = self.call_c(next_op, [iterator], line)
             error_block, ok_block = BasicBlock(), BasicBlock()
             self.add(Branch(ritem, error_block, ok_block, Branch.IS_ERROR))
 
             self.activate_block(error_block)
+            # PyIter_Next returns NULL also if the iterator raised an exception
+            self.call_c(no_err_occurred_op, [], line)
             self.add(
                 RaiseStandardError(
                     RaiseStandardError.VALUE_ERROR, "not enough values to unpack", line
@@ -1050,9 +1129,9 @@ class IRBuilder:
 
             self.activate_block(ok_block)
 
-            self.assign(litem, ritem, line)
+            values.append(ritem)
 
-        # Assign the starred value and all values after it
+        # Get the starred value and all values after it
         if target.star_idx is not None:
             post_star_vals = target.items[split_idx + 1 :]
             iter_list = self.primitive_op(to_list, [iterator], line)
@@ -1073,12 +1152,11 @@ class IRBuilder:
 
             self.activate_block(ok_block)
 
-            for litem in reversed(post_star_vals):
-                ritem = self.primitive_op(list_pop_last, [iter_list], line)
-                self.assign(litem, ritem, line)
-
-            # Assign the starred value
-            self.assign(target.items[target.star_idx], iter_list, line)
+            post_star_values = [
+                self.primitive_op(list_pop_last, [iter_list], line) for _ in post_star_vals
+            ]
+            values.append(iter_list)
+            values.extend(reversed(post_star_values))
 
         # There is no starred value, so check if there are extra values in rhs that
         # have not been assigned.
@@ -1096,6 +1174,10 @@ class IRBuilder:
             self.add(Unreachable())
 
             self.activate_block(ok_block)
+            self.call_c(no_err_occurred_op, [], line)
+
+        for litem, ritem in zip(target.items, values):
+            self.assign(litem, ritem, line)
 
     def push_loop_stack(self, continue_block: BasicBlock, break_block: BasicBlock) -> None:
         self.nonlocal_control.append(
@@ -1132,7 +1214,8 @@ class IRBuilder:
             if target_type.type.fullname == "builtins.str":
                 return str_rprimitive
             elif target_type.type.fullname == "builtins.bytes":
-                return bytes_rprimitive
+                # Items of bytes objects are ints
+                return int_rprimitive
             try:
                 return self.type_to_rtype(target_type.args[0])
             except IndexError:
@@ -1250,6 +1333,14 @@ class IRBuilder:
         """Is a type something other than just a class we've created?"""
         return typ.is_named_tuple or typ.is_newtype or typ.typeddict_type is not None
 
+    def is_decorated_class(self, typ: TypeInfo) -> bool:
+        """Might a class decorator have replaced the class with another object?
+
+        The name of the class then refers to the decorated object, not to the class.
+        """
+        ir = self.mapper.type_to_ir.get(typ)
+        return ir is not None and ir.is_decorated
+
     def get_final_ref(self, expr: MemberExpr) -> tuple[str, Var, bool] | None:
         """Check if `expr` is a final class, module or instance attribute.
 
@@ -1346,7 +1437,15 @@ class IRBuilder:
         return sym.node
 
     def emit_load_final(
-        self, final_var: Var, fullname: str, name: str, native: bool, typ: Type, line: int
+        self,
+        final_var: Var,
+        fullname: str,
+        name: str,
+        typ: Type,
+        line: int,
+        *,
+        is_native: bool,
+        is_local: bool,
     ) -> Value | None:
         """Emit code for loading value of a final name (if possible).
 
@@ -1354,13 +1453,17 @@ class IRBuilder:
             final_var: Var corresponding to the final name
             fullname: its qualified name
             name: shorter name to show in errors
-            native: whether the name was defined in a compiled module
             typ: its type
             line: line number where loading occurs
+            is_native: whether the name was defined in a compiled module
+            is_local: whether the name is a local variable
         """
         if final_var.final_value is not None:  # this is safe even for non-native names
             return self.load_literal_value(final_var.final_value, line)
-        elif native and module_prefix(self.graph, fullname):
+        elif is_native and not is_local and module_prefix(self.graph, fullname):
+            # A local final variable isn't stored in a static (its fullname is just the
+            # bare name, which could also be the name of a module), but a literal value
+            # was already handled above
             return self.load_final_static(fullname, self.mapper.type_to_rtype(typ), line, name)
         else:
             return None
@@ -1493,8 +1596,18 @@ class IRBuilder:
         self.fn_info = self.fn_infos[-1]
         return builder.args, runtime_args, builder.blocks, ret_type, fn_info
 
+    @property
+    def code_fn_info(self) -> FuncInfo:
+        """Return info about the function whose code is being generated.
+
+        This is fn_info, except in a comprehension scope, which is generated inline in the
+        enclosing function. Use this for state related to the generated code, such as the
+        generator class of a coroutine, and fn_info for name binding.
+        """
+        return next(info for info in reversed(self.fn_infos) if not info.is_comprehension_scope)
+
     @contextmanager
-    def enter_scope(self, fn_info: FuncInfo) -> Iterator[None]:
+    def enter_scope(self, fn_info: FuncInfo) -> Generator[None]:
         """Push a lightweight scope for comprehensions.
 
         Unlike enter(), this reuses the same LowLevelIRBuilder (same basic
@@ -1510,8 +1623,9 @@ class IRBuilder:
         self.runtime_args.append([])
         self.fn_info = fn_info
         self.fn_infos.append(self.fn_info)
-        self.ret_types.append(none_rprimitive)
-        self.nonlocal_control.append(BaseNonlocalControl())
+        # Yields (from await) and nonlocal control flow belong to the enclosing function.
+        self.ret_types.append(self.ret_types[-1])
+        self.nonlocal_control.append(self.nonlocal_control[-1])
         try:
             yield
         finally:
@@ -1525,7 +1639,7 @@ class IRBuilder:
             self.fn_info = self.fn_infos[-1]
 
     @contextmanager
-    def enter_borrow_scope(self, line: int) -> Iterator[None]:
+    def enter_borrow_scope(self, line: int) -> Generator[None]:
         """Enter new borrow scope from which borrows can't leak to outer expressions.
 
         This is a borrow region (see LowLevelIRBuilder.borrow_region) that also
@@ -1554,7 +1668,7 @@ class IRBuilder:
         fn_info: FuncInfo | str = "",
         self_type: RType | None = None,
         internal: bool = False,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Generate IR for a method.
 
         If the method takes arguments, you should immediately afterwards call
@@ -1755,6 +1869,7 @@ class IRBuilder:
             self.is_native_module_ref_expr(expr)
             and isinstance(expr.node, TypeInfo)
             and not self.is_synthetic_type(expr.node)
+            and not self.is_decorated_class(expr.node)
         ):
             assert expr.fullname
             return self.load_native_type_object(expr.fullname)

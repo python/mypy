@@ -32,6 +32,53 @@ PyObject *CPy_GetAttrRefSlow(PyObject *v, PyObject *owner, PyObject **field) {
     Py_END_CRITICAL_SECTION();
     return result;
 }
+
+// Cold slow path of CPyTagged_GetAttr, also used for undefined (CPY_INT_TAG) values.
+// Reload the field with acquire (rather than using an acquire fence after the relaxed
+// load, which TSan doesn't model), so that a long stored with release by
+// CPyTagged_SetAttrSlow is fully visible. Then secure a reference to the PyLong using
+// the CPy_GetAttrRef protocol.
+CPy_NOINLINE
+CPy_COLD
+CPyTagged CPyTagged_GetAttrSlow(PyObject *owner, CPyTagged *field) {
+    CPyTagged v = _Py_atomic_load_uintptr_acquire((uintptr_t *)field);
+    if (CPyTagged_IsPointerFree(v)) {
+        return v;
+    }
+    PyObject *p = (PyObject *)(v & ~CPY_INT_TAG);
+    if (_Py_TryIncrefFast(p)) {
+        return v;
+    }
+    if (_Py_TryIncRefShared(p)) {
+        if (v == _Py_atomic_load_uintptr((uintptr_t *)field)) {
+            return v;
+        }
+        Py_DECREF(p);
+    }
+    Py_BEGIN_CRITICAL_SECTION(owner);
+    v = _Py_atomic_load_uintptr_relaxed((uintptr_t *)field);
+    if (!CPyTagged_IsPointerFree(v)) {
+        _Py_NewRefWithLock((PyObject *)(v & ~CPY_INT_TAG));
+    }
+    Py_END_CRITICAL_SECTION();
+    return v;
+}
+
+// Cold slow path of CPyTagged_SetAttr, used when the new or the old value may be a
+// long. Like CPy_SetAttrRef: store the new value under the owner's critical section
+// and release the old value (if it's a long) after leaving it.
+CPy_NOINLINE
+CPy_COLD
+void CPyTagged_SetAttrSlow(PyObject *owner, CPyTagged *field, CPyTagged value) {
+    CPyTagged old;
+    Py_BEGIN_CRITICAL_SECTION(owner);
+    old = _Py_atomic_load_uintptr_relaxed((uintptr_t *)field);
+    _Py_atomic_store_uintptr_release((uintptr_t *)field, value);
+    Py_END_CRITICAL_SECTION();
+    if (!CPyTagged_IsPointerFree(old)) {
+        Py_DECREF((PyObject *)(old & ~CPY_INT_TAG));
+    }
+}
 #endif
 
 /////////////////////////////////////////
@@ -83,6 +130,7 @@ update_bases(PyObject *bases)
             /* If this is a first successful replacement, create new_bases list and
                copy previously encountered bases. */
             if (!(new_bases = PyList_New(i))) {
+                Py_DECREF(new_base);
                 goto error;
             }
             for (j = 0; j < i; j++) {
@@ -91,8 +139,8 @@ update_bases(PyObject *bases)
                 Py_INCREF(base);
             }
         }
-        j = PyList_GET_SIZE(new_bases);
-        if (PyList_SetSlice(new_bases, j, j, new_base) < 0) {
+        if (PyList_Extend(new_bases, new_base) < 0) {
+            Py_DECREF(new_base);
             goto error;
         }
         Py_DECREF(new_base);
@@ -137,102 +185,59 @@ init_subclass(PyTypeObject *type, PyObject *kwds)
     return 0;
 }
 
+// Slow path of CPyLong_AsSsize_tAndOverflow for multi-digit integers.
+Py_ssize_t
+CPyLong_AsSsize_tAndOverflow_(PyObject *vv, int *overflow)
+{
+    PyLongObject *v = (PyLongObject *)vv;
 #if CPY_3_12_FEATURES
-
-// Slow path of CPyLong_AsSsize_tAndOverflow (non-inlined)
-Py_ssize_t
-CPyLong_AsSsize_tAndOverflow_(PyObject *vv, int *overflow)
-{
-    PyLongObject *v = (PyLongObject *)vv;
-    size_t x, prev;
-    Py_ssize_t res;
-    Py_ssize_t i;
-    int sign;
-
-    *overflow = 0;
-
-    res = -1;
-    i = CPY_LONG_TAG(v);
-
-    sign = 1;
-    x = 0;
-    if (i & CPY_SIGN_NEGATIVE) {
-        sign = -1;
-    }
-    i >>= CPY_NON_SIZE_BITS;
-    while (--i >= 0) {
-        prev = x;
-        x = (x << PyLong_SHIFT) + CPY_LONG_DIGIT(v, i);
-        if ((x >> PyLong_SHIFT) != prev) {
-            *overflow = sign;
-            goto exit;
-        }
-    }
-    /* Haven't lost any bits, but casting to long requires extra
-     * care.
-     */
-    if (x <= (size_t)CPY_TAGGED_MAX) {
-        res = (Py_ssize_t)x * sign;
-    }
-    else if (sign < 0 && x == CPY_TAGGED_ABS_MIN) {
-        res = CPY_TAGGED_MIN;
-    }
-    else {
-        *overflow = sign;
-        /* res is already set to -1 */
-    }
-  exit:
-    return res;
-}
-
+    Py_ssize_t n = CPY_LONG_SIZE(v);
+    // The sign bits are 0 for positive and 2 for negative.
+    int sign = 1 - (int)(CPY_LONG_TAG(v) & CPY_SIGN_MASK);
 #else
-
-// Slow path of CPyLong_AsSsize_tAndOverflow (non-inlined, Python 3.11 and earlier)
-Py_ssize_t
-CPyLong_AsSsize_tAndOverflow_(PyObject *vv, int *overflow)
-{
-    /* This version by Tim Peters */
-    PyLongObject *v = (PyLongObject *)vv;
-    size_t x, prev;
-    Py_ssize_t res;
-    Py_ssize_t i;
-    int sign;
-
-    *overflow = 0;
-
-    res = -1;
-    i = Py_SIZE(v);
-
-    sign = 1;
-    x = 0;
-    if (i < 0) {
-        sign = -1;
-        i = -(i);
+    Py_ssize_t n = Py_SIZE(v);
+    int sign = n < 0 ? -1 : 1;
+    if (n < 0) {
+        n = -n;
     }
-    while (--i >= 0) {
-        prev = x;
-        x = (x << PyLong_SHIFT) + CPY_LONG_DIGIT(v, i);
-        if ((x >> PyLong_SHIFT) != prev) {
-            *overflow = sign;
-            goto exit;
+#endif
+    *overflow = 0;
+#if SIZEOF_VOID_P == 8 && PYLONG_BITS_IN_DIGIT == 30
+    // Two 30-bit digits always fit in a short tagged integer on 64-bit hosts.
+    if (n == 2) {
+        Py_ssize_t x = ((Py_ssize_t)CPY_LONG_DIGIT(v, 1) << 30) | CPY_LONG_DIGIT(v, 0);
+        return x * sign;
+    }
+    if (n == 3) {
+        digit hi = CPY_LONG_DIGIT(v, 2);
+        Py_ssize_t lo = ((Py_ssize_t)CPY_LONG_DIGIT(v, 1) << 30) | CPY_LONG_DIGIT(v, 0);
+        if (hi < 4) {
+            return (((Py_ssize_t)hi << 60) | lo) * sign;
+        }
+        if (hi == 4 && sign < 0 && lo == 0) {
+            return CPY_TAGGED_MIN;
         }
     }
-    /* Haven't lost any bits, but casting to long requires extra
-     * care.
-     */
-    if (x <= (size_t)CPY_TAGGED_MAX) {
-        res = (Py_ssize_t)x * sign;
-    }
-    else if (sign < 0 && x == CPY_TAGGED_ABS_MIN) {
-        res = CPY_TAGGED_MIN;
-    }
-    else {
+    if (n >= 3) {
         *overflow = sign;
-        /* res is already set to -1 */
+        return -1;
     }
-  exit:
-    return res;
-}
-
-
 #endif
+
+    size_t x = 0;
+    while (--n >= 0) {
+        size_t prev = x;
+        x = (x << PyLong_SHIFT) | CPY_LONG_DIGIT(v, n);
+        if ((x >> PyLong_SHIFT) != prev) {
+            *overflow = sign;
+            return -1;
+        }
+    }
+    if (x <= (size_t)CPY_TAGGED_MAX) {
+        return (Py_ssize_t)x * sign;
+    } else if (sign < 0 && x == CPY_TAGGED_ABS_MIN) {
+        return CPY_TAGGED_MIN;
+    }
+    *overflow = sign;
+    return -1;
+}

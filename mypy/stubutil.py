@@ -8,7 +8,7 @@ import sys
 import traceback
 from abc import abstractmethod
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Final, overload
 
@@ -137,7 +137,7 @@ def find_module_path_and_all_py3(
 @contextmanager
 def generate_guarded(
     mod: str, target: str, ignore_errors: bool = True, verbose: bool = False
-) -> Iterator[None]:
+) -> Generator[None]:
     """Ignore or report errors during stub generation.
 
     Optionally report success.

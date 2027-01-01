@@ -49,7 +49,7 @@ from typing_extensions import deprecated
 @deprecated("use f2 instead")
 def f() -> None: ...
 
-f  # E: function __main__.f is deprecated: use f2 instead  # type: ignore[deprecated]
+f  # E: function __main__.f is deprecated: use f2 instead
 f(1)  # E: function __main__.f is deprecated: use f2 instead \
       # E: Too many arguments for "f"
 f[1]  # E: function __main__.f is deprecated: use f2 instead \
@@ -867,6 +867,26 @@ def g(x: int) -> int: ...
 @overload
 def g(x: str) -> str: ...
 def g(x: Union[int, str]) -> Union[int, str]: ...
+[builtins fixtures/tuple.pyi]
+
+[case testDeprecatedStubOverloadWithTrailingDefinition]
+# flags: --enable-error-code=deprecated
+
+import m
+
+m.f(1)  # E: function m.f is deprecated: use f2 instead
+m.f("x")  # E: function m.f is deprecated: use f2 instead
+
+[file m.pyi]
+from typing import overload
+from typing_extensions import deprecated
+
+@overload
+def f(x: int) -> int: ...
+@overload
+def f(x: str) -> str: ...
+@deprecated("use f2 instead")
+def f(x: object) -> object: ...
 [builtins fixtures/tuple.pyi]
 
 [case testDeprecatedExclude]

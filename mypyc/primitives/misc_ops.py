@@ -41,6 +41,15 @@ load_address_op(name="builtins.bool", type=object_rprimitive, src="PyBool_Type")
 # Get the 'range' type object.
 load_address_op(name="builtins.range", type=object_rprimitive, src="PyRange_Type")
 
+# Get the 'complex' type object.
+load_address_op(name="builtins.complex", type=object_rprimitive, src="PyComplex_Type")
+
+# Get the 'slice' type object.
+load_address_op(name="builtins.slice", type=object_rprimitive, src="PySlice_Type")
+
+# Get the 'memoryview' type object.
+load_address_op(name="builtins.memoryview", type=object_rprimitive, src="PyMemoryView_Type")
+
 # Get the boxed Python 'None' object
 none_object_op = load_address_op(name="Py_None", type=object_rprimitive, src="_Py_NoneStruct")
 
@@ -119,6 +128,14 @@ check_stop_op = custom_op(
     arg_types=[],
     return_type=object_rprimitive,
     c_function_name="CPy_FetchStopIterationValue",
+    error_kind=ERR_MAGIC,
+)
+
+# Resolve __mro_entries__ in base class expressions before selecting the metaclass.
+py_resolve_bases_op = custom_op(
+    arg_types=[object_rprimitive],
+    return_type=object_rprimitive,
+    c_function_name="CPyType_ResolveBases",
     error_kind=ERR_MAGIC,
 )
 
@@ -264,6 +281,51 @@ isinstance_bool = function_op(
     error_kind=ERR_NEVER,
 )
 
+# isinstance(obj, complex)
+isinstance_complex = custom_primitive_op(
+    name="builtins.isinstance",
+    arg_types=[object_rprimitive],
+    return_type=bit_rprimitive,
+    c_function_name="PyComplex_Check",
+    error_kind=ERR_NEVER,
+)
+
+# isinstance(obj, type)
+isinstance_type = custom_primitive_op(
+    name="builtins.isinstance",
+    arg_types=[object_rprimitive],
+    return_type=bit_rprimitive,
+    c_function_name="PyType_Check",
+    error_kind=ERR_NEVER,
+)
+
+# isinstance(obj, range)
+isinstance_range = custom_primitive_op(
+    name="builtins.isinstance",
+    arg_types=[object_rprimitive],
+    return_type=bit_rprimitive,
+    c_function_name="PyRange_Check",
+    error_kind=ERR_NEVER,
+)
+
+# isinstance(obj, slice)
+isinstance_slice = custom_primitive_op(
+    name="builtins.isinstance",
+    arg_types=[object_rprimitive],
+    return_type=bit_rprimitive,
+    c_function_name="PySlice_Check",
+    error_kind=ERR_NEVER,
+)
+
+# isinstance(obj, memoryview)
+isinstance_memoryview = custom_primitive_op(
+    name="builtins.isinstance",
+    arg_types=[object_rprimitive],
+    return_type=bit_rprimitive,
+    c_function_name="PyMemoryView_Check",
+    error_kind=ERR_NEVER,
+)
+
 # slice(start, stop, step)
 new_slice_op = function_op(
     name="builtins.slice",
@@ -278,6 +340,17 @@ type_op = function_op(
     name="builtins.type",
     arg_types=[object_rprimitive],
     c_function_name="CPy_TYPE",
+    return_type=object_rprimitive,
+    error_kind=ERR_NEVER,
+)
+
+# type(x) for an int, without boxing x first. This is used by translate_type() in
+# irbuild/specialize.py, which checks for the exact type. As a function op it would
+# also match a union such as 'bool | int' and unbox it, so that type(True) would give int.
+type_of_int_op = custom_primitive_op(
+    name="builtins.type",
+    arg_types=[int_rprimitive],
+    c_function_name="CPyTagged_Type",
     return_type=object_rprimitive,
     error_kind=ERR_NEVER,
 )

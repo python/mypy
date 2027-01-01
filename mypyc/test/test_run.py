@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import glob
 import os.path
 import re
@@ -11,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Any
 
 import pytest
@@ -22,7 +23,7 @@ from mypy.options import Options
 from mypy.test.config import mypyc_output_dir, test_temp_dir
 from mypy.test.data import DataDrivenTestCase
 from mypy.test.helpers import assert_module_equivalence, perform_file_operations
-from mypyc.build import construct_groups
+from mypyc.build import construct_groups, import_distutils
 from mypyc.codegen import emitmodule
 from mypyc.codegen.emitmodule import collect_source_dependencies
 from mypyc.errors import Errors
@@ -49,7 +50,11 @@ files = [
     "run-i64.test",
     "run-i32.test",
     "run-i16.test",
+    "run-i8.test",
     "run-u8.test",
+    "run-u64.test",
+    "run-u32.test",
+    "run-u16.test",
     "run-floats.test",
     "run-math.test",
     "run-bools.test",
@@ -66,6 +71,7 @@ files = [
     "run-classes.test",
     "run-traits.test",
     "run-generators.test",
+    "run-generator-exprs.test",
     "run-generics.test",
     "run-multimodule.test",
     "run-bench.test",
@@ -111,6 +117,26 @@ setup(name='test_run_output',
 WORKDIR = "build"
 
 
+@functools.cache
+def cache_msvc_environment() -> None:
+    """Make setuptools look up the MSVC environment only once per process.
+
+    Otherwise setuptools runs vcvarsall.bat for each build, which takes several
+    seconds, often much longer than compiling the C code of a test case.
+    """
+    ccompiler, _ = import_distutils()
+    compiler = ccompiler.new_compiler(compiler="msvc")
+    # Find the module via the compiler, since its name depends on the setuptools version,
+    # and it can be imported under multiple names (only one of which is used in builds).
+    module: Any = sys.modules[type(compiler).__module__]
+    # This is a private function, so a setuptools update may break this. Fail instead of
+    # silently making tests slow again (setuptools is pinned in test-requirements.txt).
+    assert hasattr(
+        module, "_get_vc_env"
+    ), "setuptools internals have changed; update cache_msvc_environment()"
+    module._get_vc_env = functools.cache(module._get_vc_env)
+
+
 def run_setup(script_name: str, script_args: list[str]) -> bool:
     """Run a setup script in a somewhat controlled environment.
 
@@ -124,6 +150,9 @@ def run_setup(script_name: str, script_args: list[str]) -> bool:
 
     Returns whether the setup succeeded.
     """
+    if sys.platform == "win32":
+        cache_msvc_environment()
+
     save_argv = sys.argv.copy()
     g = {"__file__": script_name}
     try:
@@ -147,7 +176,7 @@ def run_setup(script_name: str, script_args: list[str]) -> bool:
 
 
 @contextlib.contextmanager
-def chdir_manager(target: str) -> Iterator[None]:
+def chdir_manager(target: str) -> Generator[None]:
     dir = os.getcwd()
     os.chdir(target)
     try:
@@ -293,6 +322,7 @@ class TestRun(MypycDataSuite):
                 depends_on_librt_internal=librt_internal,
                 experimental_features=experimental_features,
                 strict_traceback_checks=True,
+                strict_accept_checks=True,
             )
             result = emitmodule.parse_and_typecheck(
                 sources=sources,
@@ -439,7 +469,9 @@ class TestRun(MypycDataSuite):
                 outlines = [
                     fix_native_line_number(line, testcase.file, testcase.line) for line in outlines
                 ]
-            assert_test_output(testcase, outlines, msg, expected)
+            assert_test_output(
+                testcase, outlines, msg, expected, incremental_step=incremental_step
+            )
 
         if incremental_step > 1 and options.incremental:
             suffix = "" if incremental_step == 2 else str(incremental_step - 1)

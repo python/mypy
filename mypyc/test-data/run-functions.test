@@ -1112,6 +1112,9 @@ def kwonly3(a: int, b: int = 0, *, y: int, x: int = 1) -> Tuple[int, int, int, i
 def kwonly4(*, x: int, y: int) -> Tuple[int, int]:
     return x, y
 
+def kwonly5(x: int, *, y: int = 0) -> Tuple[int, int]:
+    return x, y
+
 def varargs1(*args: int) -> Tuple[int, ...]:
     return args
 
@@ -1143,7 +1146,7 @@ class B(A):
 # test both native calls and calls via the C API.
 
 from native import (
-    kwonly1, kwonly2, kwonly3, kwonly4,
+    kwonly1, kwonly2, kwonly3, kwonly4, kwonly5,
     varargs1, varargs2, varargs3, varargs4,
     A, B
 )
@@ -1169,6 +1172,9 @@ assert kwonly3(a=10, b=30, x=40, y=20) == (10, 30, 40, 20)
 
 assert kwonly4(x=1, y=2) == (1, 2)
 assert kwonly4(y=2, x=1) == (1, 2)
+
+assert kwonly5(10) == (10, 0)
+assert kwonly5(10, y=20) == (10, 20)
 
 # varargs tests
 assert varargs1() == ()
@@ -1398,6 +1404,51 @@ from native import f
 print(f(1))
 [out]
 2
+
+[case testReassignedNestedFunction]
+from typing import Callable, Generator
+
+def outer(flag: bool) -> list[int]:
+    out: list[int] = []
+    f: Callable[[int], None] = lambda n: out.append(-1)
+
+    def swap() -> None:
+        nonlocal f
+        f = lambda n: out.append(100 + n)
+
+    if flag:
+        def f(n: int) -> None:
+            def k(m: int) -> int:
+                return k(m - 1) if m else 0
+
+            out.append(n + k(2))
+            if n == 0:
+                swap()
+                f(1)   # should call the lambda installed by swap()
+    f(0)
+    return out
+
+def test_reassigned_nested_function() -> None:
+    assert outer(False) == [-1]
+    assert outer(True) == [0, 101]
+
+def conditional_outer(flag: bool) -> int:
+    x = 1
+    if flag:
+        def inner() -> int:
+            def g() -> int:
+                return x + 10
+            return g()
+    else:
+        def inner() -> int:
+            def g() -> int:
+                return x + 20
+            return g()
+    return inner()
+
+def test_conditional_nested_functions_with_nested_functions() -> None:
+    assert conditional_outer(True) == 11
+    assert conditional_outer(False) == 21
 
 [case testStarArgFastPaths]
 from typing import Any, Mapping

@@ -13,8 +13,6 @@ from mypyc.codegen.emit import (
     c_array_initializer,
 )
 from mypyc.common import (
-    HAVE_IMMORTAL,
-    IS_FREE_THREADED,
     NATIVE_PREFIX,
     REG_PREFIX,
     RUNNING_FIELD,
@@ -81,11 +79,15 @@ from mypyc.ir.pprint import generate_names_for_ir
 from mypyc.ir.rtypes import (
     RArray,
     RInstance,
+    RPrimitive,
     RStruct,
     RTuple,
     RType,
     RVec,
     is_bool_or_bit_rprimitive,
+    is_fixed_width_rtype,
+    is_int8_rprimitive,
+    is_int16_rprimitive,
     is_int32_rprimitive,
     is_int64_rprimitive,
     is_int_rprimitive,
@@ -99,6 +101,10 @@ VEC_ITEMS_C_TYPE: Final = {
     "VecI64": "int64_t *",
     "VecI32": "int32_t *",
     "VecI16": "int16_t *",
+    "VecI8": "int8_t *",
+    "VecU64": "uint64_t *",
+    "VecU32": "uint32_t *",
+    "VecU16": "uint16_t *",
     "VecU8": "uint8_t *",
     "VecFloat": "double *",
     "VecBool": "char *",
@@ -462,11 +468,24 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         safe by borrow_generator_attrs. The default (GIL) build always takes the plain-load
         path and increfs separately.
 
+        Non-Final 'int' attributes use CPyTagged_GetAttr on free-threaded builds, which
+        also returns a new reference (or CPY_INT_TAG if undefined). Final 'int'
+        attributes keep the plain load + incref, like CPy_GetAttrRefFinal.
+
         Thread-confined attributes also use plain loads; see
         ClassIR.attrs_are_thread_confined.
         """
+        if (
+            self.emitter.target_python.free_threaded
+            and is_int_rprimitive(attr_rtype)
+            and not op.is_borrowed
+            and not cl.attrs_are_thread_confined()
+            and not cl.is_final_attr(op.attr)
+        ):
+            self.emitter.emit_line(f"{dest} = CPyTagged_GetAttr((PyObject *){obj}, &{attr_expr});")
+            return True
         use_get_attr_ref = (
-            IS_FREE_THREADED
+            self.emitter.target_python.free_threaded
             and is_simple_refcounted_pointer(attr_rtype)
             and not op.is_borrowed
             and not cl.attrs_are_thread_confined()
@@ -515,15 +534,30 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         else:
             # Otherwise, use direct or offset struct access.
             attr_expr = self.get_attr_expr(obj, op, decl_cl)
-            use_get_attr_ref = self.emit_load_attr_take_ref(
-                dest, obj, op, cl, attr_rtype, attr_expr
-            )
+            tuple_undefined = None
+            if (
+                self.emitter.target_python.free_threaded
+                and isinstance(attr_rtype, RTuple)
+                and not cl.is_final_attr(op.attr)
+                and not cl.attrs_are_thread_confined()
+            ):
+                tuple_undefined = self.emitter.emit_tuple_attr_load_locked(
+                    dest, attr_expr, obj, attr_rtype, cl, op.attr, borrow=op.is_borrowed
+                )
+                use_get_attr_ref = True
+            else:
+                use_get_attr_ref = self.emit_load_attr_take_ref(
+                    dest, obj, op, cl, attr_rtype, attr_expr
+                )
             always_defined = cl.is_always_defined(op.attr)
             merged_branch = None
             if not always_defined:
-                self.emitter.emit_undefined_attr_check(
-                    attr_rtype, dest, "==", obj, op.attr, cl, unlikely=True
-                )
+                if tuple_undefined is not None:
+                    self.emitter.emit_line(f"if (unlikely({tuple_undefined})) {{")
+                else:
+                    self.emitter.emit_undefined_attr_check(
+                        attr_rtype, dest, "==", obj, op.attr, cl, unlikely=True
+                    )
                 branch = self.next_branch()
                 if branch is not None:
                     if (
@@ -569,12 +603,23 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         attr_rtype, decl_cl = cl.attr_details(op.attr)
 
         attr_expr = self.get_attr_expr(obj, op, decl_cl)
+        if (
+            self.emitter.target_python.free_threaded
+            and isinstance(attr_rtype, RTuple)
+            and not cl.is_final_attr(op.attr)
+            and not cl.attrs_are_thread_confined()
+        ):
+            self.emitter.emit_tuple_attr_load_locked(
+                dest, attr_expr, obj, attr_rtype, cl, op.attr, borrow=op.is_borrowed
+            )
+            return
         # On free-threaded builds this takes a new reference atomically (see
-        # emit_load_attr_take_ref). CPy_GetAttrRef returns NULL when the field is
-        # undefined, which is precisely the error value here, so the "NULL without
-        # AttributeError" behavior is preserved (this op has error_kind ERR_NEVER).
-        # is_simple_refcounted_pointer excludes tuples/vecs, so error_value_check's
-        # special cases only matter on the plain-load path (where no ref was taken).
+        # emit_load_attr_take_ref). CPy_GetAttrRef returns NULL and CPyTagged_GetAttr
+        # returns CPY_INT_TAG when the field is undefined, which is precisely the error
+        # value here, so the "error value without AttributeError" behavior is preserved
+        # (this op has error_kind ERR_NEVER). The take-ref paths exclude tuples/vecs, so
+        # error_value_check's special cases only matter on the plain-load path (where no
+        # ref was taken).
         if not self.emit_load_attr_take_ref(dest, obj, op, cl, attr_rtype, attr_expr):
             # Only emit inc_ref if not NULL
             if attr_rtype.is_refcounted and not op.is_borrowed:
@@ -621,7 +666,7 @@ class FunctionEmitterVisitor(OpVisitor[None]):
                     rtype.setter_index(op.attr),
                     src,
                     rtype.struct_name(self.names),
-                    self.ctype(rtype.attr_type(op.attr)),
+                    self.ctype(op.propset.sig.args[1].type),
                     c_ret_type,
                     op.attr,
                 )
@@ -629,7 +674,7 @@ class FunctionEmitterVisitor(OpVisitor[None]):
             self.emit_line(f"{dest} = 1;")
             self.emitter.emit_error_check(tmp, ret_type, f"{dest} = 0;")
         elif (
-            IS_FREE_THREADED
+            self.emitter.target_python.free_threaded
             and is_simple_refcounted_pointer(attr_rtype)
             and not cl.attrs_are_thread_confined()
         ):
@@ -642,6 +687,32 @@ class FunctionEmitterVisitor(OpVisitor[None]):
                 self.emitter.emit_line(
                     f"CPy_SetAttrRef((PyObject *){obj}, (PyObject **)&{attr_expr}, {src});"
                 )
+            if op.error_kind == ERR_FALSE:
+                self.emitter.emit_line(f"{dest} = 1;")
+        elif (
+            self.emitter.target_python.free_threaded
+            and is_int_rprimitive(attr_rtype)
+            and not cl.attrs_are_thread_confined()
+        ):
+            # These also steal src, and reclaim the old value if it's a long.
+            attr_expr = self.get_attr_expr(obj, op, decl_cl)
+            if op.is_init:
+                self.emitter.emit_line(f"CPyTagged_InitAttr(&{attr_expr}, {src});")
+            else:
+                self.emitter.emit_line(
+                    f"CPyTagged_SetAttr((PyObject *){obj}, &{attr_expr}, {src});"
+                )
+            if op.error_kind == ERR_FALSE:
+                self.emitter.emit_line(f"{dest} = 1;")
+        elif (
+            self.emitter.target_python.free_threaded
+            and isinstance(attr_rtype, RTuple)
+            and not cl.attrs_are_thread_confined()
+        ):
+            attr_expr = self.get_attr_expr(obj, op, decl_cl)
+            self.emitter.emit_tuple_attr_store_locked(
+                src, attr_expr, obj, attr_rtype, cl, op.attr, is_init=op.is_init
+            )
             if op.error_kind == ERR_FALSE:
                 self.emitter.emit_line(f"{dest} = 1;")
         else:
@@ -763,12 +834,12 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         if (
             isinstance(op.src, Box)
             and (is_none_rprimitive(op.src.src.type) or is_bool_or_bit_rprimitive(op.src.src.type))
-            and HAVE_IMMORTAL
+            and self.emitter.target_python.have_immortal
         ):
             # On Python 3.12+, None/True/False are immortal, and we can skip inc ref
             return
 
-        if isinstance(op.src, LoadLiteral) and HAVE_IMMORTAL:
+        if isinstance(op.src, LoadLiteral) and self.emitter.target_python.have_immortal:
             value = op.src.value
             # We can skip inc ref for immortal literals on Python 3.12+
             if type(value) is int and -5 <= value <= 256:
@@ -860,7 +931,7 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         dest = self.reg(op)
         value = self.reg(op.src)
         if op.signed:
-            src_cast = self.emit_signed_int_cast(op.src.type)
+            src_cast = self.signed_cast_if_tagged(op.src.type)
         else:
             src_cast = self.emit_unsigned_int_cast(op.src.type)
         self.emit_line(f"{dest} = {src_cast}{value};")
@@ -870,14 +941,96 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         self.emit_line(f"{dest} = {op.identifier};", ann=op.ann)
 
     def visit_int_op(self, op: IntOp) -> None:
+        if op.op in (IntOp.LEFT_SHIFT, IntOp.RIGHT_SHIFT) and is_fixed_width_rtype(op.type):
+            self.emit_native_int_shift(op)
+            return
         dest = self.reg(op)
         lhs = self.reg(op.lhs)
         rhs = self.reg(op.rhs)
+        op_str = op.op_str[op.op]
         if op.op == IntOp.RIGHT_SHIFT:
             # Signed right shift
-            lhs = self.emit_signed_int_cast(op.lhs.type) + lhs
-            rhs = self.emit_signed_int_cast(op.rhs.type) + rhs
-        self.emit_line(f"{dest} = {lhs} {op.op_str[op.op]} {rhs};")
+            lhs = self.signed_cast_if_tagged(op.lhs.type) + lhs
+            rhs = self.signed_cast_if_tagged(op.rhs.type) + rhs
+        elif op.op in (IntOp.ADD, IntOp.SUB, IntOp.MUL) and not op.no_overflow:
+            unsigned_type = wrapping_int_op_unsigned_ctype(op)
+            if unsigned_type is not None:
+                # Signed overflow is undefined behavior in C (types narrower than int are
+                # promoted to signed int), so calculate using an unsigned type, which
+                # wraps around, and convert the result back.
+                lhs = f"({unsigned_type}){lhs}"
+                rhs = f"({unsigned_type}){rhs}"
+                result_type = self.ctype(op.type)
+                self.emit_line(f"{dest} = ({result_type})({lhs} {op_str} {rhs});")
+                return
+            if is_fixed_width_rtype(op.type):
+                # The operation uses an unsigned type at least as wide as int (u32 or u64)
+                # and wraps around, unless a constant operand has a wider signed C type
+                # (e.g. 4000000000LL is a long long, so a u32 multiplication by it
+                # could overflow long long). Convert constants to the result type.
+                lhs = self.cast_if_constant(op.lhs, op.type, lhs)
+                rhs = self.cast_if_constant(op.rhs, op.type, rhs)
+        self.emit_line(f"{dest} = {lhs} {op_str} {rhs};")
+
+    def emit_native_int_shift(self, op: IntOp) -> None:
+        """Emit a left or right shift with a fixed-width native int result type.
+
+        The left operand is usually of the same type, but it can also be a tagged int,
+        when untagging an int (a right shift by 1).
+
+        Unlike in C, a left shift wraps around on overflow, and a shift count that is
+        negative or at least the bit width of the type is defined (like NumPy): the
+        count is treated as unsigned, and the result is 0, or -1 for a right shift of
+        a negative value.
+        """
+        rtype = op.type
+        assert is_fixed_width_rtype(rtype)
+        dest = self.reg(op)
+        lhs = self.reg(op.lhs)
+        rhs = self.reg(op.rhs)
+        bits = 8 * rtype.size
+        is_signed_right_shift = op.op == IntOp.RIGHT_SHIFT and rtype.is_signed
+
+        if op.op == IntOp.RIGHT_SHIFT:
+            # A tagged operand (when untagging an int) is unsigned in C, but the shift must
+            # be signed to preserve the sign. Native int operands already have the right
+            # signedness, so they are used as is.
+            lhs = self.signed_cast_if_tagged(op.lhs.type) + lhs
+        if op.op == IntOp.RIGHT_SHIFT or left_shift_unsigned_ctype(rtype) is None:
+            # The type of a shift is the (promoted) type of the left operand. A constant
+            # left operand such as 3 has type int in C, which can be narrower than the
+            # result type (e.g. 3 << 40 as u64), so convert it to the result type.
+            lhs = self.cast_if_constant(op.lhs, rtype, lhs)
+
+        def shift(count: str) -> str:
+            if op.op == IntOp.RIGHT_SHIFT:
+                return f"{lhs} >> {count}"
+            unsigned_type = left_shift_unsigned_ctype(rtype)
+            if unsigned_type is None:
+                return f"{lhs} << {count}"
+            # Left shift of a negative value, or one that overflows a signed type, is
+            # undefined behavior in C, so shift using an unsigned type, which wraps
+            # around, and convert the result back.
+            return f"({self.ctype(rtype)})(({unsigned_type}){lhs} << {count})"
+
+        if isinstance(op.rhs, Integer):
+            if 0 <= op.rhs.value < bits:
+                self.emit_line(f"{dest} = {shift(rhs)};")
+            elif is_signed_right_shift:
+                self.emit_line(f"{dest} = {lhs} >> {bits - 1};")
+            else:
+                self.emit_line(f"{dest} = 0;")
+            return
+        # A shift count outside [0, bits) is undefined behavior in C. Compare the count
+        # as unsigned, so that a negative count is also out of range. Compilers generate
+        # branchless code for this (e.g. lsl, cmp, csel on arm64).
+        assert isinstance(op.rhs.type, RPrimitive)
+        count = f"({unsigned_ctype_of_size(op.rhs.type.size)}){rhs}"
+        if is_signed_right_shift:
+            # Shifting by bits - 1 gives 0, or -1 if the value is negative
+            self.emit_line(f"{dest} = {lhs} >> ({count} < {bits} ? {rhs} : {bits - 1});")
+        else:
+            self.emit_line(f"{dest} = {count} < {bits} ? {shift(rhs)} : 0;")
 
     def visit_comparison_op(self, op: ComparisonOp) -> None:
         dest = self.reg(op)
@@ -887,18 +1040,18 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         rhs_cast = ""
         if op.op in (ComparisonOp.SLT, ComparisonOp.SGT, ComparisonOp.SLE, ComparisonOp.SGE):
             # Always signed comparison op
-            lhs_cast = self.emit_signed_int_cast(op.lhs.type)
-            rhs_cast = self.emit_signed_int_cast(op.rhs.type)
+            lhs_cast = self.signed_cast_if_tagged(op.lhs.type)
+            rhs_cast = self.signed_cast_if_tagged(op.rhs.type)
         elif op.op in (ComparisonOp.ULT, ComparisonOp.UGT, ComparisonOp.ULE, ComparisonOp.UGE):
             # Always unsigned comparison op
             lhs_cast = self.emit_unsigned_int_cast(op.lhs.type)
             rhs_cast = self.emit_unsigned_int_cast(op.rhs.type)
         elif isinstance(op.lhs, Integer) and op.lhs.value < 0:
             # Force signed ==/!= with negative operand
-            rhs_cast = self.emit_signed_int_cast(op.rhs.type)
+            rhs_cast = self.signed_cast_if_tagged(op.rhs.type)
         elif isinstance(op.rhs, Integer) and op.rhs.value < 0:
             # Force signed ==/!= with negative operand
-            lhs_cast = self.emit_signed_int_cast(op.lhs.type)
+            lhs_cast = self.signed_cast_if_tagged(op.lhs.type)
         self.emit_line(f"{dest} = {lhs_cast}{lhs} {op.op_str[op.op]} {rhs_cast}{rhs};")
 
     def visit_float_op(self, op: FloatOp) -> None:
@@ -999,6 +1152,12 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         elif isinstance(op.src, LoadStatic):
             prefix = PREFIX_MAP[op.src.namespace]
             src = self.emitter.static_name(op.src.identifier, op.src.module_name, prefix)
+        elif isinstance(op.src, FuncDecl):
+            # Omit '&': a local wrapper's name evaluates to its function pointer,
+            # while a wrapper in another group is already a pointer in the exports table.
+            wrapper = self.emitter.wrapper_function_call(op.src)
+            self.emit_line(f"{dest} = ({typ._ctype}){wrapper};")
+            return
         else:
             src = op.src
         self.emit_line(f"{dest} = ({typ._ctype})&{src};")
@@ -1099,19 +1258,77 @@ class FunctionEmitterVisitor(OpVisitor[None]):
         if DEBUG_ERRORS:
             self.emit_line('assert(PyErr_Occurred() != NULL && "failure w/o err!");')
 
-    def emit_signed_int_cast(self, type: RType) -> str:
+    def cast_if_constant(self, value: Value, rtype: RType, expr: str) -> str:
+        """Convert a constant operand expression to the C type of rtype.
+
+        A C integer literal has type int, long long or unsigned long long, depending on
+        its value, which can be different from the type of the native int operation.
+        """
+        if isinstance(value, Integer):
+            return f"({self.ctype(rtype)}){expr}"
+        return expr
+
+    def signed_cast_if_tagged(self, type: RType) -> str:
+        """Return a C cast prefix that makes a tagged int operand signed.
+
+        CPyTagged is unsigned in C. Return "" for all other types, including
+        unsigned native ints, which must keep their signedness.
+        """
         if is_tagged(type):
             return "(Py_ssize_t)"
         else:
             return ""
 
     def emit_unsigned_int_cast(self, type: RType) -> str:
-        if is_int32_rprimitive(type):
+        if is_int8_rprimitive(type):
+            return "(uint8_t)"
+        elif is_int16_rprimitive(type):
+            return "(uint16_t)"
+        elif is_int32_rprimitive(type):
             return "(uint32_t)"
         elif is_int64_rprimitive(type):
             return "(uint64_t)"
         else:
             return ""
+
+
+def left_shift_unsigned_ctype(rtype: RPrimitive) -> str | None:
+    """Return the unsigned C type to use so that a native int left shift wraps around.
+
+    Signed types need this, since a left shift of a negative value, or one that overflows,
+    is undefined behavior in C. Return None if the shift already uses an unsigned C type
+    at least as wide as int (u32 and u64).
+
+    C promotes narrower unsigned types (u8 and u16) to (signed) int. A valid count (less
+    than the bit width) can't overflow int (at most 0xFFFF << 15), but use an unsigned
+    type anyway, so that the shift stays defined even without the range check on the
+    count. This generates the same machine code. Only the left operand needs a cast,
+    since it alone determines the type of a shift.
+    """
+    if not rtype.is_signed and rtype.size >= 4:
+        return None
+    return unsigned_ctype_of_size(max(rtype.size, 4))
+
+
+def unsigned_ctype_of_size(size: int) -> str:
+    return f"uint{8 * size}_t"
+
+
+def wrapping_int_op_unsigned_ctype(op: IntOp) -> str | None:
+    """Return the unsigned C type to use so that an IntOp wraps around on overflow.
+
+    This is used for addition, subtraction and multiplication (see emit_native_int_shift
+    for shifts). Return None if the C operation already wraps around, since it's performed
+    using an unsigned type. Operands narrower than int are promoted to (signed) int in C,
+    so they also need a cast.
+    """
+    operand_types = [op.lhs.type, op.rhs.type]
+    types = [op.type] + operand_types
+    if not all(isinstance(t, RPrimitive) and t.is_unboxed for t in types):
+        return None
+    if all(isinstance(t, RPrimitive) and not t.is_signed and t.size >= 4 for t in operand_types):
+        return None
+    return unsigned_ctype_of_size(max(4, *(t.size for t in types if isinstance(t, RPrimitive))))
 
 
 _translation_table: Final[dict[int, str]] = {}

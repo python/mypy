@@ -8,6 +8,7 @@ from mypyc.ir.rtypes import (
     RUnion,
     bit_rprimitive,
     bool_rprimitive,
+    bytearray_rprimitive,
     bytes_rprimitive,
     c_int_rprimitive,
     c_pyssize_t_rprimitive,
@@ -37,6 +38,16 @@ function_op(
     arg_types=[RUnion([list_rprimitive, dict_rprimitive, str_rprimitive])],
     return_type=bytes_rprimitive,
     c_function_name="PyBytes_FromObject",
+    error_kind=ERR_MAGIC,
+)
+
+# bytes(x: bytes | bytearray)
+function_op(
+    name="builtins.bytes",
+    arg_types=[RUnion([bytes_rprimitive, bytearray_rprimitive])],
+    return_type=bytes_rprimitive,
+    c_function_name="CPyBytes_FromBytesLike",
+    dependencies=[BYTES_EXTRA_OPS],
     error_kind=ERR_MAGIC,
 )
 
@@ -80,9 +91,8 @@ binary_op(
     name="*",
     arg_types=[int_rprimitive, bytes_rprimitive],
     return_type=bytes_rprimitive,
-    c_function_name="CPyBytes_Multiply",
+    c_function_name="CPyBytes_RMultiply",
     error_kind=ERR_MAGIC,
-    ordering=[1, 0],
 )
 
 # bytes[begin:end]
@@ -94,13 +104,36 @@ bytes_slice_op = custom_op(
 )
 
 # bytes[index]
-# bytearray[index]
 method_op(
     name="__getitem__",
     arg_types=[bytes_rprimitive, int_rprimitive],
     return_type=int_rprimitive,
     c_function_name="CPyBytes_GetItem",
     error_kind=ERR_MAGIC,
+)
+
+# int in bytes
+binary_op(
+    name="in",
+    arg_types=[int_rprimitive, bytes_rprimitive],
+    return_type=c_int_rprimitive,
+    c_function_name="CPyBytes_ContainsInt",
+    error_kind=ERR_NEG_INT,
+    truncated_type=bool_rprimitive,
+    ordering=[1, 0],
+    dependencies=[BYTES_EXTRA_OPS],
+)
+
+# bytes in bytes
+binary_op(
+    name="in",
+    arg_types=[bytes_rprimitive, bytes_rprimitive],
+    return_type=c_int_rprimitive,
+    c_function_name="CPyBytes_Contains",
+    error_kind=ERR_NEG_INT,
+    truncated_type=bool_rprimitive,
+    ordering=[1, 0],
+    dependencies=[BYTES_EXTRA_OPS],
 )
 
 # bytes.join(obj)

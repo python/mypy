@@ -57,7 +57,7 @@ CPyArg_ParseStackAndKeywords(PyObject *const *args, Py_ssize_t nargs, PyObject *
     return retval;
 }
 
-/* Parse args for a function that takes no args */
+/* Parse args for a function that takes no positional args */
 int
 CPyArg_ParseStackAndKeywordsNoArgs(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                    CPyArg_Parser *parser, ...)
@@ -76,7 +76,7 @@ CPyArg_ParseStackAndKeywordsNoArgs(PyObject *const *args, Py_ssize_t nargs, PyOb
     return retval;
 }
 
-/* Parse args for a function that takes one arg */
+/* Parse args for a function that takes one positional arg */
 int
 CPyArg_ParseStackAndKeywordsOneArg(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                    CPyArg_Parser *parser, ...)
@@ -98,7 +98,7 @@ CPyArg_ParseStackAndKeywordsOneArg(PyObject *const *args, Py_ssize_t nargs, PyOb
     return retval;
 }
 
-/* Parse args for a function that takes no keyword-only args, *args or **kwargs */
+/* Parse args for a function that takes no required keyword-only args, *args or **kwargs */
 int
 CPyArg_ParseStackAndKeywordsSimple(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                    CPyArg_Parser *parser, ...)

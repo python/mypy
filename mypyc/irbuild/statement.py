@@ -98,7 +98,8 @@ from mypyc.irbuild.builder import (
     find_walrus_targets,
     int_borrow_friendly_op,
 )
-from mypyc.irbuild.for_helpers import for_loop_helper
+from mypyc.irbuild.constant_fold import check_native_int_final
+from mypyc.irbuild.for_helpers import find_loop_assignments, for_loop_helper
 from mypyc.irbuild.generator import add_raise_exception_blocks_to_generator_class
 from mypyc.irbuild.nonlocalcontrol import (
     ExceptNonlocalControl,
@@ -121,6 +122,7 @@ from mypyc.primitives.exc_ops import (
     keep_propagating_op,
     no_err_occurred_op,
     propagate_if_error_op,
+    raise_exception_from_op,
     raise_exception_op,
     reraise_exception_op,
     restore_exc_info_op,
@@ -258,8 +260,24 @@ def transform_assignment_stmt(builder: IRBuilder, stmt: AssignmentStmt) -> None:
         builder.flush_keep_alives(stmt.line)
         return
 
+    # Special case indexed assignment like 'x[i] = e' if there's a specialized
+    # __setitem__ for the base type. The specializer evaluates the rvalue, so do this
+    # before evaluating it here.
+    if len(lvalues) == 1 and isinstance(first_lvalue, IndexExpr):
+        specialized = apply_dunder_specialization(
+            builder,
+            first_lvalue.base,
+            [first_lvalue.index, stmt.rvalue],
+            "__setitem__",
+            first_lvalue,
+        )
+        if specialized is not None:
+            builder.flush_keep_alives(first_lvalue.line)
+            return
+
     line = stmt.rvalue.line
     rvalue_reg = builder.accept(stmt.rvalue)
+    check_native_int_final(builder, stmt)
 
     if builder.non_function_scope() and stmt.is_final_def:
         builder.init_final_static(first_lvalue, rvalue_reg)
@@ -283,15 +301,6 @@ def transform_assignment_stmt(builder: IRBuilder, stmt: AssignmentStmt) -> None:
         return
 
     for lvalue in lvalues:
-        # Check for __setitem__ dunder specialization before converting to assignment target
-        if isinstance(lvalue, IndexExpr):
-            specialized = apply_dunder_specialization(
-                builder, lvalue.base, [lvalue.index, stmt.rvalue], "__setitem__", lvalue
-            )
-            if specialized is not None:
-                builder.flush_keep_alives(lvalue.line)
-                continue
-
         target = builder.get_assignment_target(lvalue)
         builder.assign(target, rvalue_reg, line)
         builder.flush_keep_alives(line)
@@ -660,7 +669,14 @@ def transform_for_stmt(builder: IRBuilder, s: ForStmt) -> None:
         builder.accept(s.else_body)
 
     for_loop_helper(
-        builder, s.index, s.expr, body, else_block if s.else_body else None, s.is_async, s.line
+        builder,
+        s.index,
+        s.expr,
+        body,
+        else_block if s.else_body else None,
+        s.is_async,
+        s.line,
+        reassigned=find_loop_assignments(s),
     )
 
 
@@ -679,7 +695,16 @@ def transform_raise_stmt(builder: IRBuilder, s: RaiseStmt) -> None:
         return
 
     exc = builder.accept(s.expr)
-    builder.call_c(raise_exception_op, [exc], s.line)
+    if s.from_expr is not None:
+        if isinstance(exc, Register):
+            # Evaluating the cause may reassign the variable holding the exception.
+            temp = Register(exc.type)
+            builder.assign(temp, exc, s.line)
+            exc = temp
+        cause = builder.accept(s.from_expr)
+        builder.call_c(raise_exception_from_op, [exc, cause], s.line)
+    else:
+        builder.call_c(raise_exception_op, [exc], s.line)
     builder.add(Unreachable())
 
 
@@ -716,7 +741,7 @@ def transform_try_except(
     builder.builder.push_error_handler(double_except_block)
     builder.activate_block(except_entry)
     old_exc = builder.call_c(error_catch_op, [], line)
-    if builder.fn_info.is_generator:
+    if builder.code_fn_info.is_generator:
         # CFG cleanup may remove the CallC's block while resume cleanup paths remain.
         old_exc = builder.ensure_register(old_exc)
     # Compile the except blocks with the nonlocal control flow overridden to clear exc_info
@@ -1127,7 +1152,13 @@ def transform_with(
     if not is_async and mgr_v.type == lock_rprimitive:
         transform_with_lock(builder, mgr_v, target, body, line)
         return
-    is_native = isinstance(mgr_v.type, RInstance)
+    # The methods may be inherited from a non-native class, and then they can't be
+    # called natively.
+    is_native = (
+        isinstance(mgr_v.type, RInstance)
+        and mgr_v.type.class_ir.has_method(f"__{al}enter__")
+        and mgr_v.type.class_ir.has_method(f"__{al}exit__")
+    )
     if is_native:
         value = builder.add(MethodCall(mgr_v, f"__{al}enter__", args=[], line=line))
         exit_ = None
@@ -1302,7 +1333,7 @@ def transform_del_item(builder: IRBuilder, target: AssignmentTarget, line: int) 
 def emit_yield(builder: IRBuilder, val: Value, line: int) -> Value:
     retval = builder.coerce(val, builder.ret_types[-1], line)
 
-    cls = builder.fn_info.generator_class
+    cls = builder.code_fn_info.generator_class
     # Create a new block for the instructions immediately following the yield expression, and
     # set the next label so that the next time '__next__' is called on the generator object,
     # the function continues at the new block.
@@ -1416,8 +1447,12 @@ def emit_yield_from_or_await(
     builder.goto_and_activate(loop_block)
 
     def try_body() -> None:
+        # Traceback will be added if yield_from_except_op propagates an error.
+        # Skip it here to not have a duplicated entry.
         builder.assign(
-            received_reg, emit_yield(builder, builder.read(to_yield_reg, line), line), line
+            received_reg,
+            emit_yield(builder, builder.read(to_yield_reg, line), NO_TRACEBACK_LINE_NO),
+            line,
         )
 
     def except_body() -> None:

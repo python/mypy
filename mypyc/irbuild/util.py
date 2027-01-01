@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Final, Literal, TypedDict
-from typing_extensions import NotRequired
+from typing import Any, Final, Literal, NotRequired, TypedDict
 
 from mypy.nodes import (
     ARG_NAMED,
@@ -38,14 +37,26 @@ from mypyc.ir.class_ir import ClassIR
 from mypyc.ir.rtypes import RType, is_none_rprimitive, is_object_rprimitive, is_optional_type
 
 MYPYC_ATTRS: Final[frozenset[MypycAttr]] = frozenset(
-    ["native_class", "allow_interpreted_subclasses", "serializable", "free_list_len", "acyclic"]
+    [
+        "native_class",
+        "allow_interpreted_subclasses",
+        "serializable",
+        "free_list_len",
+        "acyclic",
+        "weakrefs",
+    ]
 )
 
 DATACLASS_DECORATORS: Final = frozenset(["dataclasses.dataclass", "attr.s", "attr.attrs"])
 
 
 MypycAttr = Literal[
-    "native_class", "allow_interpreted_subclasses", "serializable", "free_list_len", "acyclic"
+    "native_class",
+    "allow_interpreted_subclasses",
+    "serializable",
+    "free_list_len",
+    "acyclic",
+    "weakrefs",
 ]
 
 
@@ -55,6 +66,7 @@ class MypycAttrs(TypedDict):
     serializable: NotRequired[bool]
     free_list_len: NotRequired[int]
     acyclic: NotRequired[bool]
+    weakrefs: NotRequired[bool]
 
 
 def is_final_decorator(d: Expression) -> bool:
@@ -304,21 +316,30 @@ def get_explicit_native_class(path: str, cdef: ClassDef, errors: Errors) -> bool
     return None
 
 
+def is_decorated_class(cdef: ClassDef) -> bool:
+    """Does a class have decorators other than the ones native classes support?
+
+    Only non-extension classes can have them. Unlike the supported decorators, which
+    return a class, these can replace the class with an arbitrary object.
+    """
+    return any(
+        not is_trait_decorator(d)
+        and not is_dataclass_decorator(d)
+        and not get_mypyc_attr_call(d)
+        and not is_final_decorator(d)
+        for d in cdef.decorators
+    )
+
+
 def is_implicit_extension_class(cdef: ClassDef) -> tuple[bool, str]:
     """Check if class can be extension class and return a user-friendly reason it can't be one."""
 
-    for d in cdef.decorators:
-        if (
-            not is_trait_decorator(d)
-            and not is_dataclass_decorator(d)
-            and not get_mypyc_attr_call(d)
-            and not is_final_decorator(d)
-        ):
-            return (
-                False,
-                "Classes that have decorators other than supported decorators"
-                " can't be native classes.",
-            )
+    if is_decorated_class(cdef):
+        return (
+            False,
+            "Classes that have decorators other than supported decorators"
+            " can't be native classes.",
+        )
 
     if cdef.info.typeddict_type:
         return False, "TypedDict classes can't be native classes."
@@ -344,6 +365,14 @@ def get_func_def(op: FuncDef | Decorator | OverloadedFuncDef) -> FuncDef:
     if isinstance(op, Decorator):
         op = op.func
     return op
+
+
+def get_func_target_symbol(fdef: FuncDef) -> FuncDef | Var:
+    """Return the symbol used to store a possibly redefined function."""
+    original = fdef.original_def
+    if isinstance(original, Decorator):
+        return original.func
+    return original or fdef
 
 
 def concrete_arg_kind(kind: ArgKind) -> ArgKind:

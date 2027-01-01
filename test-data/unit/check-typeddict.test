@@ -5476,10 +5476,10 @@ reveal_type(j(a, c)) # N: Revealed type is "TypedDict({'x'?=: builtins.int, 'y'?
 reveal_type(j(c, a)) # N: Revealed type is "TypedDict({'y'?=: builtins.int, 'x'?=: builtins.int}, closed=True)"
 reveal_type(j(a, d)) # N: Revealed type is "TypedDict({'x': builtins.int, 'y'?=: builtins.int}, closed=True)"
 reveal_type(j(d, a)) # N: Revealed type is "TypedDict({'x': builtins.int, 'y'?=: builtins.int}, closed=True)"
-reveal_type(j(a, e)) # N: Revealed type is "TypedDict({'x': Any, 'y'?=: Any})"
-reveal_type(j(e, a)) # N: Revealed type is "TypedDict({'x': Any, 'y'?=: Any})"
-reveal_type(j(b, e)) # N: Revealed type is "TypedDict({'y': Any})"
-reveal_type(j(e, b)) # N: Revealed type is "TypedDict({'y': Any})"
+reveal_type(j(a, e)) # N: Revealed type is "TypedDict({'x': builtins.int | Any, 'y'?=: Any})"
+reveal_type(j(e, a)) # N: Revealed type is "TypedDict({'x': builtins.int | Any, 'y'?=: Any})"
+reveal_type(j(b, e)) # N: Revealed type is "TypedDict({'y': builtins.int | Any})"
+reveal_type(j(e, b)) # N: Revealed type is "TypedDict({'y': builtins.int | Any})"
 [builtins fixtures/dict.pyi]
 [typing fixtures/typing-typeddict.pyi]
 
@@ -6148,3 +6148,18 @@ def test(f: Callable[[object], object]) -> None: ...
 test(foo)  # E: Argument 1 to "test" has incompatible type overloaded function; expected "Callable[[object], object]"
 [builtins fixtures/dict.pyi]
 [typing fixtures/typing-typeddict.pyi]
+
+
+[case testTypeDictCallableUnpackExpansionNoCrash]
+from typing import TypeVar, Unpack, Generic
+from typing_extensions import TypedDict
+
+class TD(TypedDict, Generic[T]):
+    x: int
+    y: T
+
+T = TypeVar("T", int, str)
+def foo(t: T, **kwargs: Unpack[TD[T]]) -> None:
+    reveal_type(kwargs)  # N: Revealed type is "TypedDict('__main__.TD', {'x': builtins.int, 'y': builtins.int})" \
+                         # N: Revealed type is "TypedDict('__main__.TD', {'x': builtins.int, 'y': builtins.str})"
+[builtins fixtures/dict.pyi]
