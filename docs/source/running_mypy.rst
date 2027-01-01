@@ -19,6 +19,47 @@ actual way mypy type checks your code, see our
 :ref:`command-line` guide.
 
 
+.. _using-mypy-via-pre-commit:
+
+Using mypy via pre-commit
+*************************
+
+`pre-commit <https://pre-commit.com/>`__ is useful for running mypy before a
+commit, but its isolated environment and filename handling can make the result
+different from running mypy directly. The
+`mirrors-mypy hook <https://github.com/pre-commit/mirrors-mypy>`__ uses
+``--ignore-missing-imports`` by default. This can turn imports from third-party
+packages into ``Any`` and make the check less precise.
+
+If you need the same dependencies and configuration as a normal mypy run, use
+``language: system`` and install mypy and its stub packages in the environment
+where pre-commit runs. Alternatively, keep the isolated hook and repeat the
+runtime and stub dependencies in ``additional_dependencies``. For example::
+
+    - repo: https://github.com/pre-commit/mirrors-mypy
+      rev: v1.19.1
+      hooks:
+        - id: mypy
+          additional_dependencies:
+            - types-requests
+
+The hook receives only files changed in the commit by default. Mypy usually
+needs the whole project so that it can follow imports, and passing a filename
+also changes how mypy interprets that file. Set ``pass_filenames: false`` when
+the configuration's ``files`` or ``packages`` setting should determine the
+complete check instead::
+
+    - repo: https://github.com/pre-commit/mirrors-mypy
+      rev: v1.19.1
+      hooks:
+        - id: mypy
+          pass_filenames: false
+
+Choose the setup deliberately. An isolated hook is convenient for a small
+project, while a system hook or a fully specified ``additional_dependencies``
+list is safer when third-party imports are part of the type-checking contract.
+
+
 .. _specifying-code-to-be-checked:
 
 Specifying code to be checked
