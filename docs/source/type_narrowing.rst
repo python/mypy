@@ -14,6 +14,7 @@ The following type narrowing techniques are available:
 - :ref:`casts`
 - :ref:`type-guards`
 - :ref:`typeis`
+- :ref:`typed-dict-in`
 
 
 .. _type-narrowing-expressions:
@@ -92,6 +93,38 @@ We can also use ``assert`` to narrow types in the same context:
      assert isinstance(x, str)
      reveal_type(x)  # Revealed type is "builtins.int"
      print(x + '!')  # Typechecks with `mypy`, but fails in runtime.
+
+
+.. _typed-dict-in:
+
+TypedDict key checks
+~~~~~~~~~~~~~~~~~~~~
+
+When a union contains ``TypedDict`` types with different keys, checking for a
+literal key with the ``in`` operator narrows the union. This is useful when a
+dictionary uses its shape as a discriminator instead of storing an explicit
+tag:
+
+.. code-block:: python
+
+  from typing import TypedDict
+
+  class User(TypedDict):
+      name: str
+
+  class Error(TypedDict):
+      message: str
+
+  def show(result: User | Error) -> str:
+      if "name" in result:
+          reveal_type(result)  # Revealed type is "TypedDict('User', {'name': builtins.str})"
+          return result["name"]
+      reveal_type(result)  # Revealed type is "TypedDict('Error', {'message': builtins.str})"
+      return result["message"]
+
+The key must be a string literal. The narrowing follows the structural shape
+of the ``TypedDict`` types, so it does not depend on a class inheritance
+relationship.
 
 
 issubclass
