@@ -6693,6 +6693,15 @@ class Base:
         self.x = 1
 [out]
 
+[case testSubclassViaInstanceAttributeTypedAsType]
+class Person:
+    def __init__(self, characteristics: type) -> None:
+        self.characteristics = characteristics
+
+def foo(person: Person) -> None:
+    reveal_type(person.characteristics)  # N: Revealed type is "builtins.type"
+    class Sub(person.characteristics): pass
+
 [case testCyclicOverrideChecked]
 import a
 [file b.py]
