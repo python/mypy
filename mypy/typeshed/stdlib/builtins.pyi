@@ -26,9 +26,13 @@ from _typeshed import (
     SupportsLenAndGetItem,
     SupportsNext,
     SupportsRAdd,
+    SupportsRAnd,
     SupportsRDivMod,
     SupportsRichComparison,
     SupportsRichComparisonT,
+    SupportsROr,
+    SupportsRSub,
+    SupportsRXor,
     SupportsWrite,
 )
 from collections.abc import Awaitable, Callable, Hashable, Iterable, Iterator, MutableSet, Set as AbstractSet, Sized
@@ -67,7 +71,7 @@ from typing import (  # noqa: Y022  # ruff: ignore[deprecated-import]
 
 # we can't import `Literal` from typing or mypy crashes: see #11247
 # ruff: ignore[deprecated-import]
-from typing_extensions import Literal, Self, TypeIs, TypeVarTuple, deprecated, disjoint_base  # noqa: Y023
+from typing_extensions import Literal, LiteralString, Self, TypeIs, TypeVarTuple, deprecated, disjoint_base  # noqa: Y023
 
 if sys.version_info >= (3, 14):
     from _typeshed import AnnotateFunc
@@ -82,6 +86,7 @@ _KT = TypeVar("_KT")
 _VT = TypeVar("_VT")
 _VT_co = TypeVar("_VT_co", covariant=True)
 _S = TypeVar("_S")
+_R = TypeVar("_R")
 _T1 = TypeVar("_T1")
 _T2 = TypeVar("_T2")
 _T3 = TypeVar("_T3")
@@ -271,7 +276,7 @@ class super:
 
 _PositiveInteger: TypeAlias = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
 _NegativeInteger: TypeAlias = Literal[-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12, -13, -14, -15, -16, -17, -18, -19, -20]
-_LiteralInteger = _PositiveInteger | _NegativeInteger | Literal[0]  # noqa: Y026  # TODO: Use TypeAlias once mypy bugs are fixed
+_LiteralInteger: TypeAlias = _PositiveInteger | _NegativeInteger | Literal[0]
 
 @disjoint_base
 class int:
@@ -515,8 +520,20 @@ class str(Sequence[str]):
     def __new__(cls, object: object = "") -> Self: ...
     @overload
     def __new__(cls, object: ReadableBuffer, encoding: str = "utf-8", errors: str = "strict") -> Self: ...
+
+    @overload
+    def capitalize(self: LiteralString) -> LiteralString: ...
+    @overload
     def capitalize(self) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def casefold(self: LiteralString) -> LiteralString: ...
+    @overload
     def casefold(self) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def center(self: LiteralString, width: SupportsIndex, fillchar: LiteralString = " ", /) -> LiteralString: ...
+    @overload
     def center(self, width: SupportsIndex, fillchar: str = " ", /) -> str: ...  # type: ignore[misc]
 
     def count(self, sub: str, start: SupportsIndex | None = None, end: SupportsIndex | None = None, /) -> int: ...
@@ -524,9 +541,17 @@ class str(Sequence[str]):
     def endswith(
         self, suffix: str | tuple[str, ...], start: SupportsIndex | None = None, end: SupportsIndex | None = None, /
     ) -> bool: ...
+
+    @overload
+    def expandtabs(self: LiteralString, tabsize: SupportsIndex = 8) -> LiteralString: ...
+    @overload
     def expandtabs(self, tabsize: SupportsIndex = 8) -> str: ...  # type: ignore[misc]
 
     def find(self, sub: str, start: SupportsIndex | None = None, end: SupportsIndex | None = None, /) -> int: ...
+
+    @overload
+    def format(self: LiteralString, *args: LiteralString, **kwargs: LiteralString) -> LiteralString: ...
+    @overload
     def format(self, *args: object, **kwargs: object) -> str: ...
 
     def format_map(self, mapping: _FormatMapMapping, /) -> str: ...
@@ -543,38 +568,119 @@ class str(Sequence[str]):
     def isspace(self) -> bool: ...
     def istitle(self) -> bool: ...
     def isupper(self) -> bool: ...
+
+    @overload
+    def join(self: LiteralString, iterable: Iterable[LiteralString], /) -> LiteralString: ...
+    @overload
     def join(self, iterable: Iterable[str], /) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def ljust(self: LiteralString, width: SupportsIndex, fillchar: LiteralString = " ", /) -> LiteralString: ...
+    @overload
     def ljust(self, width: SupportsIndex, fillchar: str = " ", /) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def lower(self: LiteralString) -> LiteralString: ...
+    @overload
     def lower(self) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def lstrip(self: LiteralString, chars: LiteralString | None = None, /) -> LiteralString: ...
+    @overload
     def lstrip(self, chars: str | None = None, /) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def partition(self: LiteralString, sep: LiteralString, /) -> tuple[LiteralString, LiteralString, LiteralString]: ...
+    @overload
     def partition(self, sep: str, /) -> tuple[str, str, str]: ...  # type: ignore[misc]
 
     if sys.version_info >= (3, 13):
+        @overload
+        def replace(
+            self: LiteralString, old: LiteralString, new: LiteralString, /, count: SupportsIndex = -1
+        ) -> LiteralString: ...
+        @overload
         def replace(self, old: str, new: str, /, count: SupportsIndex = -1) -> str: ...  # type: ignore[misc]
     else:
+        @overload
+        def replace(
+            self: LiteralString, old: LiteralString, new: LiteralString, count: SupportsIndex = -1, /
+        ) -> LiteralString: ...
+        @overload
         def replace(self, old: str, new: str, count: SupportsIndex = -1, /) -> str: ...  # type: ignore[misc]
 
+    @overload
+    def removeprefix(self: LiteralString, prefix: LiteralString, /) -> LiteralString: ...
+    @overload
     def removeprefix(self, prefix: str, /) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def removesuffix(self: LiteralString, suffix: LiteralString, /) -> LiteralString: ...
+    @overload
     def removesuffix(self, suffix: str, /) -> str: ...  # type: ignore[misc]
 
     def rfind(self, sub: str, start: SupportsIndex | None = None, end: SupportsIndex | None = None, /) -> int: ...
     def rindex(self, sub: str, start: SupportsIndex | None = None, end: SupportsIndex | None = None, /) -> int: ...
+
+    @overload
+    def rjust(self: LiteralString, width: SupportsIndex, fillchar: LiteralString = " ", /) -> LiteralString: ...
+    @overload
     def rjust(self, width: SupportsIndex, fillchar: str = " ", /) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def rpartition(self: LiteralString, sep: LiteralString, /) -> tuple[LiteralString, LiteralString, LiteralString]: ...
+    @overload
     def rpartition(self, sep: str, /) -> tuple[str, str, str]: ...  # type: ignore[misc]
+
+    @overload
+    def rsplit(self: LiteralString, sep: LiteralString | None = None, maxsplit: SupportsIndex = -1) -> list[LiteralString]: ...
+    @overload
     def rsplit(self, sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str]: ...  # type: ignore[misc]
+
+    @overload
+    def rstrip(self: LiteralString, chars: LiteralString | None = None, /) -> LiteralString: ...
+    @overload
     def rstrip(self, chars: str | None = None, /) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def split(self: LiteralString, sep: LiteralString | None = None, maxsplit: SupportsIndex = -1) -> list[LiteralString]: ...
+    @overload
     def split(self, sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str]: ...  # type: ignore[misc]
+
+    @overload
+    def splitlines(self: LiteralString, keepends: bool = False) -> list[LiteralString]: ...
+    @overload
     def splitlines(self, keepends: bool = False) -> list[str]: ...  # type: ignore[misc]
 
     def startswith(
         self, prefix: str | tuple[str, ...], start: SupportsIndex | None = None, end: SupportsIndex | None = None, /
     ) -> bool: ...
+
+    @overload
+    def strip(self: LiteralString, chars: LiteralString | None = None, /) -> LiteralString: ...
+    @overload
     def strip(self, chars: str | None = None, /) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def swapcase(self: LiteralString) -> LiteralString: ...
+    @overload
     def swapcase(self) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def title(self: LiteralString) -> LiteralString: ...
+    @overload
     def title(self) -> str: ...  # type: ignore[misc]
 
     def translate(self, table: _TranslateTable, /) -> str: ...
+
+    @overload
+    def upper(self: LiteralString) -> LiteralString: ...
+    @overload
     def upper(self) -> str: ...  # type: ignore[misc]
+
+    @overload
+    def zfill(self: LiteralString, width: SupportsIndex, /) -> LiteralString: ...
+    @overload
     def zfill(self, width: SupportsIndex, /) -> str: ...  # type: ignore[misc]
 
     if sys.version_info >= (3, 15):
@@ -602,26 +708,51 @@ class str(Sequence[str]):
     @staticmethod
     @overload
     def maketrans(x: str, y: str, z: str, /) -> dict[int, int | None]: ...
+
+    @overload
+    def __add__(self: LiteralString, value: LiteralString, /) -> LiteralString: ...
+    @overload
     def __add__(self, value: str, /) -> str: ...  # type: ignore[misc]
 
     # Incompatible with Sequence.__contains__
     def __contains__(self, key: str, /) -> bool: ...  # type: ignore[override]
     def __eq__(self, value: object, /) -> bool: ...
     def __ge__(self, value: str, /) -> bool: ...
+
+    @overload
+    def __getitem__(self: LiteralString, key: SupportsIndex | slice[SupportsIndex | None], /) -> LiteralString: ...
+    @overload
     def __getitem__(self, key: SupportsIndex | slice[SupportsIndex | None], /) -> str: ...  # type: ignore[misc]
 
     def __gt__(self, value: str, /) -> bool: ...
     def __hash__(self) -> int: ...
+
+    @overload
+    def __iter__(self: LiteralString) -> Iterator[LiteralString]: ...
+    @overload
     def __iter__(self) -> Iterator[str]: ...  # type: ignore[misc]
 
     def __le__(self, value: str, /) -> bool: ...
     def __len__(self) -> int: ...
     def __lt__(self, value: str, /) -> bool: ...
-    def __mod__(self, value: Any, /) -> str: ...
+
+    @overload
+    def __mod__(self: LiteralString, value: LiteralString | tuple[LiteralString, ...], /) -> LiteralString: ...
+    @overload
+    def __mod__(self, value: object, /) -> str: ...
+
     def __rmod__(self, value: str, /) -> str: ...
+
+    @overload
+    def __mul__(self: LiteralString, value: SupportsIndex, /) -> LiteralString: ...
+    @overload
     def __mul__(self, value: SupportsIndex, /) -> str: ...  # type: ignore[misc]
 
     def __ne__(self, value: object, /) -> bool: ...
+
+    @overload
+    def __rmul__(self: LiteralString, value: SupportsIndex, /) -> LiteralString: ...
+    @overload
     def __rmul__(self, value: SupportsIndex, /) -> str: ...  # type: ignore[misc]
 
     def __getnewargs__(self) -> tuple[str]: ...
@@ -1360,32 +1491,48 @@ class set(MutableSet[_T]):
     def __len__(self) -> int: ...
     def __contains__(self, o: object, /) -> bool: ...
     def __iter__(self) -> Iterator[_T]: ...
-    def __and__(self, value: AbstractSet[object], /) -> set[_T]: ...
-    def __iand__(self, value: AbstractSet[object], /) -> Self: ...
+    def __and__(self, value: set[Any] | frozenset[Any], /) -> set[_T]: ...  # type: ignore[override]
 
+    @overload  # type: ignore[misc]
+    def __iand__(self, value: set[Any] | frozenset[Any], /) -> Self: ...
     @overload
+    def __iand__(self, value: SupportsRAnd[set[_T], _R], /) -> _R: ...
+
+    @overload  # type: ignore[override]
     def __rand__(self, value: set[_S], /) -> set[_S]: ...
     @overload
     def __rand__(self, value: frozenset[_S], /) -> frozenset[_S]: ...
 
-    def __or__(self, value: AbstractSet[_S], /) -> set[_T | _S]: ...
-    def __ior__(self, value: AbstractSet[_T], /) -> Self: ...  # type: ignore[override,misc]
+    def __or__(self, value: set[_S] | frozenset[_S], /) -> set[_T | _S]: ...  # type: ignore[override]
 
+    @overload  # type: ignore[override,misc]
+    def __ior__(self, value: set[_T] | frozenset[_T], /) -> Self: ...
     @overload
+    def __ior__(self, value: SupportsROr[set[_T], _R], /) -> _R: ...
+
+    @overload  # type: ignore[override]
     def __ror__(self, value: set[_S], /) -> set[_T | _S]: ...
     @overload
     def __ror__(self, value: frozenset[_S], /) -> frozenset[_T | _S]: ...
 
-    def __sub__(self, value: AbstractSet[object], /) -> set[_T]: ...
-    def __isub__(self, value: AbstractSet[object], /) -> Self: ...
+    def __sub__(self, value: set[Any] | frozenset[Any], /) -> set[_T]: ...  # type: ignore[override]
 
+    @overload  # type: ignore[misc]
+    def __isub__(self, value: set[Any] | frozenset[Any], /) -> Self: ...
     @overload
+    def __isub__(self, value: SupportsRSub[set[_T], _R], /) -> _R: ...
+
+    @overload  # type: ignore[override]
     def __rsub__(self, value: set[_S], /) -> set[_S]: ...
     @overload
     def __rsub__(self, value: frozenset[_S], /) -> frozenset[_S]: ...
 
     def __xor__(self, value: set[_S] | frozenset[_S], /) -> set[_T | _S]: ...  # type: ignore[override]
-    def __ixor__(self, value: AbstractSet[_T], /) -> Self: ...  # type: ignore[override,misc]
+
+    @overload  # type: ignore[override,misc]
+    def __ixor__(self, value: set[_T] | frozenset[_T], /) -> Self: ...
+    @overload
+    def __ixor__(self, value: SupportsRXor[set[_T], _R], /) -> _R: ...
 
     @overload  # type: ignore[override]
     def __rxor__(self, value: set[_S], /) -> set[_T | _S]: ...
@@ -1418,23 +1565,25 @@ class frozenset(AbstractSet[_T_co]):
     def __len__(self) -> int: ...
     def __contains__(self, o: object, /) -> bool: ...
     def __iter__(self) -> Iterator[_T_co]: ...
-    def __and__(self, value: AbstractSet[object], /) -> frozenset[_T_co]: ...
+    # The binary operators only support set and frozenset. For other operands,
+    # Python falls back to the operand's reflected method.
+    def __and__(self, value: set[Any] | frozenset[Any], /) -> frozenset[_T_co]: ...  # type: ignore[override]
 
-    @overload
+    @overload  # type: ignore[override]
     def __rand__(self, value: set[_S], /) -> set[_S]: ...
     @overload
     def __rand__(self, value: frozenset[_S], /) -> frozenset[_S]: ...
 
-    def __or__(self, value: AbstractSet[_S], /) -> frozenset[_T_co | _S]: ...
+    def __or__(self, value: set[_S] | frozenset[_S], /) -> frozenset[_T_co | _S]: ...  # type: ignore[override]
 
-    @overload
+    @overload  # type: ignore[override]
     def __ror__(self, value: set[_S], /) -> set[_T_co | _S]: ...
     @overload
     def __ror__(self, value: frozenset[_S], /) -> frozenset[_T_co | _S]: ...
 
-    def __sub__(self, value: AbstractSet[object], /) -> frozenset[_T_co]: ...
+    def __sub__(self, value: set[Any] | frozenset[Any], /) -> frozenset[_T_co]: ...  # type: ignore[override]
 
-    @overload
+    @overload  # type: ignore[override]
     def __rsub__(self, value: set[_S], /) -> set[_S]: ...
     @overload
     def __rsub__(self, value: frozenset[_S], /) -> frozenset[_S]: ...
@@ -1455,7 +1604,7 @@ class frozenset(AbstractSet[_T_co]):
     def __class_getitem__(cls, item: Any, /) -> GenericAlias: ...
 
 @disjoint_base
-class enumerate(Iterator[tuple[int, _T]]):
+class enumerate(Generic[_T]):
     def __new__(cls, iterable: Iterable[_T], start: int = 0) -> Self: ...
     def __iter__(self) -> Self: ...
     def __next__(self) -> tuple[int, _T]: ...
@@ -1722,7 +1871,7 @@ else:
 exit: _sitebuiltins.Quitter
 
 @disjoint_base
-class filter(Iterator[_T]):
+class filter(Generic[_T]):
     @overload
     def __new__(cls, function: None, iterable: Iterable[_T | None], /) -> Self: ...
     @overload
@@ -1790,10 +1939,13 @@ def len(obj: Sized, /) -> int: ...
 
 license: _sitebuiltins._Printer
 
+# Not reflected here: at class scope this is the mapping the metaclass's `__prepare__`
+# returned, and in code run by `eval()` or `exec()` it is the mapping passed in; either
+# can be a non-`dict`, even read-only. Those cases are rare, so this stays `dict` (#14584).
 def locals() -> dict[str, Any]: ...
 
 @disjoint_base
-class map(Iterator[_S]):
+class map(Generic[_S]):
     # 3.14 adds `strict` argument.
     if sys.version_info >= (3, 14):
         @overload
@@ -2113,7 +2265,7 @@ class _SupportsReversed(Protocol[_T_co]):
     def __reversed__(self) -> _T_co: ...
 
 @disjoint_base
-class reversed(Iterator[_T_co]):
+class reversed(Generic[_T_co]):
     @overload
     def __new__(cls, sequence: _SupportsReversed[_T], /) -> _T: ...  # type: ignore[misc]
     @overload
@@ -2179,7 +2331,7 @@ _SupportsSumNoDefaultT = TypeVar("_SupportsSumNoDefaultT", bound=_SupportsSumWit
 # without creating many false-positive errors (see #7578).
 # Instead, we special-case the most common examples of this: bool and literal integers.
 @overload
-def sum(iterable: Iterable[bool], /, start: int = 0) -> int: ...
+def sum(iterable: Iterable[bool | _LiteralInteger], /, start: int = 0) -> int: ...
 @overload
 def sum(iterable: Iterable[_SupportsSumNoDefaultT], /) -> _SupportsSumNoDefaultT | Literal[0]: ...
 @overload
@@ -2193,7 +2345,7 @@ def vars(object: type, /) -> types.MappingProxyType[str, Any]: ...
 def vars(object: Any = ..., /) -> dict[str, Any]: ...
 
 @disjoint_base
-class zip(Iterator[_T_co]):
+class zip(Generic[_T_co]):
     @overload
     def __new__(cls, *, strict: bool = False) -> zip[Any]: ...
     @overload

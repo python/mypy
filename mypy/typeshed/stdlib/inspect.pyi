@@ -195,8 +195,8 @@ if sys.version_info >= (3, 14):
 
 modulesbyfile: dict[str, Any]
 
-_GetMembersPredicateTypeGuard = Callable[[Any], TypeGuard[_T]]
-_GetMembersPredicateTypeIs = Callable[[Any], TypeIs[_T]]
+_GetMembersPredicateTypeGuard: TypeAlias = Callable[[Any], TypeGuard[_T]]
+_GetMembersPredicateTypeIs: TypeAlias = Callable[[Any], TypeIs[_T]]
 _GetMembersPredicate: TypeAlias = Callable[[Any], bool]
 _GetMembersReturn: TypeAlias = list[tuple[str, _T]]
 
@@ -338,7 +338,7 @@ if sys.version_info >= (3, 14):
         globals: Mapping[str, Any] | None = None,
         locals: Mapping[str, Any] | None = None,
         eval_str: bool = False,
-        annotation_format: Format = Format.VALUE,  # noqa: Y011
+        annotation_format: Format = Format.VALUE,
     ) -> Signature: ...
 
 else:
@@ -378,7 +378,7 @@ class Signature:
             globals: Mapping[str, Any] | None = None,
             locals: Mapping[str, Any] | None = None,
             eval_str: bool = False,
-            annotation_format: Format = Format.VALUE,  # noqa: Y011
+            annotation_format: Format = Format.VALUE,
         ) -> Self: ...
     else:
         @classmethod
@@ -516,7 +516,7 @@ class FullArgSpec(NamedTuple):
     annotations: dict[str, Any]
 
 if sys.version_info >= (3, 15):
-    def getfullargspec(func: object, *, annotation_format: Format = Format.VALUE) -> FullArgSpec: ...  # noqa: Y011
+    def getfullargspec(func: object, *, annotation_format: Format = Format.VALUE) -> FullArgSpec: ...
 
 else:
     def getfullargspec(func: object) -> FullArgSpec: ...
