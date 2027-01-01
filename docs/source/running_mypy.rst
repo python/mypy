@@ -454,6 +454,21 @@ this error, try:
     you must run ``mypy ~/foo-project/src`` (or set the ``MYPYPATH`` to
     ``~/foo-project/src``).
 
+.. _relative-import-too-many-namespaces:
+
+Relative imports that climb too many namespaces
+***********************************************
+
+If a relative import uses more leading dots than the module's package depth,
+mypy reports ``Relative import climbs too many namespaces``. For example,
+``from ... import helper`` in ``package/module.py`` tries to climb above
+``package``. Python cannot resolve that import from the current package.
+
+Check the package layout and reduce the number of leading dots, or use an
+absolute import from the package root. If the module is intended to be a
+top-level script, run mypy with the correct source root so that its package
+name is inferred as intended.
+
 .. _finding-imports:
 
 How imports are found
