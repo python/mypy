@@ -124,8 +124,12 @@ def infer_condition_value(expr: Expression, options: Options) -> int:
     result = TRUTH_VALUE_UNKNOWN
     if isinstance(expr, NameExpr):
         name = expr.name
+        if expr.fullname in ("typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"):
+            result = MYPY_TRUE
     elif isinstance(expr, MemberExpr):
         name = expr.name
+        if expr.fullname in ("typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"):
+            result = MYPY_TRUE
     elif isinstance(expr, OpExpr):
         if expr.op not in ("or", "and"):
             return TRUTH_VALUE_UNKNOWN
@@ -161,8 +165,6 @@ def infer_condition_value(expr: Expression, options: Options) -> int:
             result = ALWAYS_FALSE
         elif name == "PY3":
             result = ALWAYS_TRUE
-        elif name == "MYPY" or name == "TYPE_CHECKING":
-            result = MYPY_TRUE
         elif name in options.always_true:
             result = ALWAYS_TRUE
         elif name in options.always_false:

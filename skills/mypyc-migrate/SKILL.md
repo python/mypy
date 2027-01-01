@@ -287,11 +287,11 @@ produce new type errors that need to be fixed, such as missing `None` in
 types (`str` instead of `str | None`), or `bytearray` or `memoryview` values
 used where `bytes` is expected.
 
-### `if TYPE_CHECKING` and `if MYPY` Blocks
+### `if TYPE_CHECKING` Blocks
 
-Mypy treats `TYPE_CHECKING` (and a module-level `MYPY = False` constant) as
-always true, so it considers any code that only runs when the condition is
-false at runtime unreachable. Mypyc compiles such unreachable code into code
+Mypy treats `typing.TYPE_CHECKING` and `typing_extensions.TYPE_CHECKING` as
+true during type checking, so it considers code guarded by these imported
+constants unreachable at runtime. Mypyc compiles such unreachable code into code
 that raises `RuntimeError: Reached allegedly unreachable code!`. In a
 compiled module, these all fail at runtime (at import time if at module
 level):
@@ -340,8 +340,6 @@ Fix code that runs when the condition is false at runtime:
   TYPE_CHECKING:` branch defines the same name (e.g. a more precise
   type for mypy), you may need to restructure the code. If it's not
   clear how to do this without changing behavior, mention it in your summary.
-* Replace `if MYPY:` with `if TYPE_CHECKING:` (import it from `typing`), and
-  remove the `MYPY = False` definition.
 
 ### Annotations Are Enforced at Runtime
 
