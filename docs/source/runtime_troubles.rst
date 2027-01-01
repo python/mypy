@@ -118,6 +118,20 @@ Since code inside ``if TYPE_CHECKING:`` is not executed at runtime, it provides
 a convenient way to tell mypy something without the code being evaluated at
 runtime. This is most useful for resolving :ref:`import cycles <import-cycles>`.
 
+Mypy recognizes :py:data:`~typing.TYPE_CHECKING` only in ``if TYPE_CHECKING:``
+statements. In other expressions, including conditional (ternary) expressions,
+it is treated as a regular boolean and both branches are analyzed. For example:
+
+.. code-block:: python
+
+   from typing import TYPE_CHECKING
+
+   value = 1 if TYPE_CHECKING else "text"  # mypy infers int | str
+
+To have mypy analyze only the type-checking branch, use an
+``if TYPE_CHECKING:`` statement instead; mypy treats its condition as true and
+skips the ``else`` branch.
+
 .. _forward-references:
 
 Class name forward references
