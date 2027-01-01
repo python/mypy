@@ -3247,6 +3247,26 @@ class SemanticAnalyzer(
                 # if '__all__' exists, all nodes not included have had module_public set to
                 # False, and we can skip checking '_' because it's been explicitly included.
                 if node.module_public and (not name.startswith("_") or "__all__" in m.names):
+                    if (
+                        isinstance(node.node, Var)
+                        and node.node.is_suppressed_import
+                        and self.imports_current_module(m, i_id)
+                    ):
+                        # A failed import is only a placeholder, and must not be
+                        # re-exported back into a module it depends on.
+                        self.remove_stale_star_import(name, m)
+                        continue
+                    if (
+                        node.node is not None
+                        and not isinstance(node.node, MypyFile)
+                        and node.node.fullname.rpartition(".")[0] == self.cur_mod_id
+                    ):
+                        # Don't import a name that refers back to a definition in the
+                        # current module. During an incremental update, the imported
+                        # module can still have a stale symbol pointing to the old
+                        # version of the current module, which would hide changes.
+                        self.remove_stale_star_import(name, m)
+                        continue
                     if isinstance(node.node, MypyFile):
                         # Star import of submodule from a package, add it as a dependency.
                         self.imports.add(node.node.fullname)
@@ -3264,6 +3284,39 @@ class SemanticAnalyzer(
         else:
             # Don't add any dummy symbols for 'from x import *' if 'x' is unknown.
             pass
+
+    def remove_stale_star_import(self, name: str, m: MypyFile) -> None:
+        """Remove a placeholder or failed import copied from m in an earlier iteration."""
+        if not self.final_iteration or self.cur_mod_id == m.fullname:
+            return
+        table = self.current_symbol_table()
+        existing = table.get(name)
+        if existing is None:
+            return
+        node = existing.node
+        if (
+            node is not None
+            and (
+                isinstance(node, PlaceholderNode)
+                or (isinstance(node, Var) and node.is_suppressed_import)
+            )
+            and node.fullname.startswith(m.fullname + ".")
+        ):
+            del table[name]
+
+    def imports_current_module(self, m: MypyFile, i_id: str) -> bool:
+        """Does module m import the current module at module top level?"""
+        if self.cur_mod_id in self.import_map.get(i_id, set()):
+            return True
+        for imp in m.imports:
+            if not imp.is_top_level or not isinstance(imp, ImportFrom):
+                continue
+            target, ok = correct_relative_import(
+                m.fullname, imp.relative, imp.id, m.is_package_init_file()
+            )
+            if ok and target == self.cur_mod_id:
+                return True
+        return False
 
     #
     # Assignment

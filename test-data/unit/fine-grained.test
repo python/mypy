@@ -12059,3 +12059,105 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testStarImportCycleMissingAttribute]
+import shop.users
+
+[file shop/__init__.py]
+from shop.users import *
+
+VERSION = "1.0"
+
+[file shop/users.py]
+from shop import VERSION
+
+
+class User:
+    version: str = VERSION
+
+[file shop/__init__.py.2]
+from shop.users import *
+
+[file other.py]
+x = 1
+
+[file other.py.3]
+x = 2
+
+[file shop/__init__.py.4]
+from shop.users import *
+
+VERSION = "1.0"
+[out]
+==
+shop/users.py:1: error: Module "shop" has no attribute "VERSION"
+==
+shop/users.py:1: error: Module "shop" has no attribute "VERSION"
+==
+
+[case testStarImportCycleMissingAttributeRelative]
+import shop.users
+
+[file shop/__init__.py]
+from .users import *
+
+VERSION = "1.0"
+
+[file shop/users.py]
+from . import VERSION
+
+
+class User:
+    version: str = VERSION
+
+[file shop/__init__.py.2]
+from .users import *
+[out]
+==
+shop/users.py:1: error: Module "shop" has no attribute "VERSION"
+
+[case testStarImportCycleMissingAttributeAll]
+import shop.users
+
+[file shop/__init__.py]
+from shop.users import *
+
+__all__ = ["VERSION", "User"]
+
+VERSION = "1.0"
+
+[file shop/users.py]
+from shop import VERSION
+
+
+class User:
+    version: str = VERSION
+
+[file shop/__init__.py.2]
+from shop.users import *
+
+__all__ = ["VERSION", "User"]
+[out]
+==
+shop/users.py:1: error: Module "shop" has no attribute "VERSION"
+
+[case testStarImportCycleMissingAttributeTopLevel]
+import b
+
+[file a.py]
+from b import *
+
+VERSION = "1.0"
+
+[file b.py]
+from a import VERSION
+
+
+class User:
+    version: str = VERSION
+
+[file a.py.2]
+from b import *
+[out]
+==
+b.py:1: error: Module "a" has no attribute "VERSION"
