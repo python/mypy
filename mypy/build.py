@@ -3369,6 +3369,10 @@ class State:
         if not temporary:
             self.manager.modules[self.id] = self.tree
             self.manager.add_stats(fresh_trees=1)
+        else:
+            # We don't run fix_cross_refs() for temporary trees, so clear any unresolved
+            # shared instances loaded from the cache to avoid leaking them to other modules.
+            instance_cache.clear_unfixed()
 
     def fix_cross_refs(self) -> None:
         assert self.tree is not None, "Internal error: method must be called on parsed file only"
