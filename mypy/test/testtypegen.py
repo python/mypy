@@ -11,7 +11,7 @@ from mypy.nodes import NameExpr, TempNode
 from mypy.options import Options
 from mypy.test.config import test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
-from mypy.test.helpers import assert_string_arrays_equal
+from mypy.test.helpers import assert_string_arrays_equal, use_single_cache_shard
 from mypy.test.visitors import SkippedNodeSearcher, ignore_node
 from mypy.util import short_type
 
@@ -31,6 +31,7 @@ class TypeExportSuite(DataSuite):
             options = Options()
             options.strict_optional = False  # TODO: Enable strict optional checking
             options.use_builtins_fixtures = True
+            use_single_cache_shard(options)
             options.show_traceback = True
             options.export_types = True
             options.preserve_asts = True

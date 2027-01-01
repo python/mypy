@@ -22,7 +22,11 @@ from mypy.errors import CompileError
 from mypy.options import Options
 from mypy.test.config import mypyc_output_dir, test_temp_dir
 from mypy.test.data import DataDrivenTestCase
-from mypy.test.helpers import assert_module_equivalence, perform_file_operations
+from mypy.test.helpers import (
+    assert_module_equivalence,
+    perform_file_operations,
+    use_single_cache_shard,
+)
 from mypyc.build import construct_groups, import_distutils
 from mypyc.codegen import emitmodule
 from mypyc.codegen.emitmodule import collect_source_dependencies
@@ -153,6 +157,7 @@ def cache_msvc_environment() -> None:
 def make_mypy_options() -> Options:
     options = Options()
     options.use_builtins_fixtures = True
+    use_single_cache_shard(options)
     options.show_traceback = True
     options.strict_optional = True
     options.strict_bytes = True

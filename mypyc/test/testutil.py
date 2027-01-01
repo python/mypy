@@ -19,7 +19,7 @@ from mypy.nodes import Expression, MypyFile
 from mypy.options import Options
 from mypy.test.config import test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
-from mypy.test.helpers import assert_string_arrays_equal
+from mypy.test.helpers import assert_string_arrays_equal, use_single_cache_shard
 from mypy.test.update_data import update_testcase_output
 from mypy.types import Type
 from mypyc.analysis.ircheck import assert_func_ir_valid
@@ -140,6 +140,7 @@ def build_ir_for_single_file2(
     options.show_traceback = True
     options.hide_error_codes = True
     options.use_builtins_fixtures = True
+    use_single_cache_shard(options)
     options.strict_optional = True
     options.python_version = compiler_options.target_python.version
     options.export_types = True
