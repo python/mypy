@@ -846,3 +846,32 @@ class A: ...
 [typing fixtures/typing-typeddict.pyi]
 [out]
 ==
+
+[case testFollowImportsNormalStaleIndirectDep]
+# flags: --follow-imports=normal
+# cmd: mypy main.py
+
+[file main.py]
+from shapes import area
+
+x: int = area(2)
+
+[file shapes/__init__.py]
+from shapes._old import area as area
+
+[file shapes/_old.py]
+def area(w: int) -> int:
+    return "x"
+
+[file shapes/__init__.py.2]
+def area(w: int) -> int:
+    return w
+
+[file shapes/__init__.py.3]
+def area(w: int) -> int:
+    return w
+
+[out]
+shapes/_old.py:2: error: Incompatible return value type (got "str", expected "int")
+==
+==
