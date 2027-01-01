@@ -12059,3 +12059,40 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testInferredAttributeAfterEdit]
+import m
+
+[file m.py]
+def f() -> None:
+    cart = Cart(Customer("Ann"))
+    cart.owner
+
+
+class Cart:
+    def __init__(self, customer: "Customer") -> None:
+        self.owner = customer.name
+
+
+class Customer:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+[file m.py.2]
+def f() -> None:
+    cart = Cart(Customer("Ann"))
+    cart.owner + 1
+
+
+class Cart:
+    def __init__(self, customer: "Customer") -> None:
+        self.owner = customer.name
+
+
+class Customer:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+[out]
+==
+m.py:3: error: Unsupported left operand type for + ("str")

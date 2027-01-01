@@ -669,7 +669,8 @@ def update_module_isolated(
     # Perform type checking.
     state.type_checker().reset()
     state.type_check_first_pass()
-    state.type_check_second_pass()
+    while state.type_check_second_pass():
+        pass
     state.detect_possibly_undefined_vars()
     state.generate_unused_ignore_notes()
     state.generate_ignore_without_code_notes()
