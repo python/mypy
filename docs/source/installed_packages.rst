@@ -145,9 +145,16 @@ had stubs for ``package_c``, we might do the following:
 
 The instructions above are enough to ensure that the built wheels
 contain the appropriate files, assuming sufficiently modern packaging
-(e.g. ``setuptools>=69``). However, to ensure inclusion inside the
-``sdist`` (``.tar.gz`` archive), you may also need to modify the
-inclusion rules in your ``MANIFEST.in``:
+(e.g. ``setuptools>=69``). For a ``pyproject.toml``-based project, the
+package data configuration depends on the build backend. For example,
+Hatchling includes files under the package directory by default, so a
+``py.typed`` marker and any ``.pyi`` files inside the package are included
+when the package is built. If you configure an explicit file selection,
+keep those files in the selected package data as well.
+
+For setuptools projects, to ensure inclusion inside the ``sdist``
+(``.tar.gz`` archive), you may also need to modify the inclusion rules in
+your ``MANIFEST.in``:
 
 .. code-block:: text
 
