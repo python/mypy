@@ -5,6 +5,11 @@ A list of unsupported Python features is maintained in the mypy wiki:
 
 - `Unsupported Python features <https://github.com/python/mypy/wiki/Unsupported-Python-Features>`_
 
+``typing.type_check_only`` is not supported by mypy. It is a runtime helper for marking
+objects that should exist only during static type checking, but it does not provide a
+value that mypy can use as a type expression. Use a stub-only declaration or a
+``TYPE_CHECKING`` conditional when you need a name that exists only for type checking.
+
 Runtime definition of methods and functions
 *******************************************
 
