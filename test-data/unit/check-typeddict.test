@@ -5202,7 +5202,45 @@ reveal_type(j(c, b)) # N: Revealed type is "TypedDict({'x'?=: builtins.int})"
 # Closed
 # See https://peps.python.org/pep-0728/
 
+[case testTypedDictClosedNotSupportedBeforePython315]
+# flags: --python-version 3.12
+from typing import TypedDict
+class A(TypedDict, closed=True):  # E: "closed" argument is only supported in Python 3.15 and later
+    x: int
+class B(TypedDict, closed=False):  # E: "closed" argument is only supported in Python 3.15 and later
+    x: int
+D = TypedDict('D', {'x': int}, closed=True)  # E: "closed" argument is only supported in Python 3.15 and later
+E = TypedDict('E', {'x': int}, closed=False)  # E: "closed" argument is only supported in Python 3.15 and later
+F = TypedDict('F', {'x': int})
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
+[case testTypedDictClosedSupportedWithTypingExtensionsBeforePython315]
+# flags: --python-version 3.12
+import typing_extensions
+class A(typing_extensions.TypedDict, closed=True):
+    x: int
+D = typing_extensions.TypedDict('D', {'x': int}, closed=True)
+a: A
+reveal_type(a)  # N: Revealed type is "TypedDict('__main__.A', {'x': builtins.int}, closed=True)"
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
+[case testTypedDictClosedSupportedInStubBeforePython315]
+# flags: --python-version 3.12
+from x import A, D
+a: A
+reveal_type(a)  # N: Revealed type is "TypedDict('x.A', {'x': builtins.int}, closed=True)"
+[file x.pyi]
+from typing import TypedDict
+class A(TypedDict, closed=True):
+    x: int
+D = TypedDict('D', {'x': int}, closed=True)
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
 [case testTypedDictWithClosedFalse]
+# flags: --python-version 3.15
 from typing import TypedDict
 D = TypedDict('D', {'x': int, 'y': str}, closed=False)
 d: D
@@ -5216,6 +5254,7 @@ reveal_type(e)  # N: Revealed type is "TypedDict('__main__.E', {'x': builtins.in
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictWithClosedTrue]
+# flags: --python-version 3.15
 from typing import TypedDict
 D = TypedDict('D', {'x': int, 'y': str}, closed=True)
 d: D
@@ -5229,6 +5268,7 @@ reveal_type(e)  # N: Revealed type is "TypedDict('__main__.E', {'x': builtins.in
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictWithInvalidClosedArgument]
+# flags: --python-version 3.15
 from typing import TypedDict
 A = TypedDict('A', {'x': int}, closed=0) # E: "closed" argument must be a True or False literal
 B = TypedDict('B', {'x': int}, closed=bool) # E: "closed" argument must be a True or False literal
@@ -5240,6 +5280,7 @@ class D(TypedDict, closed=bool): # E: "closed" argument must be a True or False 
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictWithClosedAndTotal]
+# flags: --python-version 3.15
 from typing import TypedDict
 A = TypedDict('A', {'x': int, 'y': str}, total=False, closed=True)
 B = TypedDict('B', {'x': int, 'y': str}, closed=True, total=False)
@@ -5254,6 +5295,7 @@ reveal_type(c) # N: Revealed type is "TypedDict('__main__.C', {'x': builtins.int
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictWithDuplicateKeywordArguments]
+# flags: --python-version 3.15
 from typing import TypedDict
 A = TypedDict('A', {'x': int}, closed=True, closed=False)  # E: Duplicate keyword argument "closed"
 B = TypedDict('B', {'x': int}, total=True, total=False)  # E: Duplicate keyword argument "total"
@@ -5261,6 +5303,7 @@ B = TypedDict('B', {'x': int}, total=True, total=False)  # E: Duplicate keyword 
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictSubclassingClosed]
+# flags: --python-version 3.15
 from typing import TypedDict
 class D(TypedDict, closed=True):
     x: int
@@ -5308,6 +5351,7 @@ reveal_type(d8)  # N: Revealed type is "TypedDict('__main__.D8', {'x': builtins.
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictSubclassingOpenAndClosed]
+# flags: --python-version 3.15
 from typing import TypedDict
 class B1(TypedDict, closed=True):
     x: int
@@ -5332,6 +5376,7 @@ reveal_type(d4)  # N: Revealed type is "TypedDict('__main__.D4', {'x': builtins.
 [typing fixtures/typing-typeddict.pyi]
 
 [case testCanSubclassClosedTypedDictWithForwardDeclarations]
+# flags: --python-version 3.15
 from typing import TypedDict, final
 
 class D1(TypedDict, closed=True):
@@ -5349,6 +5394,7 @@ reveal_type(d2)  # N: Revealed type is "TypedDict('__main__.D2', {'forward_decla
 [typing fixtures/typing-full.pyi]
 
 [case testTypedDictSubtypingClosedMustRemainClosed]
+# flags: --python-version 3.15
 from typing import TypedDict
 A = TypedDict('A', {'x': int}, closed=True)
 B = TypedDict('B', {'x': int}, closed=True)
@@ -5368,6 +5414,7 @@ g(b)
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictSubtypingCannotAddKeysToAClosedSupertype]
+# flags: --python-version 3.15
 from typing import TypedDict
 A = TypedDict('A', {'x': int}, closed=True)
 B = TypedDict('B', {'x': int, 'y': int}, closed=True)
@@ -5383,6 +5430,7 @@ g(d)
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictSubtypingCanDropOptionalReadonlyKeysInAClosedSubtype]
+# flags: --python-version 3.15
 from typing import ReadOnly, TypedDict
 # Optional, readonly, closed: permitted
 A = TypedDict('A', {'x': int, 'y': ReadOnly[int]}, total=False, closed=True)
@@ -5416,6 +5464,7 @@ f_g(h)  # E: Argument 1 to "f_g" has incompatible type "H"; expected "G"
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictSubtypingClosedTypeVarBound]
+# flags: --python-version 3.15
 from typing import TypedDict, TypeVar
 A = TypedDict('A', {'x': int}, closed=True)
 B = TypedDict('B', {'x': int})
@@ -5433,6 +5482,7 @@ fB(b)
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictSubtypingClosedExplicitNever]
+# flags: --python-version 3.15
 from typing import NotRequired, ReadOnly, TypedDict
 from typing_extensions import Never
 A = TypedDict('A', {}, closed=True)
@@ -5457,6 +5507,7 @@ f_b(c)  # E: Argument 1 to "f_b" has incompatible type "C"; expected "B"
 [typing fixtures/typing-typeddict.pyi]
 
 [case testJoinOfClosedTypedDict]
+# flags: --python-version 3.15
 from typing import Any, TypedDict, TypeVar
 A = TypedDict('A', {'x': int}, closed=True)
 B = TypedDict('B', {'y': int})
@@ -5484,6 +5535,7 @@ reveal_type(j(e, b)) # N: Revealed type is "TypedDict({'y': builtins.int | Any})
 [typing fixtures/typing-typeddict.pyi]
 
 [case testMeetOfClosedTypedDictsWithMatchingRequiredKeysIsNotAnonymous]
+# flags: --python-version 3.15
 from typing import TypedDict, TypeVar, Callable
 X = TypedDict('X', {'x': int, 'y': int}, closed=True)
 Y = TypedDict('Y', {'x': int, 'y': int}, closed=True)
@@ -5502,6 +5554,7 @@ reveal_type(meet(fZX))  # N: Revealed type is "TypedDict('__main__.X', {'x': bui
 [typing fixtures/typing-typeddict.pyi]
 
 [case testMeetOfClosedTypedDictsWithDifferentKeys]
+# flags: --python-version 3.15
 from typing import TypedDict, TypeVar, Callable, ReadOnly
 T = TypeVar('T')
 def meet(x: Callable[[T, T], None]) -> T: pass
@@ -5538,6 +5591,7 @@ if int():
 [typing fixtures/typing-typeddict.pyi]
 
 [case testMeetOfTypedDictsExplicitAndImplicitClosedMissing]
+# flags: --python-version 3.15
 from typing import Any, NotRequired, ReadOnly, TypedDict, TypeVar, Callable
 from typing_extensions import Never
 A = TypedDict('A', {'x': ReadOnly[NotRequired[Never]]}, closed=True)
@@ -5550,6 +5604,7 @@ reveal_type(f(g))  # N: Revealed type is "TypedDict({}, closed=True)"
 [typing fixtures/typing-typeddict.pyi]
 
 [case testMeetOfTypedDictClosedMissingAndAny]
+# flags: --python-version 3.15
 from typing import Any, TypedDict, TypeVar, Callable, ReadOnly
 T = TypeVar('T')
 def meet(x: Callable[[T, T], None]) -> T: pass
@@ -5570,6 +5625,7 @@ reveal_type(meet(fCA))  # N: Revealed type is "TypedDict({}, closed=True)"
 [typing fixtures/typing-typeddict.pyi]
 
 [case testMeetOfTypedDictsClosedNotRequiredNeverAndAny]
+# flags: --python-version 3.15
 from typing import Any, NotRequired, TypedDict, TypeVar, Callable
 from typing_extensions import Never
 A = TypedDict('A', {'x': NotRequired[Any], 'y': NotRequired[Never]}, closed=True)
@@ -5582,6 +5638,7 @@ reveal_type(f(g))  # N: Revealed type is "TypedDict({}, closed=True)"
 [typing fixtures/typing-typeddict.pyi]
 
 [case testMeetOfOpenAndClosedTypedDictsExtraKeyInClosed]
+# flags: --python-version 3.15
 from typing import TypedDict, TypeVar, Callable, ReadOnly
 T = TypeVar('T')
 def meet(x: Callable[[T, T], None]) -> T: pass
@@ -5595,6 +5652,7 @@ reveal_type(meet(fAyBAx))  # N: Revealed type is "TypedDict({'a'=: builtins.int,
 [typing fixtures/typing-typeddict.pyi]
 
 [case testMeetOfOpenAndClosedTypedDictsExtraKeyInOpen]
+# flags: --python-version 3.15
 from typing import TypedDict, TypeVar, Callable, ReadOnly
 T = TypeVar('T')
 def meet(x: Callable[[T, T], None]) -> T: pass
@@ -5629,6 +5687,7 @@ reveal_type(meet(fD4C))  # N: Revealed type is "TypedDict({'a'=: builtins.int}, 
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictGetMethodClosed]
+# flags: --python-version 3.15
 from typing import TypedDict, Literal
 class Unrelated: pass
 D = TypedDict('D', {'x': int, 'y': str}, closed=True)
@@ -5666,6 +5725,7 @@ reveal_type(d.get(x_or_y_or_z, u)) # N: Revealed type is "builtins.int | builtin
 [typing fixtures/typing-typeddict.pyi]
 
 [case testOperatorContainsNarrowsTypedDicts_unionWithList_closed]
+# flags: --python-version 3.15
 from __future__ import annotations
 from typing import assert_type, TypedDict, Union
 
@@ -5685,6 +5745,7 @@ else:
 [typing fixtures/typing-full.pyi]
 
 [case testOperatorContainsNarrowsTypedDicts_total_closed]
+# flags: --python-version 3.15
 from __future__ import annotations
 from typing import assert_type, Literal, TypedDict, TypeVar, Union
 
@@ -5729,7 +5790,7 @@ def f(arg: TD) -> None:
 [typing fixtures/typing-full.pyi]
 
 [case testOperatorContainsNarrowsTypedDicts_closed]
-# flags: --warn-unreachable
+# flags: --warn-unreachable --python-version 3.15
 from __future__ import annotations
 from typing import assert_type, TypedDict, Union
 
@@ -5768,6 +5829,7 @@ else:
 [typing fixtures/typing-full.pyi]
 
 [case testOperatorContainsNarrowsTypedDicts_partialThroughTotalFalse_closed]
+# flags: --python-version 3.15
 from __future__ import annotations
 from typing import assert_type, Literal, TypedDict, Union
 
@@ -5798,6 +5860,7 @@ else:
 [typing fixtures/typing-full.pyi]
 
 [case testOperatorContainsNarrowsTypedDicts_partialThroughNotRequired_closed]
+# flags: --python-version 3.15
 from __future__ import annotations
 from typing import assert_type, TypedDict, Union
 from typing_extensions import Required, NotRequired
@@ -5825,6 +5888,7 @@ else:
 [typing fixtures/typing-full.pyi]
 
 [case testOperatorContainsNarrowsTypeVarWithClosedTypedDictBound]
+# flags: --python-version 3.15
 from typing import TypedDict, TypeVar
 from typing_extensions import Never, assert_type
 
@@ -5840,7 +5904,7 @@ def func(t: T):
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictUnpackFromClosedMissingKey]
-# flags: --extra-checks
+# flags: --extra-checks --python-version 3.15
 from typing import TypedDict
 from typing_extensions import Never, NotRequired
 D1 = TypedDict("D1", {"a": int, "b": str}, closed=True)
@@ -5853,7 +5917,7 @@ d3: D3 = {**d1}
 [typing fixtures/typing-typeddict.pyi]
 
 [case testTypedDictUnpackIntoClosed]
-# flags: --extra-checks
+# flags: --extra-checks --python-version 3.15
 from typing import Any, Mapping, TypedDict, Union
 from typing_extensions import Never, NotRequired
 D1 = TypedDict("D1", {"a": int, "b": str}, closed=True)
