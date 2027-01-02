@@ -7337,14 +7337,20 @@ class SemanticAnalyzer(
                 # it doesn't work well, see #12197
                 typ: Type | None = AnyType(TypeOfAny.from_error)
                 self.fail("Unsupported class scoped import", context)
+                is_enum_member = False
             else:
                 typ = f(symbol_node).type
+                # Imported values in an enum class body become enum members at runtime.
+                is_enum_member = self.type is not None and self.type.is_enum
             symbol_node = Var(name, typ)
             symbol_node._fullname = self.qualified_name(name)
             assert self.type is not None  # guaranteed by is_class_scope
             symbol_node.info = self.type
             symbol_node.line = context.line
             symbol_node.column = context.column
+            if is_enum_member:
+                symbol_node.has_explicit_value = True
+                symbol_node.is_final = not is_dunder(name)
         return symbol_node
 
     def add_imported_symbol(
