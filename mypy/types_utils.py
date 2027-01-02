@@ -24,7 +24,10 @@ from mypy.types import (
     TupleType,
     Type,
     TypeAliasType,
+    TypedDictType,
     TypeType,
+    TypeVarId,
+    TypeVarTupleType,
     TypeVarType,
     UninhabitedType,
     UnionType,
@@ -32,6 +35,7 @@ from mypy.types import (
     flatten_nested_unions,
     get_proper_type,
     get_proper_types,
+    split_with_prefix_and_suffix,
 )
 
 
@@ -76,6 +80,190 @@ def is_invalid_recursive_alias(seen_nodes: set[TypeAlias], target: Type) -> bool
             if is_invalid_recursive_alias(seen_nodes, item.type):
                 return True
     return False
+
+
+class _RecursiveAliasTypeFormCycleFinder:
+    """Find recursive aliases whose cycle goes through a type[...] (or TypeForm[...]) item.
+
+    Expanding a type alias application that appears as an item of `type[...]` forces the
+    item to a proper type in TypeType.make_normalized(). If that expansion gets back to
+    the alias being defined, get_proper_type() recurses forever.
+
+    The walk below expands alias applications lazily and never calls get_proper_type() on
+    them, since doing so is exactly what loops on such aliases. The stack keeps track of
+    the alias applications that are currently being expanded; a cycle is reported only if
+    it is reached while forcing the item of a type[...] or TypeForm[...].
+    """
+
+    def __init__(self, alias: TypeAlias) -> None:
+        self.stack: list[tuple[TypeAlias, tuple[Type, ...]]] = [(alias, tuple(alias.alias_tvars))]
+
+    def _resolve(self, t: Type, env: dict[TypeVarId, Type]) -> tuple[Type, dict[TypeVarId, Type]]:
+        """Substitute type variables from env, dropping consumed variables.
+
+        Type variables are dropped once substituted, so that a replacement containing
+        the same type variable (as in `G = Union[T, G[List[T]]]`) doesn't expand forever;
+        this mirrors how ExpandTypeVisitor doesn't look inside a substituted value.
+        """
+        seen: set[TypeVarId] = set()
+        while isinstance(t, (TypeVarType, TypeVarTupleType, ParamSpecType)):
+            if t.id in seen or t.id not in env:
+                break
+            seen.add(t.id)
+            repl = env[t.id]
+            if repl is t:
+                break
+            env = {k: v for k, v in env.items() if k not in seen}
+            t = repl
+        return t, env
+
+    def _is_active(self, alias: TypeAlias) -> bool:
+        return any(active is alias for active, _ in self.stack)
+
+    def _is_active_application(self, alias: TypeAlias, args: list[Type]) -> bool:
+        for active, active_args in self.stack:
+            if active is alias and len(active_args) == len(args):
+                if all(a == b for a, b in zip(active_args, args)):
+                    return True
+        return False
+
+    def _extend_env(
+        self, alias: TypeAlias, args: list[Type], env: dict[TypeVarId, Type]
+    ) -> dict[TypeVarId, Type]:
+        new_env = dict(env)
+        if alias.tvar_tuple_index is None:
+            for tvar, arg in zip(alias.alias_tvars, args):
+                new_env[tvar.id] = arg
+        else:
+            prefix = alias.tvar_tuple_index
+            suffix = len(alias.alias_tvars) - prefix - 1
+            start, middle, end = split_with_prefix_and_suffix(tuple(args), prefix, suffix)
+            tvar = alias.alias_tvars[prefix]
+            assert isinstance(tvar, TypeVarTupleType)
+            new_env[tvar.id] = TupleType(list(middle), tvar.tuple_fallback)
+            for v, sub in zip(
+                alias.alias_tvars[:prefix] + alias.alias_tvars[prefix + 1 :], start + end
+            ):
+                new_env[v.id] = sub
+        return new_env
+
+    def _walk_normal(self, t: Type, env: dict[TypeVarId, Type]) -> bool:
+        """Walk a type in a normal (non-forced) position."""
+        t, env = self._resolve(t, env)
+        if isinstance(t, TypeAliasType):
+            alias = t.alias
+            if alias is None or not t.args:
+                # Non-generic alias nodes are left unexpanded by traversers, so they
+                # cannot cause unbounded expansion here.
+                return False
+            if alias.no_args:
+                return any(self._walk_normal(arg, env) for arg in t.args)
+            if self._is_active_application(alias, t.args):
+                return False
+            self.stack.append((alias, tuple(t.args)))
+            try:
+                return self._walk_forced(alias.target, self._extend_env(alias, t.args, env))
+            finally:
+                self.stack.pop()
+        return self._walk_proper(t, env)
+
+    def _walk_forced(
+        self,
+        t: Type,
+        env: dict[TypeVarId, Type],
+        *,
+        split_unions: bool = False,
+        in_type_form: bool = False,
+    ) -> bool:
+        """Walk a type whose alias expansion is forced to a proper type.
+
+        If split_unions is set, unions are normalized like TypeType.make_normalized() does.
+        in_type_form tells whether we are forcing the item of a type[...] or TypeForm[...].
+        """
+        pushed = 0
+        while True:
+            t, env = self._resolve(t, env)
+            if not isinstance(t, TypeAliasType):
+                break
+            alias = t.alias
+            if alias is None:
+                return False
+            if alias.no_args:
+                return any(self._walk_normal(arg, env) for arg in t.args)
+            if self._is_active(alias):
+                # Expanding this alias again at the top level would loop in
+                # get_proper_type(); only report it if forced by a type[...] item.
+                return in_type_form
+            self.stack.append((alias, tuple(t.args)))
+            pushed += 1
+            env = self._extend_env(alias, t.args, env)
+            t = alias.target
+        try:
+            # We must not expand aliases here, so plain isinstance() is intentional.
+            if isinstance(t, UnionType):  # type: ignore[misc]
+                if split_unions:
+                    return any(
+                        self._walk_forced(item, env, split_unions=True, in_type_form=True)
+                        for item in t.items
+                    )
+                return any(self._walk_normal(item, env) for item in t.items)
+            return self._walk_proper(t, env)
+        finally:
+            del self.stack[len(self.stack) - pushed :]
+
+    def _walk_proper(self, t: Type, env: dict[TypeVarId, Type]) -> bool:
+        """Walk the components of a proper type, mostly in normal positions."""
+        if isinstance(t, TypeAliasType):
+            return False
+        # The caller only passes types that were not expanded on purpose, so plain
+        # isinstance() checks are safe here (and get_proper_type() would recurse).
+        if isinstance(t, TypeType):  # type: ignore[misc]
+            return self._walk_forced(
+                t.item, env, split_unions=not t.is_type_form, in_type_form=True
+            )
+        if isinstance(t, UnionType):  # type: ignore[misc]
+            return any(self._walk_normal(item, env) for item in t.items)
+        if isinstance(t, Instance):  # type: ignore[misc]
+            return any(self._walk_normal(arg, env) for arg in t.args)
+        if isinstance(t, TupleType):  # type: ignore[misc]
+            for item in t.items:
+                if isinstance(item, UnpackType):
+                    item = item.type
+                if self._walk_normal(item, env):
+                    return True
+            return False
+        if isinstance(t, CallableType):  # type: ignore[misc]
+            for item in t.arg_types:
+                if self._walk_normal(item, env):
+                    return True
+            for item in (t.ret_type, t.type_guard, t.type_is):
+                if item is not None and self._walk_normal(item, env):
+                    return True
+            return False
+        if isinstance(t, Overloaded):  # type: ignore[misc]
+            return any(self._walk_normal(item, env) for item in t.items)
+        if isinstance(t, TypedDictType):  # type: ignore[misc]
+            return any(self._walk_normal(item, env) for item in t.items.values())
+        if isinstance(t, UnpackType):
+            return self._walk_normal(t.type, env)
+        if isinstance(t, ParamSpecType):
+            return any(self._walk_normal(item, env) for item in t.prefix.arg_types)
+        return False
+
+    def find_cycle(self, target: Type) -> bool:
+        return self._walk_normal(target, {})
+
+
+def is_invalid_recursive_alias_through_type_form(alias: TypeAlias, target: Type) -> bool:
+    """Flag recursive aliases whose expansion cycle goes through a type[...] item.
+
+    Examples:
+        type Meta[T] = type[T]
+        type X = Meta[X]            # type[...] of itself
+        type Y = list[Meta[Y]]      # also, list[type[Y]]
+        type Z = int | Meta[Z]
+    """
+    return _RecursiveAliasTypeFormCycleFinder(alias).find_cycle(target)
 
 
 def get_bad_type_type_item(item: Type) -> str | None:

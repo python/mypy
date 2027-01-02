@@ -1090,3 +1090,18 @@ if TYPE_CHECKING:
 class Group(TypedDict):
     params: "Tuple[Alias, ...]"
 [builtins fixtures/tuple.pyi]
+
+[case testRecursiveAliasThroughTypeForm]
+# flags: --disable-error-code used-before-def
+from typing import Type, TypeVar, List, Tuple
+T = TypeVar("T")
+Meta = Type[T]
+X = Meta["X"]  # E: Invalid recursive alias: type[...] of itself
+Z = int | Meta["Z"]  # E: Invalid recursive alias: type[...] of itself
+Y = List[Meta["Y"]]  # E: Invalid recursive alias: type[...] of itself
+Y2 = Tuple[Meta["Y2"], int]  # E: Invalid recursive alias: type[...] of itself
+x: X
+reveal_type(x)  # N: Revealed type is "Any"
+y: Y
+reveal_type(y)  # N: Revealed type is "Any"
+[builtins fixtures/isinstancelist.pyi]
