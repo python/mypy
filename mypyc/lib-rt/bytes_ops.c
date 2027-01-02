@@ -82,6 +82,9 @@ PyObject *CPyBytes_GetSlice(PyObject *obj, CPyTagged start, CPyTagged end) {
             slice_len = 0;
         }
         if (PyBytes_Check(obj)) {
+            if (slice_len == len && PyBytes_CheckExact(obj)) {
+                return Py_NewRef(obj);
+            }
             return PyBytes_FromStringAndSize(PyBytes_AS_STRING(obj) + startn, slice_len);
         } else {
             return PyByteArray_FromStringAndSize(PyByteArray_AS_STRING(obj) + startn, slice_len);
