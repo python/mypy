@@ -7919,6 +7919,24 @@ class TestBCA(B1, C1, A2): pass
 class TestCAB(C1, A2, B1): pass
 class TestCBA(C1, B1, A2): pass
 
+[case testMetaClassConflictProtocolVariant]
+from abc import ABCMeta
+from typing import Protocol
+
+class M(type): ...
+class A(metaclass=ABCMeta): ...
+class B(metaclass=M): ...
+class P(Protocol): ...
+class Plain(A): ...
+class WithProto(A, P): ...
+class Valid(WithProto, metaclass=ABCMeta): ...
+class Y1(Plain, metaclass=M): ...  # E: Metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases \
+                                   # N: "__main__.M" (metaclass of "__main__.Y1") conflicts with "abc.ABCMeta" (metaclass of "__main__.A")
+class Y2(WithProto, metaclass=M): ...  # E: Metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases \
+                                       # N: "__main__.M" (metaclass of "__main__.Y2") conflicts with "abc.ABCMeta" (metaclass of "__main__.A")
+class InheritedMeta(WithProto, B): ...  # E: Metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases \
+                                       # N: "abc.ABCMeta" (metaclass of "__main__.A") conflicts with "__main__.M" (metaclass of "__main__.B")
+
 [case testGenericOverride]
 from typing import Generic, TypeVar, Any
 

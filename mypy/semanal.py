@@ -2919,16 +2919,24 @@ class SemanticAnalyzer(
     def recalculate_metaclass(self, defn: ClassDef, declared_metaclass: Instance | None) -> None:
         defn.info.declared_metaclass = declared_metaclass
         defn.info.metaclass_type = defn.info.calculate_metaclass_type()
-        if any(info.is_protocol for info in defn.info.mro):
-            if (
-                not defn.info.metaclass_type
+        if (
+            (
+                defn.info.metaclass_type is None
                 or defn.info.metaclass_type.type.fullname == "builtins.type"
-            ):
-                # All protocols and their subclasses have ABCMeta metaclass by default.
-                # TODO: add a metaclass conflict check if there is another metaclass.
-                abc_meta = self.named_type_or_none("abc.ABCMeta", [])
-                if abc_meta is not None:  # May be None in tests with incomplete lib-stub.
-                    defn.info.metaclass_type = abc_meta
+            )
+            and any(info.is_protocol for info in defn.info.mro)
+            # metaclass_type being None can be the result of a metaclass conflict, in which case
+            # setting it to ABCMeta is unsafe.
+            # TODO: conflicts with a protocol's implicit ABCMeta are not detected, see #13979
+            and (
+                defn.info.metaclass_type is not None
+                or defn.info.explain_metaclass_conflict() is None
+            )
+        ):
+            # All protocols and their subclasses have ABCMeta metaclass by default.
+            abc_meta = self.named_type_or_none("abc.ABCMeta", [])
+            if abc_meta is not None:  # May be None in tests with incomplete lib-stub.
+                defn.info.metaclass_type = abc_meta
         if defn.info.metaclass_type and defn.info.metaclass_type.type.has_base("enum.EnumMeta"):
             defn.info.is_enum = True
             if defn.type_vars:
