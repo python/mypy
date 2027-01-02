@@ -622,7 +622,13 @@ def update_module_isolated(
         # Parse error somewhere in the program -- a blocker
         assert err.module_with_blocker
         restore([module] + [st.id for st in new_modules])
-        return BlockedUpdate(err.module_with_blocker, path, [], err.messages)
+        blocker = err.module_with_blocker
+        if blocker == module:
+            return BlockedUpdate(module, path, [], err.messages)
+        blocker_path = manager.find_module_cache.find_module(blocker, fast_path=True)
+        if not isinstance(blocker_path, str):
+            blocker_path = path
+        return BlockedUpdate(blocker, blocker_path, [(module, path)], err.messages)
 
     # Reparsing the file may have brought in dependencies that we
     # didn't have before. Make sure that they are loaded to restore
