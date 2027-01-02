@@ -1,6 +1,6 @@
 """Tests for the SQLite metadata store, in particular when using multiple shards.
 
-Most other tests use only a single shard, since it's faster (see use_single_cache_shard()).
+Most other tests use only two shards, since it's faster (see use_few_cache_shards()).
 """
 
 from __future__ import annotations
