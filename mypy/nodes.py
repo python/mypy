@@ -455,6 +455,7 @@ class MypyFile(SymbolNode):
         "imports",
         "ignored_lines",
         "skipped_lines",
+        "unreachable_lines",
         "is_stub",
         "is_cache_skeleton",
         "is_partial_stub_package",
@@ -490,6 +491,8 @@ class MypyFile(SymbolNode):
     # Lines that were skipped during semantic analysis e.g. due to ALWAYS_FALSE, MYPY_FALSE,
     # or platform/version checks. Those lines would not be type-checked.
     skipped_lines: set[int]
+    # Lines found unreachable by type checking (including calls returning Never).
+    unreachable_lines: set[int]
     # Is this file represented by a stub file (.pyi)?
     is_stub: bool
     # Is this loaded from the cache and thus missing the actual body of the file?
@@ -529,6 +532,7 @@ class MypyFile(SymbolNode):
         else:
             self.ignored_lines = {}
         self.skipped_lines = set()
+        self.unreachable_lines = set()
 
         self.path = ""
         self.is_stub = False

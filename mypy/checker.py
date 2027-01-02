@@ -499,7 +499,9 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self.binder = ConditionalTypeBinder(options)
         self.globals_binder = self.binder
         self.globals = tree.names
-        self.globals_unreachable: set[int] = set()
+        # Keep reachability with the AST across fine-grained rechecks, even when
+        # the TypeChecker is freed and recreated.
+        self.globals_unreachable = tree.unreachable_lines
         self.return_types = []
         self.dynamic_funcs = []
         self.partial_types = []
@@ -584,7 +586,6 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self.partial_types = []
         self.inferred_attribute_types = None
         self.scope = CheckerScope(self.tree)
-        self.globals_unreachable.clear()
 
     def mark_unreachable(self, block: list[Statement], after: Statement) -> None:
         """Marks all statements in block after a given one (inclusive) as unreachable."""
@@ -601,6 +602,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
         Deferred functions will be processed by check_second_pass().
         """
+        self.globals_unreachable.clear()
         self.recurse_into_functions = recurse_into_functions
         with state.strict_optional_set(self.options.strict_optional), checker_state.set(self):
             self.errors.set_file(
@@ -702,6 +704,10 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         if isinstance(node, MypyFile):
             self.check_top_level(node)
         else:
+            # Fine-grained rechecks can reach a function directly, bypassing the
+            # enclosing module's control flow.
+            if node.line in self.globals_unreachable and not self.options.check_unreachable:
+                return
             with self.binder.top_frame_context():
                 # TODO: use impl_only in the daemon as well.
                 if not impl_only:
@@ -741,10 +747,18 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
     def check_top_level(self, node: MypyFile) -> None:
         """Check only the top-level of a module, skipping function definitions."""
+        self.globals_unreachable.clear()
         with self.enter_partial_types():
             with self.binder.top_frame_context():
+                marked_unreachable = False
                 for d in node.defs:
-                    d.accept(self)
+                    if self.binder.is_unreachable():
+                        if not marked_unreachable:
+                            self.mark_unreachable(node.defs, after=d)
+                            marked_unreachable = True
+                        if not self.options.check_unreachable:
+                            break
+                    self.accept(d)
 
         assert not self.current_node_deferred
         # TODO: Handle __all__
