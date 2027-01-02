@@ -414,6 +414,31 @@ a.py:1: error: Simple statements must be separated by newlines or semicolons
 ==
 a.py:2: error: "int" not callable
 
+[case testDeferredModuleNotRecheckedAfterBlockerClears]
+[file a.py]
+x = 1
+[file b.py]
+y = 1
+[file c.py]
+z = 1
+[file a.py.2]
+x =
+[file b.py.3]
+y = 2
+[file a.py.4]
+x = 3
+[file c.py.5]
+z = 2
+[rechecked3 a, b]
+[rechecked4 c]
+[out]
+==
+a.py:1: error: Expected an expression
+==
+a.py:1: error: Expected an expression
+==
+==
+
 [case testInitialBlocker]
 # cmd: mypy a.py b.py
 [file a.py]
