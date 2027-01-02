@@ -670,6 +670,33 @@ def check_final_member(name: str, info: TypeInfo, msg: MessageBuilder, ctx: Cont
             msg.cant_assign_to_final(name, attr_assign=True, ctx=ctx)
 
 
+def metaclass_instance_for_type_obj(descriptor_type: Type) -> Instance | None:
+    """Return the class object viewed as an instance of its metaclass, if any."""
+    proper = get_proper_type(descriptor_type)
+    if isinstance(proper, FunctionLike) and proper.is_type_obj():
+        # The fallback of a type object callable is its metaclass instance:
+        # the class object itself is an instance of its metaclass.
+        return proper.fallback
+    if isinstance(proper, TypeType):
+        item = proper.item
+        if isinstance(item, Instance):
+            return item.type.metaclass_type
+    return None
+
+
+def is_type_obj_with_metaclass_descriptor(descriptor_type: Type, mx: MemberContext) -> bool:
+    """Check descriptor methods on the metaclass of a stored class object."""
+    meta = metaclass_instance_for_type_obj(descriptor_type)
+    if meta is None:
+        return False
+    if mx.is_lvalue:
+        # Only instance assignment invokes a descriptor in the owner class.
+        # Assignment on the class itself can only invoke a descriptor on its metaclass.
+        target = get_proper_type(mx.self_type)
+        return isinstance(target, Instance) and meta.type.has_readable_member("__set__")
+    return meta.type.has_readable_member("__get__")
+
+
 def analyze_descriptor_access(descriptor_type: Type, mx: MemberContext) -> Type:
     """Type check descriptor access.
 
@@ -689,6 +716,13 @@ def analyze_descriptor_access(descriptor_type: Type, mx: MemberContext) -> Type:
         return make_simplified_union(
             [analyze_descriptor_access(typ, mx) for typ in descriptor_type.items]
         )
+    elif is_type_obj_with_metaclass_descriptor(descriptor_type, mx):
+        # A class object can be a descriptor via methods on its metaclass.
+        # Delegate using the metaclass instance in place of the class object.
+        assert isinstance(descriptor_type, (FunctionLike, TypeType))
+        meta = metaclass_instance_for_type_obj(descriptor_type)
+        assert meta is not None
+        return analyze_descriptor_access(meta, mx)
     elif not isinstance(descriptor_type, Instance):
         return orig_descriptor_type
 
@@ -1318,7 +1352,14 @@ def analyze_class_attribute_access(
         mx.not_ready_callback(name, mx.context)
         return AnyType(TypeOfAny.special_form)
 
-    if isinstance(node.node, (TypeInfo, TypeAlias, MypyFile, TypeVarLikeExpr)):
+    if isinstance(node.node, TypeInfo):
+        # A nested class may itself be a descriptor via its metaclass.
+        result = mx.chk.expr_checker.analyze_static_reference(node.node, mx.context, mx.is_lvalue)
+        if not mx.is_lvalue:
+            result = analyze_descriptor_access(result, mx)
+        return result
+
+    if isinstance(node.node, (TypeAlias, MypyFile, TypeVarLikeExpr)):
         # TODO: should we apply class plugin here (similar to instance access)?
         return mx.chk.expr_checker.analyze_static_reference(node.node, mx.context, mx.is_lvalue)
 

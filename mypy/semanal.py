@@ -3530,6 +3530,18 @@ class SemanticAnalyzer(
         Note: this function should be only called for expressions where self.should_wait_rhs()
         returns False, keep these two functions "in sync".
         """
+        if (
+            isinstance(rv, MemberExpr)
+            and isinstance(rv.node, TypeInfo)
+            and rv.node.metaclass_type is not None
+            and rv.node.metaclass_type.type.has_readable_member("__get__")
+            and isinstance(rv.expr, RefExpr)
+            and isinstance(rv.expr.node, (TypeInfo, Var))
+        ):
+            # A nested class whose metaclass defines __get__ is a descriptor:
+            # ``Alias = Outer.Inner`` evaluates to the __get__ result at
+            # runtime, so it defines a regular variable, not a type alias.
+            return False
         if isinstance(rv, RefExpr) and self.is_type_ref(rv, bare=True):
             return True
         if isinstance(rv, IndexExpr) and self.is_type_ref(rv.base, bare=False):
@@ -4834,7 +4846,15 @@ class SemanticAnalyzer(
             ):
                 for func in self.scope.functions:
                     mark_as_top_level(func)
-        self.check_lvalue_validity(lval.node, lval)
+        # A nested class can be a data descriptor via its metaclass.  Assigning
+        # it through an instance calls __set__ rather than replacing the class.
+        if not (
+            self.is_self_member_ref(lval)
+            and isinstance(lval.node, TypeInfo)
+            and lval.node.metaclass_type is not None
+            and lval.node.metaclass_type.type.has_readable_member("__set__")
+        ):
+            self.check_lvalue_validity(lval.node, lval)
 
     def is_self_member_ref(self, memberexpr: MemberExpr) -> bool:
         """Does memberexpr to refer to an attribute of self?"""
