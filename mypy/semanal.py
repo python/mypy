@@ -3837,14 +3837,29 @@ class SemanticAnalyzer(
 
         Returns True if Final[...] was present.
         """
-        if not s.unanalyzed_type or not self.is_final_type(s.unanalyzed_type):
+        if not s.unanalyzed_type:
             return False
-        assert isinstance(s.unanalyzed_type, UnboundType)
-        if len(s.unanalyzed_type.args) > 1:
-            self.fail("Final[...] takes at most one type argument", s.unanalyzed_type)
+        final_type: Type | None = None
+        classvar_type: UnboundType | None = None
+        if self.is_final_type(s.unanalyzed_type):
+            final_type = s.unanalyzed_type
+        elif (
+            self.options.python_version >= (3, 13)
+            and isinstance(s.unanalyzed_type, UnboundType)
+            and self.is_classvar(s.unanalyzed_type)
+            and len(s.unanalyzed_type.args) == 1
+            and self.is_final_type(s.unanalyzed_type.args[0])
+        ):
+            classvar_type = s.unanalyzed_type
+            final_type = s.unanalyzed_type.args[0]
+        if final_type is None:
+            return False
+        assert isinstance(final_type, UnboundType)
+        if len(final_type.args) > 1:
+            self.fail("Final[...] takes at most one type argument", final_type)
         invalid_bare_final = False
-        if not s.unanalyzed_type.args:
-            s.type = None
+        if not final_type.args:
+            s.type = classvar_type.copy_modified(args=[]) if classvar_type else None
             if (
                 isinstance(s.rvalue, TempNode)
                 and s.rvalue.no_rhs
@@ -3854,7 +3869,8 @@ class SemanticAnalyzer(
                 invalid_bare_final = True
                 self.fail("Type in Final[...] can only be omitted if there is an initializer", s)
         else:
-            s.type = s.unanalyzed_type.args[0]
+            inner = final_type.args[0]
+            s.type = classvar_type.copy_modified(args=[inner]) if classvar_type else inner
 
         if (
             s.type is not None

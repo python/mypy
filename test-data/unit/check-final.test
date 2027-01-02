@@ -1134,6 +1134,19 @@ class A:
     b: ClassVar[Final[int]] = 1
     c: ClassVar[Final] = 1
 
+[case testFinalUsedWithClassVarReverseAfterPy313]
+# flags: --python-version 3.13
+from typing import Final, ClassVar
+
+class A:
+    a: ClassVar[Final[int]] = 1
+
+reveal_type(A.a)  # N: Revealed type is "builtins.int"
+A.a = 2  # E: Cannot assign to final attribute "a"
+
+class B(A):
+    a = 2  # E: Cannot assign to final name "a"
+
 [case testFinalClassWithAbstractMethod]
 from typing import final
 from abc import ABC, abstractmethod
