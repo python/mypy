@@ -411,6 +411,8 @@ class SemanticAnalyzer(
 
     # Stack of functions being analyzed
     function_stack: list[FuncItem]
+    # Scope depths of generator expression bodies, excluding their first iterable.
+    generator_expression_scopes: list[int]
 
     # Set to True if semantic analysis defines a name, or replaces a
     # placeholder definition. If some iteration makes no progress,
@@ -487,6 +489,7 @@ class SemanticAnalyzer(
         self.incomplete_type_stack: list[bool] = []
         self.tvar_scope = TypeVarLikeScope()
         self.function_stack = []
+        self.generator_expression_scopes = []
         self.block_depth = [0]
         self.loop_depth = [0]
         self.errors = errors
@@ -6483,35 +6486,20 @@ class SemanticAnalyzer(
                 expr.types[i] = analyzed
 
     def visit_list_comprehension(self, expr: ListComprehension) -> None:
-        if any(expr.generator.is_async):
-            if (
-                not self.is_func_scope()
-                or not self.function_stack
-                or not self.function_stack[-1].is_coroutine
-            ):
-                self.fail(message_registry.ASYNC_FOR_OUTSIDE_COROUTINE, expr, code=codes.SYNTAX)
+        if any(expr.generator.is_async) and not self.in_async_comprehension_context():
+            self.fail(message_registry.ASYNC_FOR_OUTSIDE_COROUTINE, expr, code=codes.SYNTAX)
 
-        expr.generator.accept(self)
+        self.analyze_generator_expression(expr.generator, is_generator=False)
 
     def visit_set_comprehension(self, expr: SetComprehension) -> None:
-        if any(expr.generator.is_async):
-            if (
-                not self.is_func_scope()
-                or not self.function_stack
-                or not self.function_stack[-1].is_coroutine
-            ):
-                self.fail(message_registry.ASYNC_FOR_OUTSIDE_COROUTINE, expr, code=codes.SYNTAX)
+        if any(expr.generator.is_async) and not self.in_async_comprehension_context():
+            self.fail(message_registry.ASYNC_FOR_OUTSIDE_COROUTINE, expr, code=codes.SYNTAX)
 
-        expr.generator.accept(self)
+        self.analyze_generator_expression(expr.generator, is_generator=False)
 
     def visit_dictionary_comprehension(self, expr: DictionaryComprehension) -> None:
-        if any(expr.is_async):
-            if (
-                not self.is_func_scope()
-                or not self.function_stack
-                or not self.function_stack[-1].is_coroutine
-            ):
-                self.fail(message_registry.ASYNC_FOR_OUTSIDE_COROUTINE, expr, code=codes.SYNTAX)
+        if any(expr.is_async) and not self.in_async_comprehension_context():
+            self.fail(message_registry.ASYNC_FOR_OUTSIDE_COROUTINE, expr, code=codes.SYNTAX)
 
         with self.enter(expr):
             self.analyze_comp_for(expr)
@@ -6521,11 +6509,32 @@ class SemanticAnalyzer(
         self.analyze_comp_for_2(expr)
 
     def visit_generator_expr(self, expr: GeneratorExpr) -> None:
+        self.analyze_generator_expression(expr, is_generator=True)
+
+    def in_async_comprehension_context(self) -> bool:
+        if not self.is_func_scope():
+            return False
+        if self.function_stack and self.function_stack[-1].is_coroutine:
+            return True
+        # A generator expression can itself be an async generator. Its body
+        # executes in its own scope, but its first iterable does not.
+        return bool(
+            self.generator_expression_scopes
+            and SCOPE_FUNC not in self.scope_stack[self.generator_expression_scopes[-1] :]
+        )
+
+    def analyze_generator_expression(self, expr: GeneratorExpr, *, is_generator: bool) -> None:
         if isinstance(expr.left_expr, StarExpr):
             expr.left_expr.valid = True
         with self.enter(expr):
-            self.analyze_comp_for(expr)
-            expr.left_expr.accept(self)
+            if is_generator:
+                self.generator_expression_scopes.append(len(self.scope_stack))
+            try:
+                self.analyze_comp_for(expr)
+                expr.left_expr.accept(self)
+            finally:
+                if is_generator:
+                    self.generator_expression_scopes.pop()
         self.analyze_comp_for_2(expr)
 
     def analyze_comp_for(self, expr: GeneratorExpr | DictionaryComprehension) -> None:
@@ -6587,18 +6596,19 @@ class SemanticAnalyzer(
             e.expr.accept(self)
 
     def visit_await_expr(self, expr: AwaitExpr) -> None:
-        if not self.is_func_scope() or not self.function_stack:
-            # We check both because is_function_scope() returns True inside comprehensions.
-            # This is not a blocker, because some environments (like ipython)
-            # support top level awaits.
-            self.fail('"await" outside function', expr, serious=True, code=codes.TOP_LEVEL_AWAIT)
-        elif not self.function_stack[-1].is_coroutine:
-            self.fail(
-                '"await" outside coroutine ("async def")',
-                expr,
-                serious=True,
-                code=codes.AWAIT_NOT_ASYNC,
-            )
+        if not self.in_async_comprehension_context():
+            if not self.is_func_scope() or not self.function_stack:
+                # Top-level awaits may be supported by environments such as IPython.
+                self.fail(
+                    '"await" outside function', expr, serious=True, code=codes.TOP_LEVEL_AWAIT
+                )
+            else:
+                self.fail(
+                    '"await" outside coroutine ("async def")',
+                    expr,
+                    serious=True,
+                    code=codes.AWAIT_NOT_ASYNC,
+                )
         expr.expr.accept(self)
 
     #

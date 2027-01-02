@@ -1064,6 +1064,46 @@ class L:
 [builtins fixtures/async_await.pyi]
 [typing fixtures/typing-async.pyi]
 
+[case testAwaitInGeneratorExpressionScope]
+# flags: --show-error-codes
+from typing import AsyncIterator, Iterator
+
+def items() -> Iterator[int]: ...
+async def values() -> AsyncIterator[int]:
+    yield 1
+async def get_items() -> Iterator[int]: ...
+async def get_value() -> int: ...
+
+(await get_value() for x in items())
+
+def generators() -> None:
+    (await get_value() for x in items())
+    (x async for x in values())
+    (x for x in items() if await get_value())
+    (x for x in items() for y in await get_items())
+    ([await get_value() for y in items()] for x in items())
+    ([y async for y in values()] for x in items())
+    (x for x in await get_items())  # E: "await" outside coroutine ("async def")  [await-not-async]
+    (x for x in (await get_items()))  # E: "await" outside coroutine ("async def")  [await-not-async]
+
+def comprehensions() -> None:
+    [x async for x in values()]  # E: "async for" outside async function  [syntax]
+    {x async for x in values()}  # E: "async for" outside async function  [syntax]
+    {x: x async for x in values()}  # E: "async for" outside async function  [syntax]
+    [await get_value() for x in items()]  # E: "await" outside coroutine ("async def")  [await-not-async]
+    {await get_value() for x in items()}  # E: "await" outside coroutine ("async def")  [await-not-async]
+    {x: await get_value() for x in items()}  # E: "await" outside coroutine ("async def")  [await-not-async]
+    [x for x in items() if await get_value()]  # E: "await" outside coroutine ("async def")  [await-not-async]
+    {x: x for x in await get_items()}  # E: "await" outside coroutine ("async def")  [await-not-async]
+    ([await get_value() for y in items()] for x in [await get_value()])  # E: "await" outside coroutine ("async def")  [await-not-async]
+
+async def valid() -> None:
+    [await get_value() async for x in values()]
+    {x: await get_value() async for x in values()}
+    (await get_value() for x in items())
+[builtins fixtures/async_await.pyi]
+[typing fixtures/typing-async.pyi]
+
 [case testInvalidComprehensionNoCrash]
 # flags: --show-error-codes
 async def foo(x: int) -> int: ...
