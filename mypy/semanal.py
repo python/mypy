@@ -342,9 +342,9 @@ FUTURE_IMPORTS: Final = {
 }
 
 
-# Special cased built-in classes that are needed for basic functionality and need to be
+# Special cased classes, by module, that are needed for basic functionality and need to be
 # available very early on.
-CORE_BUILTIN_CLASSES: Final = ["object", "bool", "function"]
+CORE_CLASSES: Final = {"builtins": ("object", "bool"), "types": ("FunctionType",)}
 
 
 # Python has several different scope/namespace kinds with subtly different semantics.
@@ -613,6 +613,8 @@ class SemanticAnalyzer(
         """Prepare a freshly parsed file for semantic analysis."""
         if "builtins" in self.modules:
             file_node.names["__builtins__"] = SymbolTableNode(GDEF, self.modules["builtins"])
+        if file_node.fullname in CORE_CLASSES:
+            self.add_core_classes(file_node)
         if file_node.fullname == "builtins":
             self.prepare_builtins_namespace(file_node)
         if file_node.fullname == "typing":
@@ -651,6 +653,18 @@ class SemanticAnalyzer(
 
         helper(file_node.defs)
 
+    def add_core_classes(self, file_node: MypyFile) -> None:
+        """Add empty definitions for the core classes of a module.
+
+        They are required for basic operation and will be completed later on.
+        """
+        module = file_node.fullname
+        for name in CORE_CLASSES[module]:
+            cdef = ClassDef(name, Block([]))  # Dummy ClassDef, will be replaced later
+            info = TypeInfo(SymbolTable(), cdef, module)
+            info._fullname = f"{module}.{name}"
+            file_node.names[name] = SymbolTableNode(GDEF, info)
+
     def prepare_builtins_namespace(self, file_node: MypyFile) -> None:
         """Add certain special-cased definitions to the builtins module.
 
@@ -658,14 +672,6 @@ class SemanticAnalyzer(
         normally from the AST.
         """
         names = file_node.names
-
-        # Add empty definition for core built-in classes, since they are required for basic
-        # operation. These will be completed later on.
-        for name in CORE_BUILTIN_CLASSES:
-            cdef = ClassDef(name, Block([]))  # Dummy ClassDef, will be replaced later
-            info = TypeInfo(SymbolTable(), cdef, "builtins")
-            info._fullname = f"builtins.{name}"
-            names[name] = SymbolTableNode(GDEF, info)
 
         bool_info = names["bool"].node
         assert isinstance(bool_info, TypeInfo)
@@ -1979,7 +1985,7 @@ class SemanticAnalyzer(
 
     def analyze_class(self, defn: ClassDef) -> None:
         fullname = self.qualified_name(defn.name)
-        if not defn.info and not self.is_core_builtin_class(defn):
+        if not defn.info and not self.is_core_class(defn):
             # Add placeholder so that self-references in base classes can be
             # resolved.  We don't want this to cause a deferral, since if there
             # are no incomplete references, we'll replace this with a TypeInfo
@@ -2129,8 +2135,8 @@ class SemanticAnalyzer(
         else:
             assert False, f"Unexpected special alias type: {type(target)}"
 
-    def is_core_builtin_class(self, defn: ClassDef) -> bool:
-        return self.cur_mod_id == "builtins" and defn.name in CORE_BUILTIN_CLASSES
+    def is_core_class(self, defn: ClassDef) -> bool:
+        return defn.name in CORE_CLASSES.get(self.cur_mod_id, ())
 
     def analyze_class_body_common(self, defn: ClassDef) -> None:
         """Parts of class body analysis that are common to all kinds of class defs."""
@@ -2569,12 +2575,8 @@ class SemanticAnalyzer(
             self.add_global_symbol(defn.name, defn, defn.info)
 
     def make_empty_type_info(self, defn: ClassDef) -> TypeInfo:
-        if (
-            self.is_module_scope()
-            and self.cur_mod_id == "builtins"
-            and defn.name in CORE_BUILTIN_CLASSES
-        ):
-            # Special case core built-in classes. A TypeInfo was already
+        if self.is_module_scope() and self.is_core_class(defn):
+            # Special case core classes. A TypeInfo was already
             # created for it before semantic analysis, but with a dummy
             # ClassDef. Patch the real ClassDef object.
             info = self.globals[defn.name].node
@@ -7049,7 +7051,6 @@ class SemanticAnalyzer(
         """
         # TODO: unify/clean-up/simplify lookup methods, see #4157.
         module, name = fullname.rsplit(".", maxsplit=1)
-
         if module in self.modules:
             # If the module exists, look up the name in the module.
             # This is the common case.
@@ -7101,7 +7102,7 @@ class SemanticAnalyzer(
 
     def function_type(self) -> Instance:
         if self._function_type is None:
-            self._function_type = self.named_type("builtins.function")
+            self._function_type = self.named_type("types.FunctionType")
         return self._function_type
 
     def named_type(self, fullname: str, args: list[Type] | None = None) -> Instance:

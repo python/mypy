@@ -143,14 +143,16 @@ class C:
     def __contains__(self, a: A) -> bool:
         pass
 [file builtins.py]
+import types
 class object:
   def __init__(self): pass
 class bool: pass
 class int: pass
 class type: pass
-class function: pass
 class str: pass
 class dict: pass
+[file types.py]
+class FunctionType: pass
 
 [case testBinaryOperationsWithDynamicAsRightOperand]
 from typing import Any
@@ -216,14 +218,16 @@ class A:
 
 class C: pass
 [file builtins.py]
+import types
 class object:
   def __init__(self): pass
 class bool: pass
 class int: pass
 class type: pass
-class function: pass
 class str: pass
 class dict: pass
+[file types.py]
+class FunctionType: pass
 
 [case testDynamicWithUnaryExpressions]
 from typing import Any

@@ -1,4 +1,6 @@
 # tuple definition from typeshed,
+import types
+
 from typing import (
     Generic,
     Sequence,

@@ -3,6 +3,8 @@
 # This is a simpler version of tuple.py which is useful
 # and makes some test cases easier to write/debug.
 
+import types
+
 from typing import Iterable, TypeVar, Generic
 
 T = TypeVar('T', covariant=True)
@@ -13,7 +15,6 @@ class object:
 class type: pass
 class tuple(Generic[T]):
     def __getitem__(self, x: int) -> T: pass
-class function: pass
 
 # We need int for indexing tuples.
 class int: pass

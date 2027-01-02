@@ -1253,6 +1253,7 @@ class SupportsIndex(Protocol):
 # mypy: strict-optional
 "x"[1:]
 [file builtins.py]
+import types
 from typing import Generic, TypeVar
 
 _StartT = TypeVar("_StartT", covariant=True)
@@ -1263,7 +1264,6 @@ class object:
     def __init__(self) -> None: pass
 class type: pass
 class tuple(Generic[_StartT]): pass
-class function: pass
 class int: pass
 class str:
     def __getitem__(self, index: slice[int | None]) -> str: pass

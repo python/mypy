@@ -1,3 +1,5 @@
+import types
+
 from typing import TypeVar, Iterable
 
 T = TypeVar('T')

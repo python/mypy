@@ -954,6 +954,7 @@ if int():
     b = s in t
 
 [file builtins.py]
+import types
 from typing import TypeVar, Generic
 _T = TypeVar('_T')
 class object:
@@ -966,8 +967,9 @@ class int: pass
 class str: pass
 class bool: pass
 class type: pass
-class function: pass
 class dict: pass
+[file types.py]
+class FunctionType: pass
 
 
 -- For loop over tuple
