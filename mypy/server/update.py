@@ -238,6 +238,15 @@ class FineGrainedBuildManager:
         if not changed_modules:
             return self.previous_messages
 
+        # Errors from the previous build must not carry over: a file whose
+        # error is reported again in this update would trip the
+        # flushed_files assertion in errors.py, and stale errors from
+        # files that are no longer triggered would leak into the result.
+        # This matters when the only changes are in files that get skipped
+        # early (for example a removed stdlib import) while an unrelated
+        # file still has errors.
+        self.manager.errors.reset()
+
         # Reset find_module's caches for the new build.
         self.manager.find_module_cache.clear()
 
