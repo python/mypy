@@ -3789,3 +3789,39 @@ class C:
 # The type variable id below must be small (say under a hundred).
 reveal_type(C().meth)  # N: Revealed type is "def [S] (x: S`91) -> S`91"
 [builtins fixtures/tuple.pyi]
+
+[case testExpressionCacheWorksInNestedCallWithoutOuterTypeContextInstanceCall]
+from typing import overload, TypeVar, Generic
+
+T = TypeVar("T")
+S = TypeVar("S")
+
+class A(Generic[T]): ...
+class B(Generic[T]): ...
+class C(Generic[T]): ...
+class D(Generic[T]): ...
+
+class F:
+    @overload
+    def __call__(self, x: A[T]) -> A[T]: ...
+    @overload
+    def __call__(self, x: B[T]) -> B[T]: ...
+    @overload
+    def __call__(self, x: C[T]) -> C[T]: ...
+    @overload
+    def __call__(self, x: D[T]) -> D[T]: ...
+    @overload
+    def __call__(self, x: T) -> T: ...
+    def __call__(self, x):
+        pass
+
+f: F
+x = f(f(f(f(f(f(f(1)))))))
+reveal_type(x)  # N: Revealed type is "builtins.int"
+
+class C2:
+    def meth(self, x: S) -> S: ...
+
+# The type variable id below must be small (say under a hundred).
+reveal_type(C2().meth)  # N: Revealed type is "def [S] (x: S`71) -> S`71"
+[builtins fixtures/tuple.pyi]

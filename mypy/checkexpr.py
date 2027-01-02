@@ -342,6 +342,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
             tuple[int, Type, list[ErrorInfo], dict[Expression, Type]],
         ] = {}
         self.freshen_cache: dict[tuple[Context, CallableType], CallableType] = {}
+        self.call_member_cache: dict[tuple[Context, Instance, Type, bool], Type] = {}
         self.in_lambda_expr = False
 
         self._literal_true: Instance | None = None
@@ -350,6 +351,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
     def reset(self) -> None:
         self.expr_cache.clear()
         self.freshen_cache.clear()
+        self.call_member_cache.clear()
 
     def visit_name_expr(self, e: NameExpr) -> Type:
         """Type check a name expression.
@@ -1625,17 +1627,37 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         elif isinstance(callee, UnionType):
             return self.check_union_call(callee, args, arg_kinds, arg_names, context)
         elif isinstance(callee, Instance):
-            call_function = analyze_member_access(
-                "__call__",
-                callee,
-                context,
-                is_lvalue=False,
-                is_super=False,
-                is_operator=True,
-                original_type=original_type or callee,
-                chk=self.chk,
-                in_literal_context=self.is_literal_context(),
-            )
+            # Cache the __call__ member access per call context, like freshen_cache
+            # above for plain functions (#22059). analyze_member_access freshens
+            # type variables on every call, so without this the freshened callee
+            # (and the type contexts derived from it) are new objects on every
+            # re-check of a nested instance call, the expression cache always
+            # misses, and checking nested calls takes exponential time (#22770).
+            cache_key = (context, callee, original_type or callee, self.is_literal_context())
+            call_function = self.call_member_cache.get(cache_key)
+            if call_function is None:
+                # Only cache clean results: analyze_member_access may emit errors
+                # (e.g. "not callable"), and exploratory passes discard errors, so
+                # reusing an error result would silently lose the error on the
+                # definitive pass.
+                with self.msg.filter_errors(
+                    filter_errors=True, save_filtered_errors=True
+                ) as filtered_msg:
+                    call_function = analyze_member_access(
+                        "__call__",
+                        callee,
+                        context,
+                        is_lvalue=False,
+                        is_super=False,
+                        is_operator=True,
+                        original_type=original_type or callee,
+                        chk=self.chk,
+                        in_literal_context=self.is_literal_context(),
+                    )
+                member_errors = filtered_msg.filtered_errors()
+                self.msg.add_errors(member_errors)
+                if not member_errors:
+                    self.call_member_cache[cache_key] = call_function
             callable_name = callee.type.fullname + ".__call__"
             # Apply method signature hook, if one exists
             call_function = self.transform_callee_type(
