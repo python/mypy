@@ -17,6 +17,7 @@ SLOW_MODULES = {
     "logging",
     "pathspec",
     "pprint",
+    "psutil",
     "tempfile",
     "textwrap",
     "tomllib",
