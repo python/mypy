@@ -4019,3 +4019,183 @@ def enum_then_dummy_class(arg: DummyClass | Literal[MyEnum.RELEVANT]):
         case _:
             pass  # E: Statement is unreachable
 [builtins fixtures/tuple.pyi]
+
+[case testMatchSequencePatternTupleUnionNoneSubpattern]
+# flags: --strict-equality --warn-unreachable
+from typing import Literal
+
+def f(v: tuple[Literal["a"], None] | tuple[Literal["b"], int]) -> None:
+    match v:
+        case ("a", None):
+            reveal_type(v)  # N: Revealed type is "tuple[Literal['a'], None]"
+        case _:
+            reveal_type(v)  # N: Revealed type is "tuple[Literal['b'], builtins.int]"
+
+def g(value: tuple[None, int] | tuple[int, None] | tuple[int, int]) -> None:
+    match value:
+        case (None, int(y)):
+            reveal_type(y)  # N: Revealed type is "builtins.int"
+        case (int(x), None):
+            reveal_type(x)  # N: Revealed type is "builtins.int"
+        case (int(x), int(y)):
+            reveal_type(x)  # N: Revealed type is "builtins.int"
+            reveal_type(y)  # N: Revealed type is "builtins.int"
+        case _:
+            pass  # E: Statement is unreachable
+
+def pass2_duplicate_case(
+    v: tuple[Literal["a"], None] | tuple[Literal["b"], int] | tuple[Literal["c"], int],
+) -> None:
+    match v:
+        case ("a", None):
+            pass
+        case ("a", None):  # E: Subclass of "int" and "NoneType" cannot exist: "NoneType" is final
+            pass  # E: Statement is unreachable
+        case _:
+            pass
+
+def pass2_or_arm_becomes_unreachable(
+    v: tuple[int, None] | tuple[int, int] | tuple[str, int],
+) -> None:
+    match v:
+        case (int(), None):
+            pass
+        case (int(), None | int()):  # E: Subclass of "int" and "NoneType" cannot exist: "NoneType" is final
+            pass
+        case _:
+            pass
+[builtins fixtures/tuple.pyi]
+
+[case testMatchSequencePatternTupleUnionClassNestedStarredVariadic]
+# flags: --strict-equality --warn-unreachable
+from typing import Literal, final
+
+@final
+class A:
+    pass
+
+@final
+class B:
+    pass
+
+def class_patterns(v: tuple[Literal["a"], A] | tuple[Literal["b"], B]) -> None:
+    match v:
+        case ("a", A() as a):
+            reveal_type(a)  # N: Revealed type is "__main__.A"
+        case ("b", B() as b):
+            reveal_type(b)  # N: Revealed type is "__main__.B"
+
+def nested_unions(
+    v: tuple[Literal["a"], tuple[Literal["x"], None] | tuple[Literal["y"], int]]
+    | tuple[Literal["b"], int],
+) -> None:
+    match v:
+        case ("a", ("x", None)):
+            reveal_type(v)  # N: Revealed type is "tuple[Literal['a'], tuple[Literal['x'], None]]"
+        case _:
+            pass
+
+def starred_union(v: tuple[Literal["a"], int, None] | tuple[Literal["b"], str, int]) -> None:
+    match v:
+        case ("a", *rest, None):
+            reveal_type(rest)  # N: Revealed type is "builtins.list[builtins.int]"
+        case _:
+            pass
+
+def variadic_and_fixed(v: tuple[int, ...] | tuple[None, int]) -> None:
+    match v:
+        case (None, int(y)):
+            reveal_type(y)  # N: Revealed type is "builtins.int"
+        case _:
+            pass
+[builtins fixtures/tuple.pyi]
+
+[case testMatchSequencePatternTupleUnionOrSubpattern]
+# flags: --strict-equality --warn-unreachable
+from typing import Literal, final
+
+@final
+class A:
+    pass
+
+@final
+class B:
+    pass
+
+def both_arms_reachable_none(v: tuple[int, int] | tuple[int, None]) -> None:
+    match v:
+        case (int(x), None | int()):
+            reveal_type(x)  # N: Revealed type is "builtins.int"
+
+def both_arms_reachable_classes(v: tuple[str, A] | tuple[str, B]) -> None:
+    match v:
+        case (str(s), A() | B()):
+            reveal_type(s)  # N: Revealed type is "builtins.str"
+
+def dead_or_arm_single_match(v: tuple[Literal["a"], int] | tuple[Literal["b"], str]) -> None:
+    match v:
+        case ("a", None | int()):  # E: Subclass of "int" and "NoneType" cannot exist: "NoneType" is final
+            pass
+        case _:
+            pass
+
+def dead_or_arm_all_matches(v: tuple[A, int] | tuple[B, int]) -> None:
+    match v:
+        case (A() | B(), None | int()):  # E: Subclass of "int" and "NoneType" cannot exist: "NoneType" is final
+            pass
+
+def dead_or_arm_distinct_types_same_span(v: tuple[A, int] | tuple[B, str]) -> None:
+    match v:
+        case (A() | B(), None | int() | str()):  # E: Subclass of "int" and "NoneType" cannot exist: "NoneType" is final \
+                                                 # E: Subclass of "str" and "NoneType" cannot exist: "NoneType" is final
+            pass
+
+def dead_or_arm_first_position(v: tuple[A, None] | tuple[B, int]) -> None:
+    match v:
+        case (B() | A(), None):  # E: Subclass of "A" and "B" cannot exist: "A" is final \
+                                 # E: Subclass of "A" and "B" cannot exist: "B" is final
+            pass
+        case _:
+            pass
+[builtins fixtures/tuple.pyi]
+
+[case testMatchSequencePatternTupleUnionUnreachableAndRealErrors]
+# flags: --strict-equality --warn-unreachable
+from typing import Literal
+
+class C:
+    x: int
+
+def unreachable_all_tuples(v: tuple[int, int] | tuple[int, str]) -> None:
+    match v:
+        case (None, x):  # E: Subclass of "int" and "NoneType" cannot exist: "NoneType" is final
+            pass  # E: Statement is unreachable
+
+def unreachable_mixed_non_sequence(v: tuple[int, int] | None) -> None:
+    match v:
+        case (int(x), None):  # E: Subclass of "int" and "NoneType" cannot exist: "NoneType" is final
+            pass  # E: Statement is unreachable
+
+def real_errors_preserved_when_matched(
+    v: tuple[Literal["a"], C] | tuple[Literal["b"], int],
+) -> None:
+    match v:
+        case ("a", C(unknown=1)):  # E: Class "__main__.C" has no attribute "unknown"
+            pass
+        case _:
+            pass
+
+def real_errors_preserved_when_unmatched(
+    v: tuple[Literal["a"], C] | tuple[Literal["b"], int],
+    w: tuple[Literal["a"], int, int] | tuple[Literal["b"], str, str],
+) -> None:
+    match v:
+        case ("c", C(unknown=1)):  # E: Class "__main__.C" has no attribute "unknown"
+            pass  # E: Statement is unreachable
+    match w:
+        case ("c", x, x):  # E: Multiple assignments to name "x" in pattern
+            pass  # E: Statement is unreachable
+    match v:
+        case ("c", int(y) | str()):  # E: Alternative patterns bind different names
+            pass  # E: Statement is unreachable
+[builtins fixtures/tuple.pyi]
