@@ -96,13 +96,9 @@ class _RecursiveAliasTypeFormCycleFinder:
     """
 
     def __init__(self, alias: TypeAlias) -> None:
-        self.stack: list[tuple[TypeAlias, tuple[Type, ...]]] = [
-            (alias, tuple(alias.alias_tvars))
-        ]
+        self.stack: list[tuple[TypeAlias, tuple[Type, ...]]] = [(alias, tuple(alias.alias_tvars))]
 
-    def _resolve(
-        self, t: Type, env: dict[TypeVarId, Type]
-    ) -> tuple[Type, dict[TypeVarId, Type]]:
+    def _resolve(self, t: Type, env: dict[TypeVarId, Type]) -> tuple[Type, dict[TypeVarId, Type]]:
         """Substitute type variables from env, dropping consumed variables.
 
         Type variables are dropped once substituted, so that a replacement containing
@@ -166,9 +162,7 @@ class _RecursiveAliasTypeFormCycleFinder:
                 return False
             self.stack.append((alias, tuple(t.args)))
             try:
-                return self._walk_forced(
-                    alias.target, self._extend_env(alias, t.args, env)
-                )
+                return self._walk_forced(alias.target, self._extend_env(alias, t.args, env))
             finally:
                 self.stack.pop()
         return self._walk_proper(t, env)
@@ -209,9 +203,7 @@ class _RecursiveAliasTypeFormCycleFinder:
             if isinstance(t, UnionType):  # type: ignore[misc]
                 if split_unions:
                     return any(
-                        self._walk_forced(
-                            item, env, split_unions=True, in_type_form=True
-                        )
+                        self._walk_forced(item, env, split_unions=True, in_type_form=True)
                         for item in t.items
                     )
                 return any(self._walk_normal(item, env) for item in t.items)
