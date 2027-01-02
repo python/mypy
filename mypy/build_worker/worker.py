@@ -86,6 +86,10 @@ def main(argv: list[str]) -> None:
     sys.setrecursionlimit(RECURSION_LIMIT)
     if sys.implementation.name == "cpython":
         gc.set_threshold(200 * 1000, 30, 30)
+        # Objects created during imports will stay around, so don't traverse them in GC.
+        gc.freeze()
+    # GC is disabled during imports (see __main__.py).
+    gc.enable()
 
     # The arguments are the status file used to communicate worker details, and a file with
     # serialized mypy options. Don't use argparse to keep startup fast, since only the

@@ -21,13 +21,6 @@ try:
 except ImportError:
     orjson = None
 
-try:
-    import psutil
-
-    PSUTIL_AVAILABLE = True
-except ImportError:
-    PSUTIL_AVAILABLE = False
-
 T = TypeVar("T")
 
 # Avoid importlib.resources, since importing it is slow.
@@ -991,10 +984,18 @@ def get_available_threads() -> int:
     if _AVAILABLE_THREADS is not None:
         return _AVAILABLE_THREADS
 
+    # Lazy import to speed up startup
+    try:
+        import psutil
+
+        psutil_available = True
+    except ImportError:
+        psutil_available = False
+
     # This takes into account -X cpu_count and/or PYTHON_CPU_COUNT, but always
     # counts virtual cores (which is not what we want for CPU bound tasks).
     os_cpu_count = os.cpu_count()
-    if PSUTIL_AVAILABLE:
+    if psutil_available:
         # Unlike os, psutil can determine number of physical cores.
         psutil_cpu_count = psutil.cpu_count(logical=False)
     else:
@@ -1013,7 +1014,7 @@ def get_available_threads() -> int:
     if sys.platform == "linux":
         affinity = os.sched_getaffinity(0)
     if (
-        PSUTIL_AVAILABLE
+        psutil_available
         # This matches platform availability in psutil docs.
         and (psutil.LINUX or psutil.WINDOWS or psutil.FREEBSD)
         # This is redundant, but needed for self-check.
