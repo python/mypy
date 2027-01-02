@@ -180,10 +180,7 @@ class ParallelWorkerCmdlineSuite(Suite):
             options_data = os.path.join(tmpdir, "options")
             python_path = os.path.join(tmpdir, "configured")
             env = {"PYTHONPATH": python_path, "MYPY_TEST_ENV": "preserved"}
-            for version_info, expected_flag in [
-                ((3, 10), []),
-                ((3, 11), ["-P"]),
-            ]:
+            for version_info, expected_flag in [((3, 10), []), ((3, 11), ["-P"])]:
                 fake_sys = SimpleNamespace(executable=sys.executable, version_info=version_info)
                 with (
                     mock.patch("mypy.build.sys", fake_sys),
@@ -231,13 +228,7 @@ class ParallelWorkerCmdlineSuite(Suite):
             os.mkdir(os.path.join(tmpdir, "target"))
             with open(os.path.join(tmpdir, "target", "main.py"), "w", encoding="utf-8") as f:
                 f.write("x: int = 1\n")
-            proc = subprocess.run(
-                cmd,
-                cwd=tmpdir,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            proc = subprocess.run(cmd, cwd=tmpdir, env=env, capture_output=True, text=True)
             assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
             assert "Success: no issues found" in proc.stdout
             assert not any(
