@@ -95,6 +95,20 @@ In these cases you can give the type explicitly using a type annotation:
    d: dict[str, int] = {}  # Create empty dictionary (str -> int)
 
 
+For the unannotated list below, mypy infers the common base class ``Animal``
+as the element type rather than a union. Use an explicit union if the list
+should accept dogs and cats but not every kind of animal:
+
+.. code-block:: python
+
+   class Animal: ...
+   class Dog(Animal): ...
+   class Cat(Animal): ...
+
+   animals = [Dog(), Cat()]  # Inferred type is list[Animal]
+   pets: list[Dog | Cat] = [Dog(), Cat()]
+
+
 Compatibility of container types
 ********************************
 
