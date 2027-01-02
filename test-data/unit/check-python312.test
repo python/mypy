@@ -2469,3 +2469,30 @@ reveal_type(a[0])  # N: Revealed type is "tuple[builtins.int, builtins.str]"
 reveal_type(a[1])  # N: Revealed type is "tuple[builtins.int, builtins.str]"
 reveal_type(a[2])  # N: Revealed type is "builtins.tuple[Any, ...]"
 [builtins fixtures/tuple.pyi]
+
+[case testRecursiveAliasThroughTypeFormNewSyntax]
+type Meta[T] = type[T]
+type X = Meta[X]  # E: Invalid recursive alias: type[...] of itself
+type Z = int | Meta[Z]  # E: Invalid recursive alias: type[...] of itself
+type Y = list[Meta[Y]]  # E: Invalid recursive alias: type[...] of itself
+type Y2 = tuple[Meta[Y2], int]  # E: Invalid recursive alias: type[...] of itself
+x: X
+reveal_type(x)  # N: Revealed type is "Any"
+y: Y
+reveal_type(y)  # N: Revealed type is "Any"
+
+# Recursive aliases that do not go through type[...] are still fine
+type J = int | list[J]
+type K = type[J]
+k: K
+reveal_type(k)  # N: Revealed type is "type[builtins.int] | type[builtins.list[builtins.int | builtins.list[...]]]"
+[builtins fixtures/tuple.pyi]
+[typing fixtures/typing-full.pyi]
+
+[case testRecursiveAliasThroughTypeFormInvalidSelf]
+type L[T] = type[T]
+type M[T] = list[L[M[T]]]  # E: Invalid recursive alias: type[...] of itself
+m: M[str]
+reveal_type(m)  # N: Revealed type is "Any"
+[builtins fixtures/tuple.pyi]
+[typing fixtures/typing-full.pyi]

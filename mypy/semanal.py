@@ -313,7 +313,11 @@ from mypy.types import (
     remove_dups,
     type_vars_as_args,
 )
-from mypy.types_utils import is_invalid_recursive_alias, store_argument_type
+from mypy.types_utils import (
+    is_invalid_recursive_alias,
+    is_invalid_recursive_alias_through_type_form,
+    store_argument_type,
+)
 from mypy.typevars import fill_typevars
 from mypy.util import correct_relative_import, is_dunder, module_prefix, unmangle, unnamed_function
 from mypy.visitor import NodeVisitor
@@ -4469,6 +4473,7 @@ class SemanticAnalyzer(
     ) -> None:
         """Prohibit and fix recursive type aliases that are invalid/unsupported."""
         messages = []
+        invalid_type_form_cycle = False
         if (
             isinstance(current_node.target, TypeAliasType)
             and current_node.target.alias is current_node
@@ -4478,12 +4483,17 @@ class SemanticAnalyzer(
             messages.append(
                 f'Cannot resolve name "{current_node.name}" (possible cyclic definition)'
             )
+        elif is_invalid_recursive_alias_through_type_form(current_node, current_node.target):
+            messages.append("Invalid recursive alias: type[...] of itself")
+            invalid_type_form_cycle = True
         elif is_invalid_recursive_alias({current_node}, current_node.target):
             target = (
                 "tuple" if isinstance(get_proper_type(current_node.target), TupleType) else "union"
             )
             messages.append(f"Invalid recursive alias: a {target} item of itself")
-        if detect_diverging_alias(current_node, current_node.target):
+        if not invalid_type_form_cycle and detect_diverging_alias(
+            current_node, current_node.target
+        ):
             messages.append("Invalid recursive alias: type variable nesting on right hand side")
         if messages:
             current_node.target = AnyType(TypeOfAny.from_error)
