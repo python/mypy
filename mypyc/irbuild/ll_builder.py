@@ -2641,7 +2641,7 @@ class LowLevelIRBuilder:
                 # and so we can't just coerce it.
                 result = self.none()
             else:
-                result = self.coerce(target, result_type, line, can_borrow=desc.is_borrowed)
+                result = self.coerce(result, result_type, line, can_borrow=desc.is_borrowed)
         return result
 
     def matching_call_c(
