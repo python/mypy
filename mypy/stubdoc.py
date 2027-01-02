@@ -163,6 +163,7 @@ STATE_ARGUMENT_TYPE: Final = 4
 STATE_ARGUMENT_DEFAULT: Final = 5
 STATE_RETURN_VALUE: Final = 6
 STATE_OPEN_BRACKET: Final = 7  # For generic types.
+STATE_TYPE_PARAMS: Final = 8  # For PEP 695 type parameter lists: func[T](...).
 
 
 class DocStringParser:
@@ -181,6 +182,10 @@ class DocStringParser:
         self.args: list[ArgSig] = []
         self.pos_only: int | None = None
         self.keyword_only: int | None = None
+        # PEP 695 type parameters of the signature being parsed, e.g. "[T, V]".
+        self.type_args = ""
+        self.type_param_tokens: list[str] = []
+        self.type_params_stack: list[str] = []
         # Valid signatures found so far.
         self.signatures: list[FunctionSig] = []
 
@@ -203,9 +208,24 @@ class DocStringParser:
             self.found = True
             self.state.append(STATE_ARGUMENT_LIST)
 
+        elif (
+            token.type == tokenize.OP
+            and token.string == "["
+            and self.state[-1] == STATE_FUNCTION_NAME
+        ):
+            # Start of a PEP 695 type parameter list: func[T, V](...).
+            self.state.pop()
+            self.type_param_tokens = []
+            self.type_params_stack = ["["]
+            self.state.append(STATE_TYPE_PARAMS)
+
+        elif self.state[-1] == STATE_TYPE_PARAMS:
+            self.add_type_params_token(token)
+
         elif self.state[-1] == STATE_FUNCTION_NAME:
             # Reset state, function name not followed by '('.
             self.state.pop()
+            self.type_args = ""
 
         elif (
             token.type == tokenize.OP
@@ -354,20 +374,107 @@ class DocStringParser:
 
             if self.found:
                 self.signatures.append(
-                    FunctionSig(name=self.function_name, args=self.args, ret_type=self.ret_type)
+                    FunctionSig(
+                        name=self.function_name,
+                        args=self.args,
+                        ret_type=self.ret_type,
+                        type_args=self.type_args,
+                    )
                 )
                 self.found = False
             self.args = []
+            self.type_args = ""
             self.ret_type = "Any"
             # Leave state as INIT.
         else:
             self.accumulator += token.string
+
+    def add_type_params_token(self, token: tokenize.TokenInfo) -> None:
+        """Process a token inside a PEP 695 type parameter list: func[T](...)."""
+        if token.type in (tokenize.COMMENT, tokenize.NL):
+            return
+        if token.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+            # Unterminated type parameter list.
+            self.reset()
+            return
+        if token.type == tokenize.OP and token.string in ("[", "(", "{"):
+            self.type_params_stack.append(token.string)
+            self.type_param_tokens.append(token.string)
+            return
+        if token.type == tokenize.OP and token.string in ("]", ")", "}"):
+            matching = {"[": "]", "(": ")", "{": "}"}
+            if not self.type_params_stack or matching[self.type_params_stack[-1]] != token.string:
+                # Mismatched closing bracket.
+                self.reset()
+                return
+            self.type_params_stack.pop()
+            if self.type_params_stack:
+                self.type_param_tokens.append(token.string)
+                return
+            # Closing bracket of the type parameter list itself.
+            type_args = self.format_type_params()
+            if type_args is None:
+                self.reset()
+                return
+            self.type_args = type_args
+            self.type_param_tokens = []
+            self.state.pop()
+            self.state.append(STATE_FUNCTION_NAME)
+            return
+        self.type_param_tokens.append(token.string)
+
+    def format_type_params(self) -> str | None:
+        """Format the collected type parameter tokens, or return None if invalid."""
+        if not self.type_param_tokens:
+            return None
+        # Split into individual type parameters at top-level commas.
+        segments: list[list[str]] = [[]]
+        depth = 0
+        for tok in self.type_param_tokens:
+            if tok in ("[", "(", "{"):
+                depth += 1
+            elif tok in ("]", ")", "}"):
+                depth -= 1
+            if tok == "," and depth == 0:
+                segments.append([])
+            else:
+                segments[-1].append(tok)
+        formatted: list[str] = []
+        for segment in segments:
+            if not segment:
+                return None
+            # A type parameter is a name, optionally prefixed with * or **,
+            # optionally followed by a bound (": ...") and/or a default ("= ...").
+            name_index = 1 if segment[0] in ("*", "**") else 0
+            if name_index >= len(segment) or not segment[name_index].isidentifier():
+                return None
+            if len(segment) > name_index + 1 and segment[name_index + 1] not in (":", "="):
+                return None
+            if any(tok in (";", "->") for tok in segment):
+                return None
+            parts: list[str] = []
+            for tok in segment:
+                if tok == ",":
+                    parts.append(", ")
+                elif tok == ":":
+                    parts.append(": ")
+                elif tok == "=":
+                    parts.append(" = ")
+                elif tok == "|":
+                    parts.append(" | ")
+                else:
+                    parts.append(tok)
+            formatted.append("".join(parts))
+        return "[" + ", ".join(formatted) + "]"
 
     def reset(self) -> None:
         self.state = [STATE_INIT]
         self.args = []
         self.found = False
         self.accumulator = ""
+        self.type_args = ""
+        self.type_param_tokens = []
+        self.type_params_stack = []
 
     def get_signatures(self) -> list[FunctionSig]:
         """Return sorted copy of the list of signatures found so far."""
@@ -387,7 +494,8 @@ def infer_sig_from_docstring(docstr: str | None, name: str) -> list[FunctionSig]
 
     Look for function signatures of function in docstring. Signature is a string of
     the format <function_name>(<signature>) -> <return type> or perhaps without
-    the return type.
+    the return type. A PEP 695 type parameter list may appear between the function
+    name and the arguments, as in <function_name>[T](<signature>).
 
     Returns empty list, when no signature is found, one signature in typical case,
     multiple signatures, if docstring specifies multiple signatures for overload functions.
@@ -445,14 +553,34 @@ def parse_signature(sig: str) -> tuple[str, list[str], list[str]] | None:
     """Split function signature into its name, positional an optional arguments.
 
     The expected format is "func_name(arg, opt_arg=False)". Return the name of function
-    and lists of positional and optional argument names.
+    and lists of positional and optional argument names. A PEP 695 type parameter
+    list may appear between the name and the arguments, as in "func[T](arg)"; the
+    type parameters are not part of the returned value.
     """
-    m = re.match(r"([.a-zA-Z0-9_]+)\(([^)]*)\)", sig)
+    m = re.match(r"([.a-zA-Z0-9_]+)", sig)
     if not m:
         return None
     name = m.group(1)
     name = name.split(".")[-1]
-    arg_string = m.group(2)
+    rest = sig[m.end() :]
+    if rest.startswith("["):
+        # Skip a PEP 695 type parameter list, which may nest brackets,
+        # as in "func[T: list[int]](arg)".
+        depth = 0
+        for i, ch in enumerate(rest):
+            if ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    rest = rest[i + 1 :]
+                    break
+        else:
+            return None
+    m = re.match(r"\(([^)]*)\)", rest)
+    if not m:
+        return None
+    arg_string = m.group(1)
     if not arg_string.strip():
         # Simple case -- no arguments.
         return name, [], []
