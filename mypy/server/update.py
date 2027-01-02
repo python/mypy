@@ -1146,59 +1146,84 @@ def _lookup_target_impl(
         components = rest.split(".")
     else:
         components = []
-    node: SymbolNode | None = modules[module]
+
+    states: list[tuple[SymbolNode | None, TypeInfo | None]] = [(modules[module], None)]
     file: MypyFile | None = None
-    active_class = None
     for c in components:
-        if isinstance(node, TypeInfo):
-            active_class = node
-        if isinstance(node, MypyFile):
-            file = node
-        if not isinstance(node, (MypyFile, TypeInfo)) or c not in node.names:
+        next_states: list[tuple[SymbolNode | None, TypeInfo | None]] = []
+        for node, active_class in states:
+            if isinstance(node, TypeInfo):
+                active_class = node
+            if isinstance(node, MypyFile):
+                file = node
+            if not isinstance(node, (MypyFile, TypeInfo)):
+                continue
+            exact = node.names.get(c)
+            if exact is not None and exact.plugin_generated:
+                continue
+            if exact is not None:
+                next_states.append((exact.node, active_class))
+            # Redefinitions are stored under names like "foo-redefinition" but
+            # share the target fullname "mod.foo", so include them too.
+            i = 1
+            while True:
+                redef_name = f"{c}-redefinition" if i == 1 else f"{c}-redefinition{i}"
+                symbol = node.names.get(redef_name)
+                if symbol is None:
+                    break
+                if not symbol.plugin_generated:
+                    next_states.append((symbol.node, active_class))
+                i += 1
+        if not next_states:
             not_found()  # Stale dependency
             return [], None
-        # Don't reprocess plugin generated targets. They should get
-        # stripped and regenerated when the containing target is
-        # reprocessed.
-        if node.names[c].plugin_generated:
-            return [], None
-        node = node.names[c].node
-    if isinstance(node, TypeInfo):
-        # A ClassDef target covers the body of the class and everything defined
-        # within it.  To get the body we include the entire surrounding target,
-        # typically a module top-level, since we don't support processing class
-        # bodies as separate entities for simplicity.
-        assert file is not None
-        if node.fullname != target:
-            # This is a reference to a different TypeInfo, likely due to a stale dependency.
-            # Processing them would spell trouble -- for example, we could be refreshing
-            # a deserialized TypeInfo with missing attributes.
+        states = next_states
+
+    result: list[FineGrainedDeferredNode] = []
+    stale_info: TypeInfo | None = None
+    for node, active_class in states:
+        if isinstance(node, TypeInfo):
+            # A ClassDef target covers the body of the class and everything defined
+            # within it.  To get the body we include the entire surrounding target,
+            # typically a module top-level, since we don't support processing class
+            # bodies as separate entities for simplicity.
+            assert file is not None
+            if node.fullname != target:
+                # This is a reference to a different TypeInfo, likely due to a stale dependency.
+                # Processing them would spell trouble -- for example, we could be refreshing
+                # a deserialized TypeInfo with missing attributes.
+                not_found()
+                return [], None
+            deferred_module = FineGrainedDeferredNode(file, None)
+            if deferred_module not in result:
+                result.append(deferred_module)
+            if node.is_protocol:
+                stale_info = node
+            for name, symnode in node.names.items():
+                method_node = symnode.node
+                if isinstance(method_node, FuncDef):
+                    method, _ = _lookup_target_impl(manager, target + "." + name)
+                    for item in method:
+                        if item not in result:
+                            result.append(item)
+            continue
+        if isinstance(node, Decorator):
+            # Decorator targets actually refer to the function definition only.
+            node = node.func
+        if not isinstance(node, (FuncDef, MypyFile, OverloadedFuncDef)):
+            # The target can't be refreshed. It's possible that the target was
+            # changed to another type and we have a stale dependency pointing to it.
             not_found()
             return [], None
-        result = [FineGrainedDeferredNode(file, None)]
-        stale_info: TypeInfo | None = None
-        if node.is_protocol:
-            stale_info = node
-        for name, symnode in node.names.items():
-            node = symnode.node
-            if isinstance(node, FuncDef):
-                method, _ = _lookup_target_impl(manager, target + "." + name)
-                result.extend(method)
-        return result, stale_info
-    if isinstance(node, Decorator):
-        # Decorator targets actually refer to the function definition only.
-        node = node.func
-    if not isinstance(node, (FuncDef, MypyFile, OverloadedFuncDef)):
-        # The target can't be refreshed. It's possible that the target was
-        # changed to another type and we have a stale dependency pointing to it.
-        not_found()
-        return [], None
-    if node.fullname != target:
-        # Stale reference points to something unexpected. We shouldn't process since the
-        # context will be wrong and it could be a partially initialized deserialized node.
-        not_found()
-        return [], None
-    return [FineGrainedDeferredNode(node, active_class)], None
+        if node.fullname != target:
+            # Stale reference points to something unexpected. We shouldn't process since the
+            # context will be wrong and it could be a partially initialized deserialized node.
+            not_found()
+            return [], None
+        deferred = FineGrainedDeferredNode(node, active_class)
+        if deferred not in result:
+            result.append(deferred)
+    return result, stale_info
 
 
 def is_verbose(manager: BuildManager) -> bool:
