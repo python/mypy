@@ -424,7 +424,19 @@ def parse_options(
     if testcase.config.getoption("--mypy-num-workers"):
         options.num_workers = testcase.config.getoption("--mypy-num-workers")
 
+    use_few_cache_shards(options)
     return options
+
+
+def use_few_cache_shards(options: Options) -> None:
+    """Use only two SQLite files for the mypy cache, unless using parallel workers.
+
+    Having many shards is only useful with parallel workers, and creating the files can
+    take longer than type checking a small test case, especially on Windows. Don't use
+    a single shard, so that tests still exercise sharding.
+    """
+    if options.num_workers == 0:
+        options.sqlite_num_shards = 2
 
 
 def split_lines(*streams: bytes) -> list[str]:
