@@ -32,12 +32,7 @@ from mypyc.codegen import emitmodule
 from mypyc.codegen.emitmodule import collect_source_dependencies
 from mypyc.errors import Errors
 from mypyc.options import CompilerOptions
-from mypyc.test.c_object_cache import (
-    C_OBJECT_CACHE_DIR,
-    USE_C_OBJECT_CACHE,
-    compile_jobs,
-    get_cached_objects,
-)
+from mypyc.test.c_object_cache import C_OBJECT_CACHE_DIR, compile_jobs, get_cached_objects
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
 from mypyc.test.test_serialization import check_serialization_roundtrip
@@ -367,9 +362,7 @@ class TestRun(MypycDataSuite):
         librt = has_test_name_tag(testcase.name, "librt")
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
-        use_object_cache = (
-            USE_C_OBJECT_CACHE and os.path.basename(testcase.file) not in UNCACHED_TEST_FILES
-        )
+        use_object_cache = os.path.basename(testcase.file) not in UNCACHED_TEST_FILES
         # The cache only works if lib-rt files aren't #included in the generated C.
         include_runtime_files = False if use_object_cache else None
         result = None
@@ -421,6 +414,8 @@ class TestRun(MypycDataSuite):
         opt_level = 3 if benchmark_build else int(os.environ.get("MYPYC_OPT_LEVEL", 0))
         cached_objects = {}
         if use_object_cache:
+            if sys.platform == "win32":
+                cache_msvc_environment()
             cached_objects = get_cached_objects(
                 testcase.config.stash[C_OBJECT_CACHE_DIR],
                 opt_level=str(opt_level),

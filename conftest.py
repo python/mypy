@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from mypyc.test.c_object_cache import C_OBJECT_CACHE_DIR, USE_C_OBJECT_CACHE
+from mypyc.test.c_object_cache import C_OBJECT_CACHE_DIR
 
 pytest_plugins = ["mypy.test.data"]
 
@@ -16,13 +16,12 @@ def pytest_configure(config: pytest.Config) -> None:
     mypy_source_root = os.path.dirname(os.path.abspath(__file__))
     if os.getcwd() != mypy_source_root:
         os.chdir(mypy_source_root)
-    if USE_C_OBJECT_CACHE:
-        # All test workers share a cache directory created by the main process.
-        if hasattr(config, "workerinput"):
-            cache_dir = config.workerinput["mypyc_c_object_cache_dir"]
-        else:
-            cache_dir = tempfile.mkdtemp(prefix="mypyc-c-objects-")
-        config.stash[C_OBJECT_CACHE_DIR] = cache_dir
+    # All test workers share a cache directory created by the main process.
+    if hasattr(config, "workerinput"):
+        cache_dir = config.workerinput["mypyc_c_object_cache_dir"]
+    else:
+        cache_dir = tempfile.mkdtemp(prefix="mypyc-c-objects-")
+    config.stash[C_OBJECT_CACHE_DIR] = cache_dir
 
 
 @pytest.hookimpl(optionalhook=True)
