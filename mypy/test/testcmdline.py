@@ -179,21 +179,14 @@ class ParallelWorkerCmdlineSuite(Suite):
             options_data = os.path.join(tmpdir, "options")
             python_path = os.path.join(tmpdir, "configured")
             env = {"PYTHONPATH": python_path, "MYPY_TEST_ENV": "preserved"}
-            for version, expected_flag in [
-                ((3, 10), []),
-                ((3, 11), ["-P"]),
-            ]:
+            for version, expected_flag in [((3, 10), []), ((3, 11), ["-P"])]:
                 assert _worker_python_flags(version) == expected_flag
 
             with mock.patch("mypy.build.subprocess.Popen") as popen:
                 WorkerClient(status_file, options_data, env)
             command, kwargs = popen.call_args
             expected_flag = _worker_python_flags((sys.version_info.major, sys.version_info.minor))
-            assert command[0][: len(expected_flag) + 2] == [
-                sys.executable,
-                *expected_flag,
-                "-c",
-            ]
+            assert command[0][: len(expected_flag) + 2] == [sys.executable, *expected_flag, "-c"]
             assert command[0][-2:] == [status_file, options_data]
             assert "console_entry()" in command[0][len(expected_flag) + 2]
             assert kwargs["env"] is env
