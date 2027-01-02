@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import pprint
 import re
 import sys
 from collections.abc import Callable
@@ -474,6 +473,8 @@ class Options:
         return buf.getvalue()
 
     def __repr__(self) -> str:
+        import pprint  # Lazy import to speed up startup
+
         return f"Options({pprint.pformat(self.snapshot())})"
 
     def process_error_codes(self, *, error_callback: Callable[[str], Any]) -> None:
