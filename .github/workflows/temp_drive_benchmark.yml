@@ -32,4 +32,4 @@ jobs:
         pip install -r test-requirements.txt
         pip install --no-deps .
     - name: Benchmark
-      run: python misc/bench_temp_drive.py --order ${{ matrix.runner }} $env:TEMP $env:RUNNER_TEMP
+      run: python misc/bench_temp_drive.py --sample 30 --pairs 2 --order ${{ matrix.runner }} $env:TEMP $env:RUNNER_TEMP
