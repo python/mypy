@@ -4262,9 +4262,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 # a walrus, since walrus assignments are supposed to affect later
                 # rvalue expressions.
                 if not any(self.contains_assignment_expr(rv) for _, rv in lr_pairs):
-                    lr_pairs = [
-                        (lv, self.snapshot_narrowed_rvalue(rv)) for lv, rv in lr_pairs
-                    ]
+                    lr_pairs = [(lv, self.snapshot_narrowed_rvalue(rv)) for lv, rv in lr_pairs]
 
                 for lv, rv in lr_pairs:
                     self.check_assignment(lv, rv, infer_lvalue_type)
