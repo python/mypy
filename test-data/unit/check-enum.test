@@ -3007,3 +3007,19 @@ match foo:
         foo()
         reveal_type(foo) # N: Revealed type is "Literal[__main__.Foo.FOO2]"
 [builtins fixtures/primitives.pyi]
+
+[case testEnumClassScopedImportedValue]
+from enum import IntEnum
+from mod import value
+
+class E(IntEnum):
+    from mod import value as IMPORTED
+    A = 1
+
+reveal_type(E.IMPORTED)  # N: Revealed type is "Literal[__main__.E.IMPORTED]?"
+reveal_type(E.IMPORTED.value)  # N: Revealed type is "builtins.int"
+x: int = E.IMPORTED
+E.IMPORTED = 2  # E: Cannot assign to final attribute "IMPORTED"
+[file mod.py]
+value: int = 2
+[builtins fixtures/enum.pyi]
