@@ -12,6 +12,7 @@ from io import StringIO
 from typing import Any, Final, Never, TextIO, TypeAlias
 
 from mypy import defaults
+from mypy.errorcodes import error_codes
 from mypy.options import PER_MODULE_OPTIONS, Options
 from mypy.util import get_available_threads
 
@@ -309,6 +310,23 @@ def _find_config_file(
     return None
 
 
+def filter_invalid_error_codes(options: MutableMapping[str, object]) -> list[str]:
+    """Remove invalid error code names from parsed options, and return them."""
+    invalid: list[str] = []
+    for flag in ("enable_error_code", "disable_error_code"):
+        codes = options.get(flag)
+        if not isinstance(codes, list):
+            continue
+        valid_codes: list[str] = []
+        for code in codes:
+            if code in error_codes:
+                valid_codes.append(code)
+            else:
+                invalid.append(code)
+        options[flag] = valid_codes
+    return invalid
+
+
 def parse_config_file(
     options: Options,
     set_strict_flags: Callable[[], None],
@@ -373,6 +391,14 @@ def parse_config_file(
                     file=stderr,
                 )
                 updates = {k: v for k, v in updates.items() if k in PER_MODULE_OPTIONS}
+
+            invalid_codes = filter_invalid_error_codes(updates)
+            if invalid_codes:
+                print(
+                    prefix,
+                    f"Invalid error code(s): {', '.join(sorted(set(invalid_codes)))}",
+                    file=stderr,
+                )
 
             globs = name[5:]
             for glob in globs.split(","):
@@ -708,6 +734,11 @@ def parse_mypy_comments(
                     "a configuration file instead, or set individual inline flags "
                     '(see "mypy -h" for the list of flags enabled in strict mode)',
                 )
+            )
+        invalid_codes = filter_invalid_error_codes(new_sections)
+        if invalid_codes:
+            errors.append(
+                (lineno, f"Invalid error code(s): {', '.join(sorted(set(invalid_codes)))}")
             )
         # Because this is currently special-cased
         # (the new_sections for an inline config *always* includes 'disable_error_code' and

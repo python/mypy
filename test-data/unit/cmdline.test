@@ -1350,3 +1350,15 @@ a.py:8: note: Revealed type is "list[int]"
 a.py:1: error: --local-partial-types must be enabled in parallel mode
 a.py:3: error: Need type annotation for "items" (hint: "items: list[<type>] = ...")
 a.py:8: note: Revealed type is "list[Any]"
+
+[case testConfigInvalidErrorCodePerModule]
+# cmd: mypy a.py
+[file mypy.ini]
+\[mypy-a]
+disable_error_code = bad-code, name-defined
+[file a.py]
+a
+[out]
+mypy.ini: No [mypy] section in config file
+mypy.ini: [mypy-a]: Invalid error code(s): bad-code
+== Return code: 0

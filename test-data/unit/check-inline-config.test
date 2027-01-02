@@ -480,3 +480,21 @@ main:2: error: Unrecognized option: amongus = True
 # flags: --python-version 3.10
 # mypy: ignore-errors=True
 x = t""
+
+[case testInlineInvalidErrorCode]
+# mypy: disable-error-code=not-a-real-code
+a
+[out]
+main:1: error: Invalid error code(s): not-a-real-code
+main:2: error: Name "a" is not defined
+
+[case testInlineInvalidEnableErrorCode]
+# mypy: enable-error-code="invalid-one, invalid-two"
+[out]
+main:1: error: Invalid error code(s): invalid-one, invalid-two
+
+[case testInlineInvalidAndValidErrorCodes]
+# mypy: disable-error-code="not-a-real-code, name-defined"
+a
+[out]
+main:1: error: Invalid error code(s): not-a-real-code
