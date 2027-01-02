@@ -4255,10 +4255,54 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     lr_pairs.append((star_lv.expr, rv_list))
                 lr_pairs.extend(zip(right_lvs, right_rvs))
 
+                # All rvalue expressions are evaluated before any of the targets is
+                # assigned, so snapshot narrowed types before the assignments update
+                # the binder (e.g. in "a, b = b, a" the second pair must not see the
+                # narrowing done by the first pair). Skip this if some rvalue contains
+                # a walrus, since walrus assignments are supposed to affect later
+                # rvalue expressions.
+                if not any(self.contains_assignment_expr(rv) for _, rv in lr_pairs):
+                    lr_pairs = [
+                        (lv, self.snapshot_narrowed_rvalue(rv)) for lv, rv in lr_pairs
+                    ]
+
                 for lv, rv in lr_pairs:
                     self.check_assignment(lv, rv, infer_lvalue_type)
         else:
             self.check_multi_assignment(lvalues, rvalue, context, infer_lvalue_type)
+
+    def contains_assignment_expr(self, rvalue: Expression) -> bool:
+        visitor = ContainsAssignmentExprVisitor()
+        rvalue.accept(visitor)
+        return visitor.found
+
+    def snapshot_narrowed_rvalue(self, rvalue: Expression) -> Expression:
+        """Replace rvalue sub-expressions narrowed in the binder with fixed types.
+
+        This is used for multiple assignments: all rvalue expressions are evaluated
+        before any target is assigned, so narrowing from assigning an earlier target
+        must not leak into the remaining rvalue expressions.
+        """
+        if isinstance(rvalue, TupleExpr):
+            snapshot: Expression = TupleExpr(
+                [self.snapshot_narrowed_rvalue(item) for item in rvalue.items]
+            )
+        elif isinstance(rvalue, ListExpr):
+            snapshot = ListExpr([self.snapshot_narrowed_rvalue(item) for item in rvalue.items])
+        elif isinstance(rvalue, StarExpr):
+            star = StarExpr(self.snapshot_narrowed_rvalue(rvalue.expr))
+            star.valid = rvalue.valid
+            snapshot = star
+        elif (
+            isinstance(rvalue, (NameExpr, MemberExpr, IndexExpr))
+            and literal(rvalue) >= LITERAL_TYPE
+            and self.binder.get(rvalue) is not None
+        ):
+            return self.temp_node(self.expr_checker.accept(rvalue), context=rvalue)
+        else:
+            return rvalue
+        snapshot.set_line(rvalue)
+        return snapshot
 
     def check_rvalue_count_in_assignment(
         self,
@@ -9948,6 +9992,16 @@ class VarAssignVisitor(TraverserVisitor):
             self.lvalue = True
             p.capture.accept(self)
             self.lvalue = False
+
+
+class ContainsAssignmentExprVisitor(TraverserVisitor):
+    """Check if an expression contains a walrus (assignment expression)."""
+
+    def __init__(self) -> None:
+        self.found = False
+
+    def visit_assignment_expr(self, e: AssignmentExpr) -> None:
+        self.found = True
 
 
 # Open domains also block cross-type narrowing for known domain members, but they
