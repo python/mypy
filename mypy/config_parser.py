@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import argparse
-import configparser
-import glob as fileglob
 import os
 import re
 import sys
-import tomllib
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from io import StringIO
 from typing import Any, Final, Never, TextIO, TypeAlias
@@ -128,6 +125,8 @@ def split_and_match_files_list(paths: Sequence[str]) -> list[str]:
 
     Returns a list of file paths
     """
+    import glob as fileglob  # Lazy import to speed up startup
+
     expanded_paths = []
 
     for path in paths:
@@ -249,6 +248,10 @@ def _parse_individual_file(
 
     if not os.path.exists(config_file):
         return None
+
+    # Lazy imports to speed up startup
+    import configparser
+    import tomllib
 
     parser: MutableMapping[str, Any]
     try:
@@ -610,6 +613,8 @@ def convert_to_boolean(value: Any | None) -> bool:
         return value
     if not isinstance(value, str):
         value = str(value)
+    import configparser  # Lazy import to speed up startup
+
     if value.lower() not in configparser.RawConfigParser.BOOLEAN_STATES:
         raise ValueError(f"Not a boolean: {value}")
     return configparser.RawConfigParser.BOOLEAN_STATES[value.lower()]
@@ -671,6 +676,8 @@ def parse_mypy_comments(
     Returns a dictionary of options to be applied and a list of error messages
     generated.
     """
+    import configparser  # Lazy import to speed up startup
+
     errors: list[tuple[int, str]] = []
     sections: dict[str, object] = {"enable_error_code": [], "disable_error_code": []}
 

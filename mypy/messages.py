@@ -15,7 +15,6 @@ import itertools
 import re
 from collections.abc import Callable, Collection, Generator, Iterable, Sequence
 from contextlib import contextmanager
-from textwrap import dedent
 from typing import Any, Final, cast
 
 import mypy.typeops
@@ -312,6 +311,8 @@ class MessageBuilder:
         parent_error: ErrorInfo | None = None,
     ) -> None:
         """Report as many notes as lines in the message (unless disabled)."""
+        from textwrap import dedent  # Lazy import to speed up startup
+
         for msg in dedent(messages.lstrip("\n")).splitlines():
             self.report(
                 msg,

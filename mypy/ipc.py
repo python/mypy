@@ -8,10 +8,8 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import struct
 import sys
-import tempfile
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from select import select
@@ -247,6 +245,26 @@ class IPCClient(IPCBase):
         self.close()
 
 
+def make_socket_directory() -> str:
+    """Create a temporary directory only accessible by the current user.
+
+    This is like tempfile.mkdtemp(), but usually avoids importing tempfile, which is slow.
+    """
+    for var in ("TMPDIR", "TEMP", "TMP"):
+        if parent := os.environ.get(var):
+            break
+    else:
+        parent = "/tmp"
+    path = os.path.join(os.path.abspath(parent), f"mypy-{os.urandom(3).hex()}")
+    try:
+        os.mkdir(path, 0o700)
+    except OSError:
+        import tempfile  # This looks for other usable directories
+
+        return tempfile.mkdtemp()
+    return path
+
+
 class IPCServer(IPCBase):
     BUFFER_SIZE: Final = 2**16
 
@@ -281,7 +299,7 @@ class IPCServer(IPCBase):
                 err = _winapi.GetLastError()
                 raise IPCException(f"Invalid handle to pipe: {err}")
         else:
-            self.sock_directory = tempfile.mkdtemp()
+            self.sock_directory = make_socket_directory()
             sockfile = os.path.join(self.sock_directory, self.name)
             self.sock = socket.socket(socket.AF_UNIX)
             self.sock.bind(sockfile)
@@ -343,7 +361,10 @@ class IPCServer(IPCBase):
         if sys.platform == "win32":
             self.close()
         else:
-            shutil.rmtree(self.sock_directory)
+            # Avoid shutil.rmtree, since importing shutil is slow.
+            for name in os.listdir(self.sock_directory):
+                os.unlink(os.path.join(self.sock_directory, name))
+            os.rmdir(self.sock_directory)
 
     @property
     def connection_name(self) -> str:

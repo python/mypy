@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os.path
 import sys
-import traceback
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from itertools import chain
@@ -1391,6 +1390,8 @@ def report_internal_error(
                 file=stderr,
             )
     else:
+        import traceback  # Lazy import to speed up startup
+
         tberr = traceback.TracebackException.from_exception(err)
         tberr.stack[:0] = traceback.extract_stack()[:-2]
         print("".join(tberr.format()), file=stdout)
