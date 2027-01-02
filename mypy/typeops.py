@@ -103,6 +103,13 @@ def is_recursive_pair(s: Type, t: Type) -> bool:
             # Same as above.
             or isinstance(get_proper_type(t), TupleType)
         )
+    ps = get_proper_type(s)
+    pt = get_proper_type(t)
+    if isinstance(ps, Instance) and isinstance(pt, Instance):
+        # A class can inherit from a generic class parameterized by itself,
+        # e.g. class C(N[N["C"]]). With a contravariant type variable, checking
+        # C <: N[C] recurses back to the same pair via the type argument.
+        return any(arg == ps for arg in pt.args)
     return False
 
 
