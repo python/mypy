@@ -338,7 +338,7 @@ if sys.version_info >= (3, 14):
         globals: Mapping[str, Any] | None = None,
         locals: Mapping[str, Any] | None = None,
         eval_str: bool = False,
-        annotation_format: Format = Format.VALUE,  # noqa: Y011
+        annotation_format: Format = Format.VALUE,
     ) -> Signature: ...
 
 else:
@@ -378,7 +378,7 @@ class Signature:
             globals: Mapping[str, Any] | None = None,
             locals: Mapping[str, Any] | None = None,
             eval_str: bool = False,
-            annotation_format: Format = Format.VALUE,  # noqa: Y011
+            annotation_format: Format = Format.VALUE,
         ) -> Self: ...
     else:
         @classmethod
@@ -516,7 +516,7 @@ class FullArgSpec(NamedTuple):
     annotations: dict[str, Any]
 
 if sys.version_info >= (3, 15):
-    def getfullargspec(func: object, *, annotation_format: Format = Format.VALUE) -> FullArgSpec: ...  # noqa: Y011
+    def getfullargspec(func: object, *, annotation_format: Format = Format.VALUE) -> FullArgSpec: ...
 
 else:
     def getfullargspec(func: object) -> FullArgSpec: ...

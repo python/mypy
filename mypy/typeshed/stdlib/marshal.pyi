@@ -13,9 +13,9 @@ else:
 
 _Marshallable: TypeAlias = (
     # handled in w_complex_object() in marshal.c
-    int
+    complex
     | float
-    | complex
+    | int
     | bytes
     | str
     | tuple[_Marshallable, ...]
