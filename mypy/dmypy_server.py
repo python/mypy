@@ -831,7 +831,11 @@ class Server:
                 state = graph[nxt.module]
                 ancestors = state.ancestors or []
                 for dep in state.dependencies + ancestors:
-                    if dep not in seen:
+                    # Don't follow indirect dependencies here, since they may be stale: they
+                    # are recomputed when a module is type-checked, not when one of its
+                    # dependencies changes. A stale indirect dependency could otherwise
+                    # keep a module in the build after nothing imports it anymore.
+                    if dep not in seen and state.priorities.get(dep) != mypy.build.PRI_INDIRECT:
                         seen.add(dep)
                         worklist.append(BuildSource(graph[dep].path, graph[dep].id, followed=True))
         return changed, new_files
@@ -857,7 +861,16 @@ class Server:
         """
         all_suppressed = set()
         for state in graph.values():
-            all_suppressed |= state.suppressed_set
+            # Skip indirect dependencies: they don't correspond to imports, and they may be
+            # stale (we don't re-type-check a module when one of its dependencies changes).
+            # A stale indirect dependency ends up here after the target module is removed
+            # from the graph, and we don't want to resurrect the module just because it
+            # still exists on disk.
+            all_suppressed |= {
+                module
+                for module in state.suppressed_set
+                if state.priorities.get(module) != mypy.build.PRI_INDIRECT
+            }
 
         # Filter out things that shouldn't actually be considered suppressed.
         #
