@@ -8305,3 +8305,56 @@ main:2: error: Name "a" is not defined
 main:1: error: Starred assignment target must be in a list or tuple
 main:1: error: Name "b" is not defined
 main:2: error: Name "a" is not defined
+
+[case testIncrementalMissingSubmoduleAfterTemporaryCacheLoad]
+-- The changed builtins stub stays stale, so no fresh SCC fixes the shared
+-- Instance placeholders loaded while checking the missing models.user import.
+# cmd: mypy -m io
+[file io.py]
+from models import User
+
+def load(path: str) -> User:
+    return User()
+[file io.py.2]
+from models.user import User
+
+def load(path: str) -> User:
+    return User()
+
+xs: list[object] = []
+values = [1, "a", *xs]
+[file models.py]
+class User:
+    name: str = ""
+    value: object = None
+[builtins fixtures/module.pyi]
+[file builtins.pyi.2]
+from typing import Any, Dict, Generic, TypeVar, Sequence
+from types import ModuleType, EllipsisType
+
+T = TypeVar('T')
+S = TypeVar('S')
+
+class list(Generic[T], Sequence[T]): pass  # type: ignore
+
+class object:
+    def __init__(self) -> None: pass
+class type: pass
+class function: pass
+class int: pass
+class float: pass
+class str: pass
+class bool: pass
+class tuple(Generic[T]): pass
+class dict(Generic[T, S]): pass
+
+classmethod = object()
+staticmethod = object()
+property = object()
+def hasattr(x: object, name: str) -> bool: pass
+# changed
+[rechecked builtins, io, types, typing]
+[stale io]
+[out2]
+tmp/io.py:1: error: Cannot find implementation or library stub for module named "models.user"
+tmp/io.py:1: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports

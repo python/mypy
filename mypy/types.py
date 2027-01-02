@@ -1893,6 +1893,19 @@ class InstanceCache:
         self.bool_type = None
         self.object_type = None
 
+    def clear_unfixed(self) -> None:
+        """Clear cached instances that still point to unresolved placeholders."""
+        if self.str_type is not None and self.str_type.type is NOT_READY:
+            self.str_type = None
+        if self.function_type is not None and self.function_type.type is NOT_READY:
+            self.function_type = None
+        if self.int_type is not None and self.int_type.type is NOT_READY:
+            self.int_type = None
+        if self.bool_type is not None and self.bool_type.type is NOT_READY:
+            self.bool_type = None
+        if self.object_type is not None and self.object_type.type is NOT_READY:
+            self.object_type = None
+
 
 instance_cache: Final = InstanceCache()
 
