@@ -359,10 +359,39 @@ a = A()
 a.a = 1
 a.b = custom_obj
 a.c = custom_obj
-a.d = custom_obj
-a.e = custom_obj
-[out]
+a.d = custom_obj  # E: Trying to assign name "d" that is not in "__slots__" of type "__main__.A"
+a.e = custom_obj  # E: Trying to assign name "e" that is not in "__slots__" of type "__main__.A"
 [builtins fixtures/dict.pyi]
+
+
+[case testSlotsAssignmentWithCallable]
+from typing import Callable
+
+class A:
+    __slots__ = ("a",)
+    a: Callable[[int], str]
+    b: Callable[[int], str]
+
+    def __init__(self) -> None:
+        self.a = lambda x: ""
+        self.b = lambda x: ""  # E: Trying to assign name "b" that is not in "__slots__" of type "__main__.A"
+
+    @property
+    def c(self) -> Callable[[int], str]: ...
+    @c.setter
+    def c(self, value: Callable[[int], str]) -> None: ...
+
+    @property
+    def d(self) -> Callable[[int], str]: ...
+
+def f(x: int) -> str: ...
+
+a = A()
+a.a = f
+a.b = f  # E: Trying to assign name "b" that is not in "__slots__" of type "__main__.A"
+a.c = f
+a.d = f  # E: Property "d" defined in "A" is read-only
+[builtins fixtures/property.pyi]
 
 
 [case testSlotsAssignmentWithMethodReassign]

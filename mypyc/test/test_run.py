@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import glob
 import os.path
 import re
@@ -22,11 +23,17 @@ from mypy.options import Options
 from mypy.test.config import mypyc_output_dir, test_temp_dir
 from mypy.test.data import DataDrivenTestCase
 from mypy.test.helpers import assert_module_equivalence, perform_file_operations
-from mypyc.build import construct_groups
+from mypyc.build import construct_groups, import_distutils
 from mypyc.codegen import emitmodule
 from mypyc.codegen.emitmodule import collect_source_dependencies
 from mypyc.errors import Errors
 from mypyc.options import CompilerOptions
+from mypyc.test.c_object_cache import (
+    C_OBJECT_CACHE_DIR,
+    USE_C_OBJECT_CACHE,
+    compile_jobs,
+    get_cached_objects,
+)
 from mypyc.test.config import test_data_prefix
 from mypyc.test.librt_cache import get_librt_path
 from mypyc.test.test_serialization import check_serialization_roundtrip
@@ -37,6 +44,7 @@ from mypyc.test.testutil import (
     assert_test_output,
     fudge_dir_mtimes,
     has_test_name_tag,
+    make_process_temp_dir,
     show_c,
     use_custom_builtins,
 )
@@ -102,18 +110,89 @@ files = [
 if sys.version_info >= (3, 12):
     files.append("run-python312.test")
 
+# These test files don't use the lib-rt object cache, so that we also test the default
+# way of building lib-rt. This file was picked since it uses many optional C files.
+UNCACHED_TEST_FILES = {"run-librt-strings.test"}
+
 setup_format = """\
 from setuptools import setup
 from mypyc.build import mypycify
+from mypyc.test.c_object_cache import link_cached_objects
 
-setup(name='test_run_output',
-      ext_modules=mypycify({}, separate={}, skip_cgen_input={!r}, strip_asserts=False,
-                           multi_file={}, opt_level='{}', install_librt={},
-                           experimental_features={}, depends_on_librt_internal={}),
-)
+extensions = mypycify({}, separate={}, skip_cgen_input={!r}, strip_asserts=False,
+                     multi_file={}, opt_level='{}', install_librt={},
+                     experimental_features={}, depends_on_librt_internal={},
+                     include_runtime_files={})
+link_cached_objects(extensions, {!r}, 'build')
+setup(name='test_run_output', ext_modules=extensions)
 """
 
 WORKDIR = "build"
+
+
+@functools.cache
+def cache_msvc_environment() -> None:
+    """Make setuptools look up the MSVC environment only once per process.
+
+    Otherwise setuptools runs vcvarsall.bat for each build, which takes several
+    seconds, often much longer than compiling the C code of a test case.
+    """
+    ccompiler, _ = import_distutils()
+    compiler = ccompiler.new_compiler(compiler="msvc")
+    # Find the module via the compiler, since its name depends on the setuptools version,
+    # and it can be imported under multiple names (only one of which is used in builds).
+    module: Any = sys.modules[type(compiler).__module__]
+    # This is a private function, so a setuptools update may break this. Fail instead of
+    # silently making tests slow again (setuptools is pinned in test-requirements.txt).
+    assert hasattr(
+        module, "_get_vc_env"
+    ), "setuptools internals have changed; update cache_msvc_environment()"
+    module._get_vc_env = functools.cache(module._get_vc_env)
+
+
+def make_mypy_options() -> Options:
+    options = Options()
+    options.use_builtins_fixtures = True
+    options.show_traceback = True
+    options.strict_optional = True
+    options.strict_bytes = True
+    options.disable_bytearray_promotion = True
+    options.disable_memoryview_promotion = True
+    options.python_version = sys.version_info[:2]
+    options.export_types = True
+    options.preserve_asts = True
+    options.allow_empty_bodies = True
+    options.check_untyped_defs = True
+    return options
+
+
+@functools.cache
+def fixture_cache_dir() -> str:
+    """Return a mypy cache directory that only contains the default fixtures.
+
+    Test cases start with a copy of it, since processing the fixtures is slow.
+    """
+    temp_dir = make_process_temp_dir("mypyc-run-fixtures-")
+    shutil.copyfile(ICODE_GEN_BUILTINS, os.path.join(temp_dir, "builtins.pyi"))
+    shutil.copyfile(TESTUTIL_PATH, os.path.join(temp_dir, "testutil.py"))
+    options = make_mypy_options()
+    options.cache_dir = os.path.join(temp_dir, "cache")
+    result = emitmodule.parse_and_typecheck(
+        sources=[build.BuildSource(None, "__main__", "import testutil")],
+        options=options,
+        compiler_options=CompilerOptions(),
+        groups=[],
+        alt_lib_path=temp_dir,
+    )
+    result.manager.metastore.close()
+    return options.cache_dir
+
+
+def reset_mypy_cache(cache_dir: str) -> None:
+    """Clear the mypy cache, except for the default fixtures."""
+    if os.path.isdir(cache_dir):
+        shutil.rmtree(cache_dir)
+    shutil.copytree(fixture_cache_dir(), cache_dir)
 
 
 def run_setup(script_name: str, script_args: list[str]) -> bool:
@@ -129,6 +208,9 @@ def run_setup(script_name: str, script_args: list[str]) -> bool:
 
     Returns whether the setup succeeded.
     """
+    if sys.platform == "win32":
+        cache_msvc_environment()
+
     save_argv = sys.argv.copy()
     g = {"__file__": script_name}
     try:
@@ -223,19 +305,10 @@ class TestRun(MypycDataSuite):
             benchmark_build or "Benchmark" in testcase.name
         )
 
-        options = Options()
-        options.use_builtins_fixtures = True
-        options.show_traceback = True
-        options.strict_optional = True
-        options.strict_bytes = True
-        options.disable_bytearray_promotion = True
-        options.disable_memoryview_promotion = True
-        options.python_version = sys.version_info[:2]
-        options.export_types = True
-        options.preserve_asts = True
-        options.allow_empty_bodies = True
-        options.incremental = self.separate
-        options.check_untyped_defs = True
+        options = make_mypy_options()
+        if incremental_step == 1 or not self.separate:
+            # Only separate compilation can reuse results from the previous step.
+            reset_mypy_cache(options.cache_dir)
 
         # Avoid checking modules/packages named 'unchecked', to provide a way
         # to test interacting with code we don't have types for.
@@ -289,6 +362,11 @@ class TestRun(MypycDataSuite):
         librt = has_test_name_tag(testcase.name, "librt")
         # Enable experimental features (local librt build also includes experimental features)
         experimental_features = has_test_name_tag(testcase.name, "experimental")
+        use_object_cache = (
+            USE_C_OBJECT_CACHE and os.path.basename(testcase.file) not in UNCACHED_TEST_FILES
+        )
+        # The cache only works if lib-rt files aren't #included in the generated C.
+        include_runtime_files = False if use_object_cache else None
         result = None
         try:
             compiler_options = CompilerOptions(
@@ -299,6 +377,7 @@ class TestRun(MypycDataSuite):
                 experimental_features=experimental_features,
                 strict_traceback_checks=True,
                 strict_accept_checks=True,
+                include_runtime_files=include_runtime_files,
             )
             result = emitmodule.parse_and_typecheck(
                 sources=sources,
@@ -335,6 +414,20 @@ class TestRun(MypycDataSuite):
             check_serialization_roundtrip(ir)
 
         opt_level = 3 if benchmark_build else int(os.environ.get("MYPYC_OPT_LEVEL", 0))
+        cached_objects = {}
+        if use_object_cache:
+            cached_objects = get_cached_objects(
+                testcase.config.stash[C_OBJECT_CACHE_DIR],
+                opt_level=str(opt_level),
+                experimental_features=experimental_features,
+                jobs=compile_jobs(),
+            )
+            # If this fails, optional_lib_rt_files() probably needs to be updated.
+            required = {path for path, _, _ in deps}
+            if librt_internal:
+                required.add("internal/librt_internal_api.c")
+            missing = required - cached_objects.keys()
+            assert not missing, f"lib-rt files missing from object cache: {sorted(missing)}"
 
         setup_file = os.path.abspath(os.path.join(WORKDIR, "setup.py"))
         # We pass the C file information to the build script via setup.py unfortunately
@@ -350,6 +443,8 @@ class TestRun(MypycDataSuite):
                     False,  # install_librt - use cached version instead
                     experimental_features,
                     librt_internal,
+                    include_runtime_files,
+                    cached_objects,
                 )
             )
 
@@ -449,7 +544,7 @@ class TestRun(MypycDataSuite):
                 testcase, outlines, msg, expected, incremental_step=incremental_step
             )
 
-        if incremental_step > 1 and options.incremental:
+        if incremental_step > 1 and self.separate:
             suffix = "" if incremental_step == 2 else str(incremental_step - 1)
             expected_rechecked = testcase.expected_rechecked_modules.get(incremental_step - 1)
             if expected_rechecked is not None:

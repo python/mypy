@@ -515,7 +515,7 @@ Lock_acquire(LockObject *self, PyObject *const *args, Py_ssize_t nargs,
             return NULL;
     } else if (nkw == 1) {
         PyObject *key = PyTuple_GET_ITEM(kwnames, 0);
-        if (PyUnicode_CompareWithASCIIString(key, "blocking") != 0) {
+        if (!PyUnicode_EqualToUTF8(key, "blocking")) {
             PyErr_Format(PyExc_TypeError,
                          "acquire() got an unexpected keyword argument '%U'",
                          key);

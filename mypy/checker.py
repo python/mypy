@@ -4116,6 +4116,11 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # `"SomeType" has no attribute "some_attr"`
             # error twice.
             return
+        if isinstance(get_proper_type(definition.type), FunctionLike) and (
+            not isinstance(definition.node, Var) or definition.node.is_property
+        ):
+            # Assignments to properties and methods are checked elsewhere
+            return
         if self.is_assignable_slot(lvalue, definition.type):
             return
 
@@ -4136,8 +4141,6 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # This makes assigning to properties possible,
             # even without extra slot spec.
             return typ.type.get("__set__") is not None
-        if isinstance(typ, FunctionLike):
-            return True  # Can be a property, or some other magic
         if isinstance(typ, UnionType):
             return all(self.is_assignable_slot(lvalue, u) for u in typ.items)
         return False

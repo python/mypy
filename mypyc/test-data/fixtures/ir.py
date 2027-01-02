@@ -2,6 +2,7 @@
 # test cases.
 
 import _typeshed
+import abc  # Protocols only get the ABCMeta metaclass if this is loaded
 import types
 from typing import (
     Self, TypeVar, Generic, List, Iterator, Iterable, Dict, Optional, Tuple, Any, Set,
@@ -222,6 +223,7 @@ class bytearray:
     @overload
     def __init__(self, string: str, encoding: str, err: str = ...) -> None: pass
     def __add__(self, s: bytes | bytearray) -> bytearray: ...
+    def __delitem__(self, i: int | slice) -> None: ...
     def __setitem__(self, i: int, o: int) -> None: ...
     @overload
     def __getitem__(self, i: int) -> int: ...

@@ -210,6 +210,8 @@ class NodeStripVisitor(TraverserVisitor, SplittingVisitor):
         node.fullname = ""
         node.is_new_def = False
         node.is_inferred_def = False
+        node.type_guard = None
+        node.type_is = None
 
     def visit_call_expr(self, node: CallExpr) -> None:
         node.analyzed = None

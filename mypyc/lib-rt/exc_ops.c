@@ -216,7 +216,7 @@ static PyObject *CPy_GetTypeName(PyObject *type) {
         goto out;
     }
 
-    if (PyUnicode_CompareWithASCIIString(module, "builtins") == 0) {
+    if (PyUnicode_EqualToUTF8(module, "builtins")) {
         Py_INCREF(name);
         full = name;
     } else {

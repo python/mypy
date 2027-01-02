@@ -61,6 +61,23 @@ L0:
     c = r3
     return 1
 
+[case testBytesFromBytesLike]
+def f(b: bytes, a: bytearray, u: bytes | bytearray) -> None:
+    bytes(b)
+    bytes(a)
+    bytes(u)
+[out]
+def f(b, a, u):
+    b :: bytes
+    a :: bytearray
+    u :: union[bytes, bytearray]
+    r0, r1, r2 :: bytes
+L0:
+    r0 = CPyBytes_FromBytesLike(b)
+    r1 = CPyBytes_FromBytesLike(a)
+    r2 = CPyBytes_FromBytesLike(u)
+    return 1
+
 [case testBytesEquality]
 def eq(x: bytes, y: bytes) -> bool:
     return x == y

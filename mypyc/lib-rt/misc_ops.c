@@ -69,21 +69,21 @@ int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
     *outp = NULL;
 
     if (CPy_ExceptionMatches(PyExc_GeneratorExit)) {
-        _m = PyObject_GetAttr(iter, mypyc_interned_str.close_);
-        if (_m) {
+        int found = PyObject_GetOptionalAttr(iter, mypyc_interned_str.close_, &_m);
+        if (found < 0)
+            return 2;
+        if (found) {
             res = PyObject_CallNoArgs(_m);
             Py_DECREF(_m);
             if (!res)
                 return 2;
             Py_DECREF(res);
-        } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            PyErr_Clear();
-        } else {
-            return 2;
         }
     } else {
-        _m = PyObject_GetAttr(iter, mypyc_interned_str.throw_);
-        if (_m) {
+        int found = PyObject_GetOptionalAttr(iter, mypyc_interned_str.throw_, &_m);
+        if (found < 0)
+            return 2;
+        if (found) {
             // The exception already carries its traceback. The three-argument
             // form of throw() is deprecated since Python 3.12.
             PyObject *value = CPy_GetExcValue();
@@ -102,10 +102,6 @@ int CPy_YieldFromErrorHandle(PyObject *iter, PyObject **outp)
                     return 2;
                 }
             }
-        } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            PyErr_Clear();
-        } else {
-            return 2;
         }
     }
 
@@ -138,15 +134,15 @@ static int _CPy_IsSafeMetaClass(PyTypeObject *metaclass) {
     }
 
     bool matches = false;
-    if (PyUnicode_CompareWithASCIIString(module, "typing") == 0 &&
+    if (PyUnicode_EqualToUTF8(module, "typing") &&
             (strcmp(metaclass->tp_name, "TypingMeta") == 0
              || strcmp(metaclass->tp_name, "GenericMeta") == 0
              || strcmp(metaclass->tp_name, "_ProtocolMeta") == 0)) {
         matches = true;
-    } else if (PyUnicode_CompareWithASCIIString(module, "typing_extensions") == 0 &&
+    } else if (PyUnicode_EqualToUTF8(module, "typing_extensions") &&
                strcmp(metaclass->tp_name, "_ProtocolMeta") == 0) {
         matches = true;
-    } else if (PyUnicode_CompareWithASCIIString(module, "abc") == 0 &&
+    } else if (PyUnicode_EqualToUTF8(module, "abc") &&
                strcmp(metaclass->tp_name, "ABCMeta") == 0) {
         matches = true;
     }
@@ -536,13 +532,13 @@ CPyPickle_GetState(PyObject *obj)
     int i;
     for (i = 0; i < PyTuple_GET_SIZE(attrs); i++) {
         PyObject *key = PyTuple_GET_ITEM(attrs, i);
-        PyObject *value = PyObject_GetAttr(obj, key);
-        if (!value) {
-            if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-                PyErr_Clear();
-                continue;
-            }
+        PyObject *value;
+        int found = PyObject_GetOptionalAttr(obj, key, &value);
+        if (found < 0) {
             goto fail;
+        }
+        if (!found) {
+            continue;
         }
         int result = PyDict_SetItem(state, key, value);
         Py_DECREF(value);
@@ -1740,15 +1736,12 @@ static int CPyImport_IsBoundToParent(PyObject *module, PyObject *module_name) {
         Py_DECREF(child_name);
         return -1;
     }
-    PyObject *child = PyObject_GetAttr(parent_module, child_name);
+    PyObject *child;
+    int found = PyObject_GetOptionalAttr(parent_module, child_name, &child);
     Py_DECREF(parent_module);
     Py_DECREF(child_name);
-    if (child == NULL) {
-        if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            PyErr_Clear();
-            return 0;
-        }
-        return -1;
+    if (found <= 0) {
+        return found;
     }
     int result = child == module;
     Py_DECREF(child);
@@ -1836,11 +1829,13 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
     bool retried_after_execution = false;
     while ((lock_result = CPyImport_AcquireLock(lock_api, module_name, &module_lock)) ==
            CPY_LOCK_DEADLOCK) {
-        PyObject *partial = PyDict_GetItemWithError(PyImport_GetModuleDict(), module_name);
-        if (partial != NULL &&
-                (*module_static == NULL || partial == (PyObject *)*module_static)) {
+        PyObject *partial;
+        int found = PyDict_GetItemRef(PyImport_GetModuleDict(), module_name, &partial);
+        if (found < 0) {
+            return NULL;
+        }
+        if (found && (*module_static == NULL || partial == (PyObject *)*module_static)) {
             CPyImport_ReplaceModuleCacheUnverified(module_cache, partial);
-            Py_INCREF(partial);
             return partial;
         }
         // Multiple threads can detect the same cycle concurrently on a
@@ -1848,16 +1843,14 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
         // is temporarily absent during importlib's pop/reinsert, retry once to
         // wait for finalization. If it's still missing quit and report an error
         // to not spin infinitely.
-        if (partial == NULL && !PyErr_Occurred() && CPyImport_IsExecuted(state) &&
-                !retried_after_execution) {
+        if (!found && CPyImport_IsExecuted(state) && !retried_after_execution) {
             retried_after_execution = true;
             continue;
         }
-        if (!PyErr_Occurred()) {
-            PyErr_Format(PyExc_ImportError,
-                         "import deadlock for native module '%U' without a partial module",
-                         module_name);
-        }
+        Py_XDECREF(partial);
+        PyErr_Format(PyExc_ImportError,
+                     "import deadlock for native module '%U' without a partial module",
+                     module_name);
         return NULL;
     }
     if (lock_result == CPY_LOCK_ERROR) {
@@ -1870,47 +1863,47 @@ PyObject *CPyImport_ImportNative(PyObject *module_name,
         return NULL;
     }
 
-    PyObject *existing = PyDict_GetItemWithError(module_dict, module_name);
-    if (existing != NULL) {
-        if (*module_static != NULL) {
-            if (existing == (PyObject *)*module_static) {
-                // Acquiring the module lock synchronizes with a regular import.
-                // A recursive acquisition can still happen during finalization,
-                // so also verify the spec and parent binding before publishing.
-                if (CPyImport_IsExecuted(state)
-                        && !CPyImport_IsModuleInitializing(existing)) {
-                    int is_bound = CPyImport_IsBoundToParent(existing, module_name);
-                    if (is_bound < 0) {
-                        CPyImport_ReleaseLockPreservingException(module_lock);
-                        return NULL;
-                    }
-                    if (is_bound) {
-                        // Publish the verified cache value before the completion
-                        // flag. An acquire-load of initialized can then trust the
-                        // cached module without re-reading it for validation.
-                        CPyImport_ReplaceModuleCache(module_cache, existing);
-                        CPyImport_SetInitialized(state, true);
-                    }
-                }
-                if (!CPyImport_IsInitialized(state)) {
-                    CPyImport_ReplaceModuleCacheUnverified(module_cache, existing);
-                }
-                Py_INCREF(existing);
-                if (CPyImport_ReleaseLock(module_lock) < 0) {
-                    Py_DECREF(existing);
-                    existing = NULL;
-                }
-                return existing;
-            }
-            CPyImport_SetModuleReplacedError(module_name);
-            CPyImport_ReleaseLockPreservingException(module_lock);
-            return NULL;
-        }
-    }
-    if (PyErr_Occurred()) {
+    PyObject *existing;
+    if (PyDict_GetItemRef(module_dict, module_name, &existing) < 0) {
         CPyImport_ReleaseLockPreservingException(module_lock);
         return NULL;
     }
+    if (existing != NULL && *module_static != NULL) {
+        if (existing == (PyObject *)*module_static) {
+            // Acquiring the module lock synchronizes with a regular import.
+            // A recursive acquisition can still happen during finalization,
+            // so also verify the spec and parent binding before publishing.
+            if (CPyImport_IsExecuted(state)
+                    && !CPyImport_IsModuleInitializing(existing)) {
+                int is_bound = CPyImport_IsBoundToParent(existing, module_name);
+                if (is_bound < 0) {
+                    Py_DECREF(existing);
+                    CPyImport_ReleaseLockPreservingException(module_lock);
+                    return NULL;
+                }
+                if (is_bound) {
+                    // Publish the verified cache value before the completion
+                    // flag. An acquire-load of initialized can then trust the
+                    // cached module without re-reading it for validation.
+                    CPyImport_ReplaceModuleCache(module_cache, existing);
+                    CPyImport_SetInitialized(state, true);
+                }
+            }
+            if (!CPyImport_IsInitialized(state)) {
+                CPyImport_ReplaceModuleCacheUnverified(module_cache, existing);
+            }
+            if (CPyImport_ReleaseLock(module_lock) < 0) {
+                Py_DECREF(existing);
+                existing = NULL;
+            }
+            return existing;
+        }
+        Py_DECREF(existing);
+        CPyImport_SetModuleReplacedError(module_name);
+        CPyImport_ReleaseLockPreservingException(module_lock);
+        return NULL;
+    }
+    Py_XDECREF(existing);
 
     if (CPyImport_IsInitialized(state) ||
             CPyImport_GetModuleCache(module_cache) == (PyObject *)*module_static) {
