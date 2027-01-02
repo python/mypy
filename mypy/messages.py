@@ -957,9 +957,13 @@ class MessageBuilder:
     ) -> None:
         # Try to determine the name of the extra argument.
         for key in arg_type.items:
-            if key not in callee.arg_names:
-                msg = f'Extra argument "{key}" from **args' + for_function(callee)
-                break
+            if (
+                key in callee.arg_names
+                and callee.arg_kinds[callee.arg_names.index(key)] != ARG_STAR
+            ):
+                continue
+            msg = f'Extra argument "{key}" from **args' + for_function(callee)
+            break
         else:
             self.too_many_arguments(callee, context)
             return
