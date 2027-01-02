@@ -537,11 +537,15 @@ class Options:
         new_options.disabled_error_codes = self.disabled_error_codes.copy()
         new_options.enabled_error_codes = self.enabled_error_codes.copy()
         for code_str in new_options.disable_error_code:
-            code = error_codes[code_str]
+            code = error_codes.get(code_str)
+            if code is None:
+                continue
             new_options.disabled_error_codes.add(code)
             new_options.enabled_error_codes.discard(code)
         for code_str in new_options.enable_error_code:
-            code = error_codes[code_str]
+            code = error_codes.get(code_str)
+            if code is None:
+                continue
             new_options.enabled_error_codes.add(code)
             new_options.disabled_error_codes.discard(code)
         return new_options
