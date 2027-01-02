@@ -2805,6 +2805,28 @@ During implementation more wrinkles were found.
 class SuppressionReason:
     NOT_FOUND: Final = 1
     SKIPPED: Final = 2
+    # The remaining reasons mirror ModuleNotFoundReason. They are recorded
+    # in the cache (via suppressed_deps_opts) so that a change in why a
+    # module is suppressed, e.g. a missing package being installed without
+    # type hints, invalidates the cached errors of its importers.
+    FOUND_WITHOUT_TYPE_HINTS: Final = 3
+    WRONG_WORKING_DIRECTORY: Final = 4
+    APPROVED_STUBS_NOT_INSTALLED: Final = 5
+
+    @staticmethod
+    def from_module_not_found_reason(reason: ModuleNotFoundReason) -> int:
+        return {
+            ModuleNotFoundReason.NOT_FOUND: SuppressionReason.NOT_FOUND,
+            ModuleNotFoundReason.FOUND_WITHOUT_TYPE_HINTS: (
+                SuppressionReason.FOUND_WITHOUT_TYPE_HINTS
+            ),
+            ModuleNotFoundReason.WRONG_WORKING_DIRECTORY: (
+                SuppressionReason.WRONG_WORKING_DIRECTORY
+            ),
+            ModuleNotFoundReason.APPROVED_STUBS_NOT_INSTALLED: (
+                SuppressionReason.APPROVED_STUBS_NOT_INSTALLED
+            ),
+        }[reason]
 
 
 class ModuleNotFound(Exception):
@@ -4066,20 +4088,21 @@ def find_module_and_diagnose(
         # search path or the module has not been installed.
 
         ignore_missing_imports = options.ignore_missing_imports
+        reason = SuppressionReason.from_module_not_found_reason(result)
 
         if skip_diagnose:
-            raise ModuleNotFound
+            raise ModuleNotFound(reason=reason)
         if caller_state:
             if not (ignore_missing_imports or in_partial_package(id, manager)):
                 module_not_found(manager, caller_line, caller_state, id, result)
-            raise ModuleNotFound
+            raise ModuleNotFound(reason=reason)
         elif root_source:
             # If we can't find a root source it's always fatal.
             # TODO: This might hide non-fatal errors from
             # root sources processed earlier.
             raise CompileError([f'mypy: error: Cannot find module "{id}"'])
         else:
-            raise ModuleNotFound
+            raise ModuleNotFound(reason=reason)
 
 
 def exist_added_packages(suppressed: list[str], manager: BuildManager) -> bool:
@@ -4616,7 +4639,19 @@ def load_graph(
         #   but A's cached *indirect* dependency on C is wrong.
         dependencies = [dep for dep in st.dependencies if st.priorities.get(dep) != PRI_INDIRECT]
         if not manager.use_fine_grained_cache():
-            added = [dep for dep in st.suppressed if find_module_simple(dep, manager)]
+            added = []
+            for dep in st.suppressed:
+                result = find_module_with_reason(dep, manager)
+                if isinstance(result, str):
+                    added.append(dep)
+                else:
+                    # Record why the module is still suppressed, so that
+                    # State.is_fresh() can tell e.g. a still-missing module
+                    # apart from one that was installed without type hints
+                    # since the cache was written.
+                    manager.missing_modules[dep] = SuppressionReason.from_module_not_found_reason(
+                        result
+                    )
         else:
             # During initial loading we don't care about newly added modules,
             # they will be taken care of during fine-grained update. See also

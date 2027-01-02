@@ -30,7 +30,13 @@ from mypy.fscache import FileSystemCache
 from mypy.fswatcher import FileData, FileSystemWatcher
 from mypy.inspections import InspectionEngine
 from mypy.ipc import IPCServer
-from mypy.modulefinder import BuildSource, FindModuleCache, SearchPaths, compute_search_paths
+from mypy.modulefinder import (
+    BuildSource,
+    FindModuleCache,
+    ModuleNotFoundReason,
+    SearchPaths,
+    compute_search_paths,
+)
 from mypy.options import Options
 from mypy.server.update import FineGrainedBuildManager, refresh_suppressed_submodules
 from mypy.suggestions import SuggestionEngine, SuggestionFailure
@@ -856,8 +862,12 @@ class Server:
         Return suppressed, added modules.
         """
         all_suppressed = set()
+        importers: dict[str, list[tuple[str, str]]] = {}
         for state in graph.values():
             all_suppressed |= state.suppressed_set
+            if state.path is not None:
+                for module in state.suppressed_set:
+                    importers.setdefault(module, []).append((state.id, state.path))
 
         # Filter out things that shouldn't actually be considered suppressed.
         #
@@ -868,11 +878,24 @@ class Server:
             if module not in graph and not ignore_suppressed_imports(module)
         }
 
+        if self.fine_grained_manager is not None:
+            missing_modules = self.fine_grained_manager.manager.missing_modules
+        else:
+            missing_modules = {}
+
         # Optimization: skip top-level packages that are obviously not
         # there, to avoid calling the relatively slow find_module()
-        # below too many times.
+        # below too many times. Modules that were previously found in
+        # some form are exempt, since their removal also matters (see
+        # the reason change handling below).
         packages = {module.split(".", 1)[0] for module in all_suppressed}
         packages = filter_out_missing_top_level_packages(packages, search_paths, self.fscache)
+        packages |= {
+            module.split(".", 1)[0]
+            for module in all_suppressed
+            if missing_modules.get(module, mypy.build.SuppressionReason.NOT_FOUND)
+            != mypy.build.SuppressionReason.NOT_FOUND
+        }
 
         # TODO: Namespace packages
 
@@ -892,6 +915,17 @@ class Server:
                     continue
                 found.append((module, result))
                 seen.add(module)
+            elif isinstance(result, ModuleNotFoundReason):
+                # The module is still suppressed, but the reason may have
+                # changed, e.g. a missing package was installed without
+                # type hints. The importers' errors depend on the reason
+                # (import-not-found vs import-untyped), so reprocess them.
+                reason = mypy.build.SuppressionReason.from_module_not_found_reason(result)
+                if missing_modules.get(module, mypy.build.SuppressionReason.NOT_FOUND) != reason:
+                    missing_modules[module] = reason
+                    for importer in importers.get(module, []):
+                        if importer not in found:
+                            found.append(importer)
 
         return found
 
