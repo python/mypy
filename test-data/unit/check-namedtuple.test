@@ -1554,3 +1554,24 @@ from foo import DEFERRED_INT, DEFERRED_STR
 DEFERRED_INT = 1
 DEFERRED_STR = "a"
 [builtins fixtures/tuple.pyi]
+
+[case testNamedTupleAsDescriptor]
+from typing import NamedTuple
+
+class DescrVal: pass
+
+class ClassDescr:
+    def __get__(self, instance: object, owner: type | None = None) -> DescrVal: ...
+
+class TupleDescr(NamedTuple):
+    def __get__(self, instance: object, owner: type | None = None) -> DescrVal: ...
+
+class SomeClass:
+    class_descr = ClassDescr()
+    tuple_descr = TupleDescr()
+
+reveal_type(SomeClass().class_descr)  # N: Revealed type is "__main__.DescrVal"
+reveal_type(SomeClass().tuple_descr)  # N: Revealed type is "__main__.DescrVal"
+reveal_type(SomeClass.class_descr)  # N: Revealed type is "__main__.DescrVal"
+reveal_type(SomeClass.tuple_descr)  # N: Revealed type is "__main__.DescrVal"
+[builtins fixtures/tuple.pyi]
