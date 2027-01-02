@@ -92,7 +92,7 @@ def make_arg_groups(args: list[RuntimeArg]) -> dict[ArgKind, list[RuntimeArg]]:
 
 
 def reorder_arg_groups(groups: dict[ArgKind, list[RuntimeArg]]) -> list[RuntimeArg]:
-    """Reorder argument groups to match their order in a format string."""
+    """Reorder argument groups to match the expected by parsers."""
     return groups[ARG_POS] + groups[ARG_OPT] + groups[ARG_NAMED_OPT] + groups[ARG_NAMED]
 
 
@@ -101,7 +101,7 @@ def make_static_kwlist(args: list[RuntimeArg]) -> str:
     return f"static const char * const kwlist[] = {{{arg_names}0}};"
 
 
-def make_format_string(func_name: str | None, groups: dict[ArgKind, list[RuntimeArg]]) -> str:
+def make_format_string(groups: dict[ArgKind, list[RuntimeArg]]) -> str:
     """Return a format string that specifies the accepted arguments.
 
     The format string is an extended subset of what is supported by
@@ -114,7 +114,7 @@ def make_format_string(func_name: str | None, groups: dict[ArgKind, list[Runtime
     Each group requires the previous groups' delimiters to be present
     first.
 
-    These are used by both vectorcall and legacy wrapper functions.
+    Only the legacy tuple-and-dict wrappers use this format.
     """
     format = ""
     if groups[ARG_STAR] or groups[ARG_STAR2]:
@@ -126,9 +126,29 @@ def make_format_string(func_name: str | None, groups: dict[ArgKind, list[Runtime
         format += "$" + "O" * len(groups[ARG_NAMED_OPT])
     if groups[ARG_NAMED]:
         format += "@" + "O" * len(groups[ARG_NAMED])
-    if func_name is not None:
-        format += f":{func_name}"
     return format
+
+
+def emit_parser(
+    emitter: Emitter, name: str, ordered: list[RuntimeArg], groups: dict[ArgKind, list[RuntimeArg]]
+) -> None:
+    # In a kwlist, leading empty names denote positional-only parameters.
+    pos_only = next((i for i, arg in enumerate(ordered) if arg.name), len(ordered))
+    required = len(groups[ARG_POS])
+    emitter.emit_line(make_static_kwlist(ordered))
+    emitter.emit_lines(
+        "static CPyArg_Parser parser = {",
+        f'.fname = "{name}",',
+        ".keywords = kwlist,",
+        f".nparams = {len(ordered)},",
+        f".pos = {pos_only},",
+        f".min = {required},",
+        f".max = {required + len(groups[ARG_OPT])},",
+        f".required_kwonly_start = {len(ordered) - len(groups[ARG_NAMED])},",
+        f".has_star = {int(bool(groups[ARG_STAR]))},",
+        f".has_star2 = {int(bool(groups[ARG_STAR2]))},",
+        "};",
+    )
 
 
 def stack_parse_function(groups: dict[ArgKind, list[RuntimeArg]]) -> str:
@@ -163,15 +183,10 @@ def generate_wrapper_function(
         emitter.emit_line(f"PyObject *obj_{arg.name} = self;")
 
     # Need to order args as: required, optional, kwonly optional, kwonly required
-    # This is because CPyArg_ParseStackAndKeywords format string requires
-    # them grouped in that way.
     groups = make_arg_groups(real_args)
     reordered_args = reorder_arg_groups(groups)
 
-    emitter.emit_line(make_static_kwlist(reordered_args))
-    fmt = make_format_string(fn.name, groups)
-    # Define the arguments the function accepts (but no types yet)
-    emitter.emit_line(f'static CPyArg_Parser parser = {{"{fmt}", kwlist, 0}};')
+    emit_parser(emitter, fn.name, reordered_args, groups)
 
     for arg in real_args:
         emitter.emit_line(
@@ -244,9 +259,7 @@ def generate_constructor_wrapper_function(
     assert not groups[ARG_STAR] and not groups[ARG_STAR2], ctor.sig
     reordered_args = reorder_arg_groups(groups)
 
-    emitter.emit_line(make_static_kwlist(reordered_args))
-    fmt = make_format_string(init_fn.name, groups)
-    emitter.emit_line(f'static CPyArg_Parser parser = {{"{fmt}", kwlist, 0}};')
+    emit_parser(emitter, init_fn.name, reordered_args, groups)
     for arg in real_args:
         emitter.emit_line(
             "PyObject *obj_{}{};".format(arg.name, " = NULL" if arg.optional else "")
@@ -323,7 +336,7 @@ def generate_legacy_wrapper_function(
 
     emitter.emit_lines(
         'if (!CPyArg_ParseTupleAndKeywords(args, kw, "{}", "{}", kwlist{})) {{'.format(
-            make_format_string(None, groups), fn.name, "".join(", " + n for n in arg_ptrs)
+            make_format_string(groups), fn.name, "".join(", " + n for n in arg_ptrs)
         ),
         "return NULL;",
         "}",
