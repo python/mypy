@@ -8631,6 +8631,134 @@ a.py:3: note:          def meth(self, x: str) -> str
 a.py:3: note:      Subclass:
 a.py:3: note:          def meth(self) -> None
 
+[case testFinalSetInInitModuleReprocessed]
+import client
+import other
+[file other.py]
+def f(x: int) -> int:
+    return x
+[file other.py.2]
+def f(x: int = 1) -> int:
+    return x
+[file other.py.3]
+def f(x: int) -> int:
+    return x
+[file client.py]
+from typing import Final
+from other import f
+
+y = f(1)
+
+class Client:
+    timeout: Final[int]
+
+    def __init__(self, timeout: int) -> None:
+        self.timeout = timeout
+[out]
+==
+==
+
+[case testFinalSetInInitWithErrorInClassBody]
+import client
+import other
+[file other.py]
+def f(x: int) -> int:
+    return x
+[file other.py.2]
+def f(x: int = 1) -> int:
+    return x
+[file client.py]
+from typing import Final
+
+class Client:
+    timeout: Final[int]
+    bad: int = "x"
+
+    def __init__(self, timeout: int) -> None:
+        self.timeout = timeout
+[out]
+client.py:5: error: Incompatible types in assignment (expression has type "str", variable has type "int")
+==
+client.py:5: error: Incompatible types in assignment (expression has type "str", variable has type "int")
+
+[case testFinalSetInInitWithErrorInInit]
+import client
+import other
+[file other.py]
+def f(x: int) -> int:
+    return x
+[file other.py.2]
+def f(x: int = 1) -> int:
+    return x
+[file client.py]
+from typing import Final
+
+class Client:
+    timeout: Final[int]
+
+    def __init__(self, timeout: int) -> None:
+        self.timeout = timeout
+        bad: int = "x"
+[out]
+client.py:8: error: Incompatible types in assignment (expression has type "str", variable has type "int")
+==
+client.py:8: error: Incompatible types in assignment (expression has type "str", variable has type "int")
+
+[case testFinalSetInInitWithClassBodyDeferral]
+import client
+import other
+[file other.py]
+def f(x: int) -> int:
+    return x
+[file other.py.2]
+def f(x: int = 1) -> int:
+    return x
+[file client.py]
+from typing import Final
+from other import f
+
+y = f(1)
+
+class Client:
+    timeout: Final[int]
+
+    def __init__(self, timeout: int) -> None:
+        self.timeout = timeout
+
+    x: Alias
+
+class Alias:
+    pass
+[out]
+==
+
+[case testFinalSetInInitOverloaded]
+import client
+import other
+[file other.py]
+def f(x: int) -> int:
+    return x
+[file other.py.2]
+def f(x: int = 1) -> int:
+    return x
+[file client.py]
+from typing import Final, Union, overload
+from other import f
+
+y = f(1)
+
+class Client:
+    timeout: Final[int]
+
+    @overload
+    def __init__(self, timeout: int) -> None: ...
+    @overload
+    def __init__(self, timeout: str) -> None: ...
+    def __init__(self, timeout: Union[int, str]) -> None:
+        self.timeout = 1
+[out]
+==
+
 [case testIfMypyUnreachableClass]
 from a import x
 
