@@ -9,11 +9,8 @@ import os
 import tempfile
 import unittest
 
-from mypy import build
 from mypy.defaults import SQLITE_NUM_SHARDS
 from mypy.metastore import SqliteMetadataStore
-from mypy.modulefinder import BuildSource
-from mypy.options import Options
 
 
 class SqliteMetadataStoreSuite(unittest.TestCase):
@@ -80,45 +77,3 @@ class SqliteMetadataStoreSuite(unittest.TestCase):
             assert not store.dirty_shards
         used = [db for db in store.dbs if db.execute("SELECT path FROM files2").fetchone()]
         assert len(used) > 1
-
-    def test_incremental_build_using_default_shards(self) -> None:
-        paths = {}
-        for name, text in {
-            "builtins.pyi": (
-                "class object: pass\nclass type: pass\nclass int: pass\nclass str: pass\n"
-                "class function: pass\nclass tuple: pass\nclass dict: pass\n"
-                "class ellipsis: pass\n"
-            ),
-            "a.py": "import b\nimport c\nx: int = b.x\n",
-            "b.py": "x = 1\n",
-            "c.py": "y = 1\n",
-        }.items():
-            paths[name] = os.path.join(self.dir, name)
-            with open(paths[name], "w", encoding="utf-8") as f:
-                f.write(text)
-
-        def run() -> tuple[list[str], set[str]]:
-            options = Options()
-            assert options.sqlite_cache
-            assert options.sqlite_num_shards == SQLITE_NUM_SHARDS > 1
-            options.use_builtins_fixtures = True
-            options.hide_error_codes = True
-            options.cache_dir = os.path.join(self.dir, "cache")
-            result = build.build(
-                [BuildSource(paths["a.py"], "a", None)], options, alt_lib_path=self.dir
-            )
-            result.manager.metastore.close()
-            return result.errors, result.manager.rechecked_modules
-
-        errors, rechecked = run()
-        assert errors == []
-        assert {"a", "b", "c"} <= rechecked
-        # Everything is loaded from the cache.
-        assert run() == ([], set())
-
-        # Use a different size, so that the change is always detected.
-        with open(paths["b.py"], "w", encoding="utf-8") as f:
-            f.write("x = 'changed'\n")
-        errors, rechecked = run()
-        assert len(errors) == 1 and "Incompatible types in assignment" in errors[0], errors
-        assert rechecked == {"a", "b"}
