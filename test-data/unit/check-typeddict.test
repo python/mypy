@@ -2064,6 +2064,21 @@ g(1, **b) # E: "g" gets multiple values for keyword argument "x" \
 [builtins fixtures/dict.pyi]
 [typing fixtures/typing-typeddict.pyi]
 
+[case testTypedDictAsStarStarArgsNameCollision]
+from typing import TypedDict
+
+class TD(TypedDict):
+    args: int
+
+def f(*args: str, **kwargs: int) -> None: ...
+def g(*args: str) -> None: ...
+
+td: TD
+f(**td)
+g(**td)  # E: Extra argument "args" from **args for "g"
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
 [case testTypedDictAsStarStarTwice]
 from typing import TypedDict
 
