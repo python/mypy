@@ -267,6 +267,11 @@ double CPyComplex_GetPartSlow(PyObject *o, PyObject *name) {
 // Convert an int object to a C double. If it's too large, raise the same TypeError
 // as unboxing it to a float would.
 double CPyLong_AsDouble(PyObject *o) {
+#if CPY_3_12_FEATURES
+    if (PyLong_Check(o) && PyUnstable_Long_IsCompact((PyLongObject *)o)) {
+        return PyUnstable_Long_CompactValue((PyLongObject *)o);
+    }
+#endif
     double result = PyLong_AsDouble(o);
     if (result == -1.0 && PyErr_Occurred()) {
         CPy_TypeError("float", o);
