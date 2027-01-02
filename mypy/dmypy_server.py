@@ -679,6 +679,7 @@ class Server:
         manager = fine_grained_manager.manager
 
         orig_modules = list(graph.keys())
+        orig_paths = {module: graph[module].path for module in orig_modules}
 
         self.update_sources(sources, trusted)
         if changed_paths is None:
@@ -738,6 +739,24 @@ class Server:
                 messages = new_messages
 
         t3 = time.time()
+
+        # If a deleted module is now available at a different path, its
+        # importers still list it as a dependency rather than suppressed, and
+        # it remains in seen. Move only those replaced modules to suppressed
+        # so find_added_suppressed() can pick up the new path in this run.
+        # Avoid normalizing every missing dependency here: that changes the
+        # behavior of other fine-grained updates. The call at the end handles
+        # all modules deleted below.
+        deleted_modules = {m for m in orig_modules if m not in graph}
+        finder = FindModuleCache(manager.search_paths, self.fscache, self.options)
+        replaced_modules = {
+            m
+            for m in deleted_modules
+            if isinstance((path := finder.find_module(m, fast_path=True)), str)
+            and path != orig_paths[m]
+        }
+        fix_module_deps(graph, replaced_modules)
+        seen.difference_update(deleted_modules)
 
         # There may be new files that became available, currently treated as
         # suppressed imports. Process them.
@@ -1148,13 +1167,23 @@ def add_all_sources_to_changed(sources: list[BuildSource], changed: list[tuple[s
     )
 
 
-def fix_module_deps(graph: mypy.build.Graph) -> None:
+def fix_module_deps(graph: mypy.build.Graph, modules: set[str] | None = None) -> None:
     """After an incremental update, update module dependencies to reflect the new state.
 
     This can make some suppressed dependencies non-suppressed, and vice versa (if modules
-    have been added to or removed from the build).
+    have been added to or removed from the build). If ``modules`` is provided, only update
+    dependencies for those module IDs.
     """
     for state in graph.values():
+        if modules is not None:
+            missing = [dep for dep in state.dependencies if dep in modules and dep not in graph]
+            if not missing:
+                continue
+            state.dependencies = [dep for dep in state.dependencies if dep not in modules]
+            state.dependencies_set = set(state.dependencies)
+            state.suppressed.extend(dep for dep in missing if dep not in state.suppressed_set)
+            state.suppressed_set.update(missing)
+            continue
         new_suppressed = []
         new_dependencies = []
         for dep in state.dependencies + state.suppressed:

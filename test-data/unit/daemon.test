@@ -922,3 +922,29 @@ Found 1 error in 1 file (checked 1 source file)
 [file test.py]
 from xml.etree.ElementTree import Element
 1 + 'a'
+
+[case testDaemonModuleBecomesPackage]
+$ dmypy run -- main.py
+Daemon started
+main.py:3: error: Incompatible types in assignment (expression has type "int", variable has type "str")
+Found 1 error in 1 file (checked 1 source file)
+== Return code: 1
+$ {python} -c "import os, shutil; os.makedirs('geometry'); shutil.move('geometry.py', 'geometry/__init__.py')"
+$ dmypy run -- main.py
+main.py:3: error: Incompatible types in assignment (expression has type "int", variable has type "str")
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ {python} -c "import os, shutil; shutil.move('geometry/__init__.py', 'geometry.py'); os.rmdir('geometry')"
+$ dmypy run -- main.py
+main.py:3: error: Incompatible types in assignment (expression has type "int", variable has type "str")
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ dmypy stop
+Daemon stopped
+[file geometry.py]
+def area(w: int, h: int) -> int:
+    return w * h
+[file main.py]
+from geometry import area
+
+size: str = area(2, 3)
