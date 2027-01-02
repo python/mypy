@@ -8628,7 +8628,11 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         return self.expr_checker.accept(node, type_context=type_context)
 
     def is_defined_in_stub(self, typ: Instance, /) -> bool:
-        return self.modules[typ.type.module_name].is_stub
+        # In fine-grained incremental mode, a type may refer to a TypeInfo from a module
+        # that has since been deleted (the stale reference gets fixed up once the
+        # targets that depend on it are reprocessed), so don't assume the module exists.
+        module = self.modules.get(typ.type.module_name)
+        return module is not None and module.is_stub
 
     def check_deprecated(self, node: Node | None, context: Context) -> None:
         """Warn if deprecated and not directly imported with a `from` statement."""
