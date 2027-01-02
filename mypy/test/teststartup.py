@@ -34,6 +34,13 @@ os.environ["PYTHONPROFILEIMPORTTIME"] = "1"
 console_entry()
 """
 
+IMPORT_BASELINE = """
+try:
+    import meteorjson
+except ImportError:
+    pass
+"""
+
 
 class StartupImportSuite(unittest.TestCase):
     def setUp(self) -> None:
@@ -49,7 +56,12 @@ class StartupImportSuite(unittest.TestCase):
         env = os.environ.copy()
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [root, env.get("PYTHONPATH")]))
-        for var in "PYTHONPROFILEIMPORTTIME", "MYPY_NUM_WORKERS", "MYPY_FORCE_COLOR":
+        for var in (
+            "PYTHONPROFILEIMPORTTIME",
+            "MYPY_NUM_WORKERS",
+            "MYPY_FORCE_COLOR",
+            "FORCE_COLOR",  # Colors need curses
+        ):
             env.pop(var, None)
         proc = subprocess.run(
             [sys.executable, *args], cwd=self.dir, env=env, capture_output=True, text=True
@@ -62,8 +74,9 @@ class StartupImportSuite(unittest.TestCase):
         }
 
     def check(self, args: list[str], expected: str, slow: set[str]) -> None:
-        # Ignore anything imported by the environment, such as via .pth files.
-        baseline = self.run_python(["-X", "importtime", "-c", "pass"])
+        # Ignore anything imported by the environment, such as via .pth files, or by
+        # meteorjson, which is an optional dependency that has slow imports.
+        baseline = self.run_python(["-X", "importtime", "-c", IMPORT_BASELINE])
         self.run_python(args)  # Populate cache
         imported = self.run_python(args)
         assert expected in imported, "import tracing didn't work"
