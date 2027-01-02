@@ -922,3 +922,24 @@ Found 1 error in 1 file (checked 1 source file)
 [file test.py]
 from xml.etree.ElementTree import Element
 1 + 'a'
+
+[case testDaemonDropNoLongerImportedModule]
+$ dmypy run -- main.py
+Daemon started
+shapes/_old.py:2: error: Incompatible return value type (got "str", expected "int")
+Found 1 error in 1 file (checked 1 source file)
+== Return code: 1
+$ {python} -c "print('def area(w: int) -> int:\n    return w')" > shapes/__init__.py
+$ dmypy run -- main.py
+Success: no issues found in 1 source file
+$ dmypy run -- main.py
+Success: no issues found in 1 source file
+[file main.py]
+from shapes import area
+
+print(area(2))
+[file shapes/__init__.py]
+from shapes._old import area as area
+[file shapes/_old.py]
+def area(w: int) -> int:
+    return "x"
