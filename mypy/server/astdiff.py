@@ -296,6 +296,7 @@ def snapshot_definition(node: SymbolNode | None, common: SymbolSnapshot) -> Symb
         attrs = (
             node.is_abstract,
             node.is_enum,
+            tuple(node.enum_members) if node.is_enum else (),
             node.is_protocol,
             node.fallback_to_any,
             node.meta_fallback_to_any,

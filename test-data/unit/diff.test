@@ -568,9 +568,11 @@ C = IntEnum('C', 'x')
 D = IntEnum('D', 'x y')
 [builtins fixtures/enum.pyi]
 [out]
+__main__.B
 __main__.B.x
 __main__.B.y
 __main__.C
+__main__.D
 __main__.D.y
 
 [case testClassBasedEnum]
@@ -608,8 +610,10 @@ class F(Enum):
     X = 0
 [builtins fixtures/enum.pyi]
 [out]
+__main__.B
 __main__.B.Y
 __main__.B.Z
+__main__.C
 __main__.C.Z
 __main__.D.X
 __main__.D.Y
