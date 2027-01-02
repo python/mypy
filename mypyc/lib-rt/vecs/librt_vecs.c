@@ -73,6 +73,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include "librt_vecs.h"
+#include "pythoncapi_compat.h"
 
 PyTypeObject *LibRTVecs_I64TypeObj;
 PyTypeObject *LibRTVecs_I32TypeObj;
@@ -1387,9 +1388,7 @@ librt_vecs_module_exec(PyObject *m)
     if (PyType_Ready(&VecBoolIterType) < 0)
         goto error;
 
-    Py_INCREF(&VecType);
-    if (PyModule_AddObject(m, "vec", (PyObject *)&VecType) < 0) {
-        Py_DECREF(&VecType);
+    if (PyModule_AddObjectRef(m, "vec", (PyObject *)&VecType) < 0) {
         goto error;
     }
 
@@ -1397,8 +1396,7 @@ librt_vecs_module_exec(PyObject *m)
     if (c_api == NULL)
         goto error;
 
-    if (PyModule_AddObject(m, "_C_API", c_api) < 0) {
-        Py_DECREF(c_api);
+    if (PyModule_Add(m, "_C_API", c_api) < 0) {
         goto error;
     }
 

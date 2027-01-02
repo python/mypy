@@ -1428,7 +1428,7 @@ class Emitter:
         elif is_uint32_rprimitive(typ):
             self.emit_line(f"{declaration}{dest} = PyLong_FromUnsignedLong({src});")
         elif is_uint64_rprimitive(typ):
-            self.emit_line(f"{declaration}{dest} = PyLong_FromUnsignedLongLong({src});")
+            self.emit_line(f"{declaration}{dest} = PyLong_FromUInt64({src});")
         elif (
             is_int32_rprimitive(typ)
             or is_int16_rprimitive(typ)
@@ -1438,7 +1438,7 @@ class Emitter:
         ):
             self.emit_line(f"{declaration}{dest} = PyLong_FromLong({src});")
         elif is_int64_rprimitive(typ):
-            self.emit_line(f"{declaration}{dest} = PyLong_FromLongLong({src});")
+            self.emit_line(f"{declaration}{dest} = PyLong_FromInt64({src});")
         elif is_float_rprimitive(typ):
             self.emit_line(f"{declaration}{dest} = PyFloat_FromDouble({src});")
         elif isinstance(typ, RTuple):

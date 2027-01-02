@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-import traceback
 
 from mypy.fscache import FileSystemCache
 from mypy.main import main, process_options
@@ -26,6 +25,8 @@ def console_entry() -> None:
         # Setting fscache prevents bogus errors when --package-root is set.
         _, options = process_options(args=sys.argv[1:], fscache=FileSystemCache())
         if options.show_traceback:
+            import traceback  # Lazy import to speed up startup
+
             sys.stdout.write(traceback.format_exc())
         formatter = FancyFormatter(sys.stdout, sys.stderr, False)
         msg = "Interrupted\n"
@@ -34,6 +35,8 @@ def console_entry() -> None:
         sys.stderr.flush()
         sys.exit(2)
     except Exception as e:
+        import traceback  # Lazy import to speed up startup
+
         # Try reporting any uncaught error canonically, otherwise just flush the traceback.
         try:
             import mypy.errors

@@ -869,6 +869,26 @@ def g(x: str) -> str: ...
 def g(x: Union[int, str]) -> Union[int, str]: ...
 [builtins fixtures/tuple.pyi]
 
+[case testDeprecatedStubOverloadWithTrailingDefinition]
+# flags: --enable-error-code=deprecated
+
+import m
+
+m.f(1)  # E: function m.f is deprecated: use f2 instead
+m.f("x")  # E: function m.f is deprecated: use f2 instead
+
+[file m.pyi]
+from typing import overload
+from typing_extensions import deprecated
+
+@overload
+def f(x: int) -> int: ...
+@overload
+def f(x: str) -> str: ...
+@deprecated("use f2 instead")
+def f(x: object) -> object: ...
+[builtins fixtures/tuple.pyi]
+
 [case testDeprecatedExclude]
 # flags: --enable-error-code=deprecated --deprecated-calls-exclude=m.C --deprecated-calls-exclude=m.D --deprecated-calls-exclude=m.E.f --deprecated-calls-exclude=m.E.g --deprecated-calls-exclude=m.E.__add__
 from m import C, D, E

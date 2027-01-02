@@ -9,10 +9,11 @@ from __future__ import annotations
 import os
 import os.path
 import re
+from unittest import mock
 
 from mypy import api
 from mypy.defaults import PYTHON3_VERSION
-from mypy.test.config import test_temp_dir
+from mypy.test.config import PREFIX, test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
 
 
@@ -41,8 +42,13 @@ def test_output_json(testcase: DataDrivenTestCase) -> None:
             file.write(f"{s}\n")
 
     output = []
-    # Type check the program.
-    out, err, returncode = api.run(mypy_cmdline)
+    # Make sure that parallel workers can import mypy from the current worktree, even if
+    # it's not installed.
+    existing = os.environ.get("PYTHONPATH")
+    python_path = PREFIX + (os.pathsep + existing if existing else "")
+    with mock.patch.dict(os.environ, {"PYTHONPATH": python_path}):
+        # Type check the program.
+        out, err, returncode = api.run(mypy_cmdline)
     # split lines, remove newlines, and remove directory of test case
     for line in (out + err).rstrip("\n").splitlines():
         if line.startswith(test_temp_dir + os.sep):

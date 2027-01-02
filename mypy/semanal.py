@@ -53,7 +53,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Generator, Iterable
 from contextlib import contextmanager
-from typing import Any, Final, TypeAlias as _TypeAlias, TypeGuard, TypeVar, assert_never, cast
+from typing import Any, Final, TypeAlias as _TypeAlias, TypeGuard, TypeVar, cast
 
 from mypy import errorcodes as codes, message_registry
 from mypy.constant_fold import constant_fold_expr
@@ -136,7 +136,6 @@ from mypy.nodes import (
     ListExpr,
     Lvalue,
     MatchStmt,
-    MaybeTypeExpression,
     MemberExpr,
     MypyFile,
     NamedTupleExpr,
@@ -1336,8 +1335,7 @@ class SemanticAnalyzer(
             types = [typ]
         else:
             # This is a normal overload. Find the item signatures, the
-            # implementation (if outside a stub), and any missing @overload
-            # decorators.
+            # implementation (if present), and any missing @overload decorators.
             types, impl, non_overload_indexes = self.analyze_overload_sigs_and_impl(defn)
             defn.impl = impl
             if non_overload_indexes:
@@ -1466,8 +1464,7 @@ class SemanticAnalyzer(
                 assert isinstance(callable, CallableType)
                 callable.definition = item
                 if not any(refers_to_fullname(dec, OVERLOAD_NAMES) for dec in item.decorators):
-                    if i == len(defn.items) - 1 and not self.is_stub_file:
-                        # Last item outside a stub is impl
+                    if i == len(defn.items) - 1:
                         impl = item
                     else:
                         # Oops it wasn't an overload after all. A clear error
@@ -1483,7 +1480,7 @@ class SemanticAnalyzer(
                 # becomes an explicit override.
                 defn.is_explicit_override |= item.func.is_explicit_override
             elif isinstance(item, FuncDef):
-                if i == len(defn.items) - 1 and not self.is_stub_file:
+                if i == len(defn.items) - 1:
                     impl = item
                 else:
                     non_overload_indexes.append(i)
@@ -1502,17 +1499,9 @@ class SemanticAnalyzer(
         if some_overload_decorators:
             # Some of them were overloads, but not all.
             for idx in non_overload_indexes:
-                if self.is_stub_file:
-                    self.fail(
-                        "An implementation for an overloaded function "
-                        "is not allowed in a stub file",
-                        defn.items[idx],
-                    )
-                else:
-                    self.fail(
-                        "The implementation for an overloaded function must come last",
-                        defn.items[idx],
-                    )
+                self.fail(
+                    "The implementation for an overloaded function must come last", defn.items[idx]
+                )
         else:
             for idx in non_overload_indexes[1:]:
                 self.name_already_defined(defn.name, defn.items[idx], defn.items[0])
@@ -8192,16 +8181,9 @@ class SemanticAnalyzer(
         # Count every call to this method for profiling
         self.type_expression_parse_count += 1
 
-        # Bail ASAP if the Expression matches a common pattern that cannot possibly
-        # be a valid type expression, because this function is called very frequently
-        if not isinstance(maybe_type_expr, MaybeTypeExpression):
-            return
-        # Check types in order from most common to least common, for best performance
-        if isinstance(maybe_type_expr, (NameExpr, MemberExpr)):
-            # Defer parsing to the later TypeChecker pass,
-            # and only lazily in contexts where a TypeForm is expected
-            return
-        elif isinstance(maybe_type_expr, StrExpr):
+        # Only these three expression kinds can require an eager parse.
+        # Name and member expressions are deferred until the checker expects a TypeForm.
+        if isinstance(maybe_type_expr, StrExpr):
             if not self.string_could_be_type_expression(maybe_type_expr):
                 # Not a valid type.
                 maybe_type_expr.as_type = None
@@ -8240,7 +8222,7 @@ class SemanticAnalyzer(
                 maybe_type_expr.as_type = None
                 return
         else:
-            assert_never(maybe_type_expr)
+            return
 
         with self.isolated_error_analysis():
             try:
@@ -8275,7 +8257,7 @@ class SemanticAnalyzer(
         if str_value.isidentifier():
             # Filter out string literals which look like an identifier but
             # cannot be a type expression, for a few common reasons
-            sym = self.lookup(str_value, UnboundType(str_value), suppress_errors=True)
+            sym = self.lookup(str_value, maybe_type_expr, suppress_errors=True)
             if sym is None:
                 # Does not refer to anything in the local symbol table
                 return False
@@ -8318,7 +8300,7 @@ class SemanticAnalyzer(
             # Look up the leftmost component; if it cannot be a type prefix
             # then the whole dotted name cannot spell a type. Mirrors the
             # IndexExpr-with-MemberExpr-base filter logic below.
-            sym = self.lookup(leftmost_name, UnboundType(leftmost_name), suppress_errors=True)
+            sym = self.lookup(leftmost_name, maybe_type_expr, suppress_errors=True)
             if sym is None:
                 # Leftmost component does not refer to anything in scope
                 return False

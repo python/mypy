@@ -7,11 +7,10 @@ import io
 import json
 import os
 import re
-import shutil
 import sys
 import time
+import types
 from collections.abc import Callable, Container, Iterable, Sequence, Sized
-from importlib import resources as importlib_resources
 from typing import IO, Any, Final, Literal, TypeVar
 
 from mypy_extensions import i64
@@ -23,14 +22,6 @@ except ImportError:
     orjson = None
 
 try:
-    import _curses  # noqa: F401
-    import curses
-
-    CURSES_ENABLED = True
-except ImportError:
-    CURSES_ENABLED = False
-
-try:
     import psutil
 
     PSUTIL_AVAILABLE = True
@@ -39,7 +30,8 @@ except ImportError:
 
 T = TypeVar("T")
 
-TYPESHED_DIR: Final = str(importlib_resources.files("mypy") / "typeshed")
+# Avoid importlib.resources, since importing it is slow.
+TYPESHED_DIR: Final = os.path.join(os.path.dirname(os.path.abspath(__file__)), "typeshed")
 
 ENCODING_RE: Final = re.compile(rb"([ \t\v]*#.*(\r\n?|\n))??[ \t\v]*#.*coding[:=][ \t]*([-\w.]+)")
 
@@ -375,15 +367,17 @@ fields_cache: Final[dict[type[object], list[str]]] = {}
 
 
 def get_class_descriptors(cls: type[object]) -> Sequence[str]:
-    import inspect  # Lazy import for minor startup speed win
-
     # Maintain a cache of type -> attributes defined by descriptors in the class
     # (that is, attributes from __slots__ and C extension classes)
     if cls not in fields_cache:
-        members = inspect.getmembers(
-            cls, lambda o: inspect.isgetsetdescriptor(o) or inspect.ismemberdescriptor(o)
-        )
-        fields_cache[cls] = [x for x, y in members if x != "__weakref__" and x != "__dict__"]
+        # Don't use the inspect module here, since importing it is slow.
+        descriptor_types = (types.GetSetDescriptorType, types.MemberDescriptorType)
+        fields_cache[cls] = [
+            name
+            for name in dir(cls)
+            if name not in ("__weakref__", "__dict__")
+            and isinstance(getattr(cls, name, None), descriptor_types)
+        ]
     return fields_cache[cls]
 
 
@@ -526,6 +520,8 @@ def split_words(msg: str) -> list[str]:
 
 def get_terminal_width() -> int:
     """Get current terminal width if possible, otherwise return the default one."""
+    import shutil  # Lazy import to speed up startup
+
     return (
         int(os.getenv("MYPY_FORCE_TERMINAL_WIDTH", "0"))
         or shutil.get_terminal_size().columns
@@ -591,6 +587,8 @@ def parse_gray_color(cup: bytes) -> str:
     """Reproduce a gray color in ANSI escape sequence"""
     assert sys.platform != "win32", "curses is not available on Windows"
     set_color = "".join([cup[:-1].decode(), "m"])
+    import curses  # Lazy import to speed up startup
+
     gray = curses.tparm(set_color.encode("utf-8"), 1, 9).decode()
     return gray
 
@@ -614,9 +612,10 @@ class FancyFormatter:
     ) -> None:
         self.hide_error_codes = hide_error_codes
         self.hide_success = hide_success
+        self.colors: dict[str, str] = {}
 
         # Check if we are in a human-facing terminal on a supported platform.
-        if sys.platform not in ("linux", "darwin", "win32", "emscripten"):
+        if sys.platform not in ("linux", "darwin", "win32", "emscripten", "gnu0"):
             self.dummy_term = True
             return
         if not should_force_color() and (not f_out.isatty() or not f_err.isatty()):
@@ -683,7 +682,11 @@ class FancyFormatter:
     def initialize_unix_colors(self) -> bool:
         """Return True if initialization was successful and we can use colors, False otherwise"""
         is_win = sys.platform == "win32"
-        if is_win or not CURSES_ENABLED:
+        if is_win:
+            return False
+        try:
+            import curses  # Lazy import to speed up startup
+        except ImportError:
             return False
         try:
             # setupterm wants a fd to potentially write an "initialization sequence".

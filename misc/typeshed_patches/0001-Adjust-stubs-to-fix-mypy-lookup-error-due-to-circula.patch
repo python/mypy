@@ -1,4 +1,4 @@
-From 9270219081c014ff49408deceefa158a3b854d7b Mon Sep 17 00:00:00 2001
+From 6a995970a3aaa36c6622d45829ee8da051286ac4 Mon Sep 17 00:00:00 2001
 From: Marc Mueller <30130371+cdce8p@users.noreply.github.com>
 Date: Mon, 18 May 2026 17:33:09 +0200
 Subject: [PATCH] Adjust stubs to fix mypy lookup error due to circular
@@ -6,11 +6,12 @@ Subject: [PATCH] Adjust stubs to fix mypy lookup error due to circular
 
 ---
  mypy/typeshed/stdlib/__future__.pyi | 2 +-
+ mypy/typeshed/stdlib/_operator.pyi  | 2 +-
  mypy/typeshed/stdlib/dis.pyi        | 4 ++--
  mypy/typeshed/stdlib/inspect.pyi    | 4 ++--
  mypy/typeshed/stdlib/itertools.pyi  | 2 +-
  mypy/typeshed/stdlib/time.pyi       | 6 +++---
- 5 files changed, 9 insertions(+), 9 deletions(-)
+ 6 files changed, 10 insertions(+), 10 deletions(-)
 
 diff --git a/mypy/typeshed/stdlib/__future__.pyi b/mypy/typeshed/stdlib/__future__.pyi
 index aa445d22b..a90cf1edd 100644
@@ -22,6 +23,19 @@ index aa445d22b..a90cf1edd 100644
  
  _VersionInfo: TypeAlias = tuple[int, int, int, str, int]
  
+diff --git a/mypy/typeshed/stdlib/_operator.pyi b/mypy/typeshed/stdlib/_operator.pyi
+index 12b46533d..b640264a6 100644
+--- a/mypy/typeshed/stdlib/_operator.pyi
++++ b/mypy/typeshed/stdlib/_operator.pyi
+@@ -49,7 +49,7 @@ _SupportsComparison: TypeAlias = _SupportsComparisonWith[Any]
+ # ordering methods are accepted. For example, if x.__lt__ has separate int and
+ # str overloads and y is int | str, neither overload accepts the whole union.
+ # The fallback accepts lt(x, y) because int and str each define an ordering method.
+-_ComparisonOperand: TypeAlias = _T | _SupportsComparison
++_ComparisonOperand = _T | _SupportsComparison
+ 
+ @type_check_only
+ class _SupportsInversion(Protocol[_T_co]):
 diff --git a/mypy/typeshed/stdlib/dis.pyi b/mypy/typeshed/stdlib/dis.pyi
 index 984f932e3..0ad928934 100644
 --- a/mypy/typeshed/stdlib/dis.pyi

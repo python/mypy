@@ -19,7 +19,6 @@ from __future__ import annotations
 import gc
 import json
 import os
-import platform
 import sys
 import time
 from typing import Final
@@ -85,7 +84,7 @@ class ServerContext:
 def main(argv: list[str]) -> None:
     # Set recursion limit and GC thresholds consistent with mypy/main.py
     sys.setrecursionlimit(RECURSION_LIMIT)
-    if platform.python_implementation() == "CPython":
+    if sys.implementation.name == "cpython":
         gc.set_threshold(200 * 1000, 30, 30)
 
     # The arguments are the status file used to communicate worker details, and a file with
@@ -185,7 +184,7 @@ def serve(server: IPCServer, ctx: ServerContext) -> None:
 
     # Disable GC before loading graph and SCC structure, these create a bunch
     # of small objects that will stay around until the end of the build.
-    if platform.python_implementation() == "CPython":
+    if sys.implementation.name == "cpython":
         gc.disable()
 
     graph_data = GraphMessage.read(buf, manager)
@@ -206,7 +205,7 @@ def serve(server: IPCServer, ctx: ServerContext) -> None:
     manager.scc_by_id = {scc.id: scc for scc in sccs}
     manager.top_order = [scc.id for scc in sccs]
 
-    if platform.python_implementation() == "CPython":
+    if sys.implementation.name == "cpython":
         gc.freeze()
         gc.enable()
 
@@ -288,7 +287,7 @@ def load_states(
     mod_data: dict[str, tuple[bytes, FileRawData | None]],
 ) -> None:
     """Re-create full state of an SCC as it would have been in coordinator."""
-    if platform.python_implementation() == "CPython":
+    if sys.implementation.name == "cpython":
         # Run full collection after previous SCC batch, everything that survives
         # will be put into permanent generation below, since we don't free anything
         # after SCC processing is done.
@@ -321,7 +320,7 @@ def load_states(
             manager.errors.set_file(state.xpath, id, state.options)
             for err_info in import_errors[id]:
                 manager.errors.add_error_info(err_info)
-    if platform.python_implementation() == "CPython":
+    if sys.implementation.name == "cpython":
         gc.freeze()
         gc.enable()
 

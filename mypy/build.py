@@ -18,7 +18,6 @@ import contextlib
 import gc
 import json
 import os
-import platform
 import re
 import stat
 import subprocess
@@ -34,9 +33,7 @@ from collections.abc import (
     Sequence,
     Set as AbstractSet,
 )
-from concurrent.futures import ThreadPoolExecutor, wait
 from heapq import heappop, heappush
-from textwrap import dedent
 from threading import Lock, Thread
 from typing import (
     TYPE_CHECKING,
@@ -153,7 +150,6 @@ if TYPE_CHECKING:
     from mypy.report import Reports  # Avoid unconditional slow import
 
 from mypy import errorcodes as codes
-from mypy.config_parser import get_config_module_names, parse_mypy_comments
 from mypy.fixup import NodeFixer
 from mypy.freetree import free_tree
 from mypy.fscache import FileSystemCache
@@ -506,7 +502,7 @@ def build_inner(
     metastore: MetadataStore,
     trusted_cache: TrustedCache | None = None,
 ) -> BuildResult:
-    if platform.python_implementation() == "CPython":
+    if sys.implementation.name == "cpython":
         # Run gc less frequently, as otherwise we can spend a large fraction of
         # cpu in gc. This seems the most reasonable place to tune garbage collection.
         gc.set_threshold(200 * 1000, 30, 30)
@@ -602,6 +598,8 @@ def warn_unused_configs(
 ) -> None:
     unused_configs = options.get_unused_configs()
     if options.warn_unused_configs and unused_configs and not options.non_interactive:
+        from mypy.config_parser import get_config_module_names  # Lazy import to speed up startup
+
         unused = get_config_module_names(
             options.config_file,
             [glob for glob in options.per_module_options.keys() if glob in unused_configs],
@@ -1136,6 +1134,9 @@ class BuildManager:
 
         Return (list, set) of states that were actually parsed (not cached).
         """
+        # Lazy import to speed up startup
+        from concurrent.futures import ThreadPoolExecutor, wait
+
         futures = []
         # Use both list and a set to have more predictable order of errors,
         # while also not sacrificing performance.
@@ -1625,6 +1626,8 @@ class BuildManager:
     def note_multiline(
         self, line: int | None, msg: str, code: ErrorCode | None = None, *, only_once: bool = False
     ) -> None:
+        from textwrap import dedent  # Lazy import to speed up startup
+
         for msg_line in dedent(msg.lstrip("\n")).splitlines():
             self.note(line, msg_line, code, only_once=only_once)
 
@@ -3573,6 +3576,8 @@ class State:
     def apply_inline_configuration(self, flags: list[tuple[int, str]] | None) -> None:
         """Apply inline mypy configuration comments and check for invalid options."""
         if flags:
+            from mypy.config_parser import parse_mypy_comments  # Lazy import to speed up startup
+
             changes, config_errors = parse_mypy_comments(flags, self.options)
             self.options = self.options.apply_changes(changes)
             self.manager.errors.set_file(self.xpath, self.id, self.options)
@@ -4360,7 +4365,7 @@ def dispatch(
     global initial_gc_freeze_done
     if (
         not manager.options.test_env
-        and platform.python_implementation() == "CPython"
+        and sys.implementation.name == "cpython"
         and not initial_gc_freeze_done
     ):
         gc.disable()
@@ -4379,7 +4384,7 @@ def dispatch(
 
     if (
         not manager.options.test_env
-        and platform.python_implementation() == "CPython"
+        and sys.implementation.name == "cpython"
         and not initial_gc_freeze_done
     ):
         gc.freeze()
@@ -5032,7 +5037,7 @@ def maybe_load_deps(graph: Graph, ascc: SCC, manager: BuildManager) -> None:
         manager.log(f"Processing {len(fresh_sccs_to_load)} fresh SCCs")
         if (
             not manager.options.test_env
-            and platform.python_implementation() == "CPython"
+            and sys.implementation.name == "cpython"
             and manager.gc_freeze_cycles < MAX_GC_FREEZE_CYCLES
         ):
             # When deserializing cache we create huge amount of new objects, so even
@@ -5048,7 +5053,7 @@ def maybe_load_deps(graph: Graph, ascc: SCC, manager: BuildManager) -> None:
             process_fresh_modules(graph, sorted(prev_scc.mod_ids), manager)
         if (
             not manager.options.test_env
-            and platform.python_implementation() == "CPython"
+            and sys.implementation.name == "cpython"
             and manager.gc_freeze_cycles < MAX_GC_FREEZE_CYCLES
         ):
             manager.gc_freeze_cycles += 1

@@ -222,7 +222,9 @@ python_functions = []
 # always run in parallel (requires pytest-xdist, see test-requirements.txt)
 # and enable strict mode: require all markers
 # to be defined and raise on invalid config values
-addopts = "-nauto --strict-markers --strict-config"
+# (use work stealing, since otherwise a few workers can get most of the slow tests, which
+# tend to be next to each other)
+addopts = "-nauto --dist=worksteal --strict-markers --strict-config"
 
 # treat xpasses as test failures so they get converted to regular tests as soon as possible
 xfail_strict = true

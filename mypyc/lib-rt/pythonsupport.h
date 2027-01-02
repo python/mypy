@@ -277,8 +277,12 @@ CPyLong_AsSsize_tAndOverflow(PyObject *vv, int *overflow)
 
     res = -1;
     i = CPY_LONG_TAG(v);
+#if CPY_3_14_FEATURES
+    // Cached small ints have this bit set. Only the sign and size matter.
+    i &= ~CPY_IMMORTALITY_BIT_MASK;
+#endif
 
-    // TODO: Combine zero and non-zero cases helow?
+    // TODO: Combine zero and non-zero cases below?
     if (likely(i == (1 << CPY_NON_SIZE_BITS))) {
         res = CPY_LONG_DIGIT(v, 0);
     } else if (likely(i == CPY_SIGN_ZERO)) {

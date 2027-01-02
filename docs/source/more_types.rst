@@ -342,8 +342,10 @@ function! There is no automatic dispatch handling and you must manually
 handle the different types in the implementation (e.g. by using
 ``if`` statements and :py:func:`isinstance <isinstance>` checks).
 
-If you are adding an overload within a stub file, the implementation
-function should be omitted: stubs do not contain runtime logic.
+Stub files do not require an implementation. You can include a trailing
+non-``@overload`` definition to hold a docstring or apply ``@deprecated`` to
+all variants. Mypy uses only the ``@overload`` variants when type checking
+calls and does not check the trailing signature for consistency with them.
 
 .. note::
 

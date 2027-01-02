@@ -10,6 +10,7 @@ Construction
 ------------
 
 * Bytes literal
+* ``bytes(x: bytes | bytearray)``
 * ``bytes(x: list)``
 
 Operators

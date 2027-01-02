@@ -8808,13 +8808,16 @@ def meth2(self: Any, y: T) -> T: ...
 [typing fixtures/typing-full.pyi]
 
 [case testNewAndInitNoReturn]
-from typing import NoReturn
+from typing import ClassVar, NoReturn
 
 class A:
+    attr: ClassVar[int] = 1
     def __new__(cls) -> NoReturn: ...
 
 class B:
     def __init__(self) -> NoReturn: ...
+    @classmethod
+    def f(cls) -> str: ...
 
 class C:
     def __new__(cls) -> "C": ...
@@ -8824,6 +8827,10 @@ class D:
     def __new__(cls) -> NoReturn: ...
     def __init__(self) -> NoReturn: ...
 
+reveal_type(A.attr)  # N: Revealed type is "builtins.int"
+reveal_type(B.f())  # N: Revealed type is "builtins.str"
+cls: type[B] = B
+
 if object():
     reveal_type(A())  # N: Revealed type is "Never"
 if object():
@@ -8832,11 +8839,13 @@ if object():
     reveal_type(C())  # N: Revealed type is "Never"
 if object():
     reveal_type(D())  # N: Revealed type is "Never"
+[builtins fixtures/classmethod.pyi]
 
 [case testOverloadedNewAndInitNoReturn]
 from typing import NoReturn, overload
 
 class A:
+    attr = 1
     @overload
     def __new__(cls) -> NoReturn: ...
     @overload
@@ -8870,6 +8879,7 @@ class D:
     def __init__(self, a: int) -> None: ...
     def __init__(self, a: int = ...) -> None: ...
 
+reveal_type(A.attr)  # N: Revealed type is "builtins.int"
 if object():
     reveal_type(A())  # N: Revealed type is "Never"
 reveal_type(A(1))  # N: Revealed type is "__main__.A"

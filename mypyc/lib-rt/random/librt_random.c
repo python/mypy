@@ -329,7 +329,7 @@ static inline PyObject*
 randint_impl(chacha8_rng *rng, int64_t a, int64_t b)
 {
     uint64_t range = (uint64_t)b - (uint64_t)a + 1;
-    return PyLong_FromLongLong(random_i64_from_range(rng, a, range));
+    return PyLong_FromInt64(random_i64_from_range(rng, a, range));
 }
 
 static PyObject*

@@ -27,6 +27,9 @@ except TypeError:
     pass
 
 [case testBytesInit]
+from subclasses import BadBytes, CustomArray, CustomBytes, PlainArray
+from testutil import assertRaises
+
 def test_bytes_init() -> None:
     b1 = bytes([5])
     assert b1 == b'\x05'
@@ -43,6 +46,45 @@ def test_bytes_init() -> None:
         assert False
     except TypeError:
         pass
+
+def freeze(x: bytes | bytearray) -> bytes:
+    return bytes(x)
+
+def test_bytes_from_bytes_like() -> None:
+    data = bytes(range(256))
+    assert freeze(data) is data
+    assert freeze(bytearray()) == b''
+    assert freeze(bytearray(b'\x00')) == b'\x00'
+
+    buf = bytearray(b'x' + data)
+    del buf[:1]
+    frozen = freeze(buf)
+    buf.clear()
+    assert type(frozen) is bytes
+    assert frozen == data
+
+    assert freeze(PlainArray(data)) == data
+    custom = CustomBytes(data)
+    assert freeze(custom) is custom
+    assert freeze(CustomArray(data)) == b'override'
+    with assertRaises(ValueError, 'conversion failed'):
+        freeze(BadBytes(data))
+
+[file subclasses.py]
+class PlainArray(bytearray):
+    pass
+
+class CustomBytes(bytes):
+    def __bytes__(self):
+        return self
+
+class CustomArray(bytearray):
+    def __bytes__(self):
+        return b'override'
+
+class BadBytes(bytes):
+    def __bytes__(self):
+        raise ValueError('conversion failed')
 
 [case testBytesOps]
 from testutil import assertRaises, SSIZE_T_LONG, SSIZE_T_MAX

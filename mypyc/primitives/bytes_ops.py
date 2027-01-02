@@ -8,6 +8,7 @@ from mypyc.ir.rtypes import (
     RUnion,
     bit_rprimitive,
     bool_rprimitive,
+    bytearray_rprimitive,
     bytes_rprimitive,
     c_int_rprimitive,
     c_pyssize_t_rprimitive,
@@ -37,6 +38,16 @@ function_op(
     arg_types=[RUnion([list_rprimitive, dict_rprimitive, str_rprimitive])],
     return_type=bytes_rprimitive,
     c_function_name="PyBytes_FromObject",
+    error_kind=ERR_MAGIC,
+)
+
+# bytes(x: bytes | bytearray)
+function_op(
+    name="builtins.bytes",
+    arg_types=[RUnion([bytes_rprimitive, bytearray_rprimitive])],
+    return_type=bytes_rprimitive,
+    c_function_name="CPyBytes_FromBytesLike",
+    dependencies=[BYTES_EXTRA_OPS],
     error_kind=ERR_MAGIC,
 )
 

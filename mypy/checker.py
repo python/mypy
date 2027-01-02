@@ -1044,9 +1044,10 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # Since the following is quadratic, we limit the size of the inner loop
             self.fail(message_registry.TOO_MANY_OVERLOADS, defn)
 
-        # Compute some info about the implementation (if it exists) for use below
+        # A trailing declaration in a stub can carry metadata, but does not
+        # describe a runtime implementation we can check for consistency.
         impl_type: CallableType | None = None
-        if defn.impl:
+        if defn.impl and not self.is_stub:
             if isinstance(defn.impl, FuncDef):
                 inner_type: Type | None = defn.impl.type
             elif isinstance(defn.impl, Decorator):
@@ -4115,6 +4116,11 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # `"SomeType" has no attribute "some_attr"`
             # error twice.
             return
+        if isinstance(get_proper_type(definition.type), FunctionLike) and (
+            not isinstance(definition.node, Var) or definition.node.is_property
+        ):
+            # Assignments to properties and methods are checked elsewhere
+            return
         if self.is_assignable_slot(lvalue, definition.type):
             return
 
@@ -4135,8 +4141,6 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # This makes assigning to properties possible,
             # even without extra slot spec.
             return typ.type.get("__set__") is not None
-        if isinstance(typ, FunctionLike):
-            return True  # Can be a property, or some other magic
         if isinstance(typ, UnionType):
             return all(self.is_assignable_slot(lvalue, u) for u in typ.items)
         return False
