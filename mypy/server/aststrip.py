@@ -60,6 +60,7 @@ from mypy.nodes import (
     StarExpr,
     SuperExpr,
     TupleExpr,
+    TypeAliasStmt,
     TypeInfo,
 )
 from mypy.traverser import TraverserVisitor
@@ -171,11 +172,16 @@ class NodeStripVisitor(TraverserVisitor, SplittingVisitor):
         node.type = node.unanalyzed_type
         node.is_final_def = False
         node.is_alias_def = False
+        node.invalid_recursive_alias = False
         if self.type and not self.is_class_body:
             for lvalue in node.lvalues:
                 # Revert assignments made via self attributes.
                 self.process_lvalue_in_method(lvalue)
         super().visit_assignment_stmt(node)
+
+    def visit_type_alias_stmt(self, node: TypeAliasStmt) -> None:
+        node.invalid_recursive_alias = False
+        super().visit_type_alias_stmt(node)
 
     def visit_import_from(self, node: ImportFrom) -> None:
         node.assignments = []
