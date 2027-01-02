@@ -847,3 +847,10 @@ errors["42"] = 1 if int() else errors.update({"43": 1})  # E: Incompatible types
                                                          # E: "update" of "dict" does not return a value (it only ever returns None)
 reveal_type(errors)  # N: Revealed type is "builtins.dict[builtins.str, builtins.int]"
 [builtins fixtures/dict.pyi]
+
+[case testPartialNoneTypeResolvedByWalrusInAssignmentRvalue]
+def f() -> int:
+    x = None
+    x = (x, (x := 1))  # E: Incompatible types in assignment (expression has type "tuple[None, int]", variable has type "int | None")
+    return x
+[builtins fixtures/tuple.pyi]
