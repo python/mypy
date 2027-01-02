@@ -3549,6 +3549,23 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                                 var.type = None
                             del partial_types[var]
                             lvalue_type = var.type
+                        else:
+                            # The partial type was already resolved while checking the
+                            # rvalue, e.g. by a walrus assignment to the same variable.
+                            # Check this assignment against the variable's current type,
+                            # otherwise it would be silently ignored.
+                            lvalue_type = var.type
+                            if lvalue_type is not None and not isinstance(
+                                lvalue_type, PartialType
+                            ):
+                                self.check_subtype(
+                                    rvalue_type,
+                                    lvalue_type,
+                                    rvalue,
+                                    message_registry.INCOMPATIBLE_TYPES_IN_ASSIGNMENT,
+                                    "expression has type",
+                                    "variable has type",
+                                )
                     else:
                         # Try to infer a partial type.
                         if not self.infer_partial_type(var, lvalue, rvalue_type):
