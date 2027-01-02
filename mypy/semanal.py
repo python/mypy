@@ -3376,6 +3376,7 @@ class SemanticAnalyzer(
         sentinel_definition = self.is_sentinel_declaration(s)
 
         # OK, this is a regular assignment, perform the necessary analysis steps.
+        was_final_def = s.is_final_def
         s.is_final_def = self.unwrap_final(s)
         if sentinel_definition:
             s.is_final_def = True
@@ -3383,7 +3384,7 @@ class SemanticAnalyzer(
         if sentinel_definition:
             self.setup_sentinel_var(s)
         self.check_final_implicit_def(s)
-        self.store_final_status(s)
+        self.store_final_status(s, was_final_def=was_final_def)
         self.check_classvar(s)
         self.process_type_annotation(s)
         self.analyze_rvalue_as_type_form(s)
@@ -3912,7 +3913,7 @@ class SemanticAnalyzer(
                     s.is_final_def = False
                     return
 
-    def store_final_status(self, s: AssignmentStmt) -> None:
+    def store_final_status(self, s: AssignmentStmt, *, was_final_def: bool = False) -> None:
         """If this is a locally valid final declaration, set the corresponding flag on `Var`."""
         if s.is_final_def:
             if len(s.lvalues) == 1 and isinstance(s.lvalues[0], RefExpr):
@@ -3965,11 +3966,13 @@ class SemanticAnalyzer(
                         if (
                             current_function.name == "__init__"
                             and cur_node.node.final_unset_in_class
-                            and not cur_node.node.final_set_in_init
+                            and (not cur_node.node.final_set_in_init or was_final_def)
                             and not (isinstance(s.rvalue, TempNode) and s.rvalue.no_rhs)
                         ):
                             cur_node.node.final_set_in_init = True
                             s.is_final_def = True
+                            for func in self.scope.functions:
+                                mark_as_top_level(func)
 
     def flatten_lvalues(self, lvalues: list[Expression]) -> list[Expression]:
         res: list[Expression] = []
