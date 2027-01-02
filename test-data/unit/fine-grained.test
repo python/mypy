@@ -40,6 +40,70 @@
 -- skip caching test cases to speed up tests, if the caching variant is not useful.
 -- The caching test case variants get an implicit _cached suffix.
 
+[case testReprocessAfterModuleExit]
+from db import connect
+from typing import NoReturn
+
+def reachable() -> None:
+    connect("localhost")
+
+def stop() -> NoReturn: ...
+stop()
+
+def unreachable() -> None:
+    connect("localhost")
+
+class Unreachable:
+    def method(self) -> None:
+        connect("localhost")
+[file db.py]
+def connect(url: str) -> None: pass
+[file db.py.2]
+def connect(url: str, port: int) -> None: pass
+[out]
+==
+main:5: error: Missing positional argument "port" in call to "connect"
+
+[case testReprocessModuleReachabilityChanges]
+from db import connect, stop
+
+stop()
+
+def test_connect() -> None:
+    connect("localhost")
+[file db.py]
+def connect(url: str) -> None: pass
+def stop() -> None: pass
+[file db.py.2]
+from typing import NoReturn
+def connect(url: str, port: int) -> None: pass
+def stop() -> NoReturn: ...
+[file db.py.3]
+def connect(url: str, port: int) -> None: pass
+def stop() -> None: pass
+[out]
+==
+==
+main:6: error: Missing positional argument "port" in call to "connect"
+
+[case testReprocessAfterModuleExitCheckingUnreachable]
+# flags: --check-unreachable
+from db import connect
+from typing import NoReturn
+
+def stop() -> NoReturn: ...
+stop()
+
+def unreachable() -> None:
+    connect("localhost")
+[file db.py]
+def connect(url: str) -> None: pass
+[file db.py.2]
+def connect(url: str, port: int) -> None: pass
+[out]
+==
+main:9: error: Missing positional argument "port" in call to "connect"
+
 [case testReprocessFunction]
 import m
 def g() -> int:
