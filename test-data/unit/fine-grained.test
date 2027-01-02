@@ -12059,3 +12059,35 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testDuplicateFunctionErrorRetainedAfterOtherFileEdit]
+import other
+import show
+[file show.py]
+from functools import singledispatch
+
+
+@singledispatch
+def show(x: object) -> str:
+    return "?"
+
+
+@show.register
+def _(x: int) -> str:
+    return "x"
+
+
+@show.register
+def _(x: float) -> str:
+    return x
+
+[file other.py]
+x = 1
+[file other.py.2]
+x = 1
+y = 2
+[builtins fixtures/tuple.pyi]
+[out]
+show.py:16: error: Incompatible return value type (got "float", expected "str")
+==
+show.py:16: error: Incompatible return value type (got "float", expected "str")
