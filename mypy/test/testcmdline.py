@@ -14,11 +14,10 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
-from types import SimpleNamespace
 from unittest import mock
 
 import mypy
-from mypy.build import WorkerClient
+from mypy.build import WorkerClient, _worker_python_flags
 from mypy.test.config import test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
 from mypy.test.helpers import (
@@ -180,23 +179,25 @@ class ParallelWorkerCmdlineSuite(Suite):
             options_data = os.path.join(tmpdir, "options")
             python_path = os.path.join(tmpdir, "configured")
             env = {"PYTHONPATH": python_path, "MYPY_TEST_ENV": "preserved"}
-            for version_info, expected_flag in [((3, 10), []), ((3, 11), ["-P"])]:
-                fake_sys = SimpleNamespace(executable=sys.executable, version_info=version_info)
-                with (
-                    mock.patch("mypy.build.sys", fake_sys),
-                    mock.patch("mypy.build.subprocess.Popen") as popen,
-                ):
-                    WorkerClient(status_file, options_data, env)
-                command, kwargs = popen.call_args
-                assert command[0][: len(expected_flag) + 2] == [
-                    sys.executable,
-                    *expected_flag,
-                    "-c",
-                ]
-                assert command[0][-2:] == [status_file, options_data]
-                assert "console_entry()" in command[0][len(expected_flag) + 2]
-                assert kwargs["env"] is env
-                assert env == {"PYTHONPATH": python_path, "MYPY_TEST_ENV": "preserved"}
+            for version, expected_flag in [
+                ((3, 10), []),
+                ((3, 11), ["-P"]),
+            ]:
+                assert _worker_python_flags(version) == expected_flag
+
+            with mock.patch("mypy.build.subprocess.Popen") as popen:
+                WorkerClient(status_file, options_data, env)
+            command, kwargs = popen.call_args
+            expected_flag = _worker_python_flags((sys.version_info.major, sys.version_info.minor))
+            assert command[0][: len(expected_flag) + 2] == [
+                sys.executable,
+                *expected_flag,
+                "-c",
+            ]
+            assert command[0][-2:] == [status_file, options_data]
+            assert "console_entry()" in command[0][len(expected_flag) + 2]
+            assert kwargs["env"] is env
+            assert env == {"PYTHONPATH": python_path, "MYPY_TEST_ENV": "preserved"}
 
     def test_parallel_worker_does_not_shadow_stdlib(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

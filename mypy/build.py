@@ -269,6 +269,10 @@ class BuildResult:
         self.errors: list[str] = []  # Filled in by build if desired
 
 
+def _worker_python_flags(version: tuple[int, int]) -> list[str]:
+    return ["-P"] if version >= (3, 11) else []
+
+
 class WorkerClient:
     """A simple class that represents a mypy build worker."""
 
@@ -293,7 +297,7 @@ class WorkerClient:
         )
         command = [
             sys.executable,
-            *(["-P"] if sys.version_info >= (3, 11) else []),
+            *_worker_python_flags((sys.version_info.major, sys.version_info.minor)),
             "-c",
             bootstrap,
             status_file,
