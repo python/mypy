@@ -269,6 +269,10 @@ class BuildResult:
         self.errors: list[str] = []  # Filled in by build if desired
 
 
+def _worker_python_flags(version: tuple[int, int]) -> list[str]:
+    return ["-P"] if version >= (3, 11) else []
+
+
 class WorkerClient:
     """A simple class that represents a mypy build worker."""
 
@@ -279,7 +283,26 @@ class WorkerClient:
         if os.path.isfile(status_file):
             os.unlink(status_file)
 
-        command = [sys.executable, "-m", "mypy.build_worker", status_file, options_data]
+        package_path = os.path.dirname(os.path.abspath(__file__))
+        bootstrap = (
+            "import importlib.util, sys\n"
+            f"spec = importlib.util.spec_from_file_location("
+            f"'mypy', {os.path.join(package_path, '__init__.py')!r}, "
+            f"submodule_search_locations=[{package_path!r}])\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "sys.modules['mypy'] = module\n"
+            "spec.loader.exec_module(module)\n"
+            "from mypy.build_worker.worker import console_entry\n"
+            "console_entry()\n"
+        )
+        command = [
+            sys.executable,
+            *_worker_python_flags((sys.version_info.major, sys.version_info.minor)),
+            "-c",
+            bootstrap,
+            status_file,
+            options_data,
+        ]
         # Return early without waiting, caller must call connect() before using the client.
         self.proc = subprocess.Popen(command, env=env)
         self.connected = False
