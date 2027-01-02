@@ -12059,3 +12059,17 @@ a.py:4: note:         def meth(self) -> int
 a.py:4: note:     Got:
 a.py:4: note:         def meth(self) -> str
 ==
+
+[case testLambdaErrorRetainedAfterOtherFileChanges]
+from typing import Callable
+def use(f: Callable[[str], str]) -> None: pass
+use(lambda name: name.lowr())
+[file other.py]
+x = 1
+[file other.py.2]
+x = 1
+y = 2
+[out]
+main:3: error: "str" has no attribute "lowr"
+==
+main:3: error: "str" has no attribute "lowr"

@@ -32,15 +32,16 @@ class Scope:
     def current_target(self) -> str:
         """Return the current target (non-class; for a class return enclosing module)."""
         assert self.module
-        if self.function:
-            fullname = self.function.fullname
-            return fullname or ""
+        if self.function and self.function.fullname:
+            return self.function.fullname
+        # Lambdas have no fullname and are not separate fine-grained
+        # targets, so they belong to the enclosing module target.
         return self.module
 
     def current_full_target(self) -> str:
         """Return the current target (may be a class)."""
         assert self.module
-        if self.function:
+        if self.function and self.function.fullname:
             return self.function.fullname
         if self.classes:
             return self.classes[-1].fullname
