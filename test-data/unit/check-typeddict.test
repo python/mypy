@@ -2108,6 +2108,75 @@ f2(**d, **td)
 [builtins fixtures/dict.pyi]
 [typing fixtures/typing-typeddict.pyi]
 
+[case testTypedDictStarStarDoesNotBindStarArgsByName]
+# A TypedDict key must not bind to *args just because the names match.
+# Keyword arguments cannot fill *args; they go to **kwargs or are unexpected.
+from typing import TypedDict
+
+class TDArgs(TypedDict):
+    args: int
+
+class TDKwargs(TypedDict):
+    kwargs: int
+
+class TDArgsAndX(TypedDict):
+    args: int
+    x: str
+
+def star_and_kwargs(*args: str, **kwargs: int) -> None: ...
+def star_and_kwargs_str(*args: str, **kwargs: str) -> None: ...
+def star_only(*args: str) -> None: ...
+def kwargs_only(**kwargs: int) -> None: ...
+def star_kwonly_kwargs(*args: str, x: str, **kwargs: int) -> None: ...
+def named_args(args: int) -> None: ...
+def kwonly_args(*, args: int) -> None: ...
+def star_named_kwargs(*kwargs: str, **kw: int) -> None: ...
+def star_named_kwargs_only(*kwargs: str) -> None: ...
+
+td_args: TDArgs
+td_kwargs: TDKwargs
+td_args_and_x: TDArgsAndX
+
+star_and_kwargs(**td_args)
+star_and_kwargs_str(**td_args)  # E: Argument 1 to "star_and_kwargs_str" has incompatible type "**TDArgs"; expected "str"
+star_only(**td_args)  # E: Extra argument "args" from **args for "star_only"
+kwargs_only(**td_kwargs)
+star_kwonly_kwargs(**td_args_and_x)
+named_args(**td_args)
+kwonly_args(**td_args)
+star_named_kwargs(**td_kwargs)
+star_named_kwargs_only(**td_kwargs)  # E: Extra argument "kwargs" from **args for "star_named_kwargs_only"
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
+[case testTypedDictStarStarPositionalOnlyAndKwargsName]
+from typing import TypedDict
+
+class TDX(TypedDict):
+    x: int
+
+class TDKwargs(TypedDict):
+    kwargs: int
+
+class TDKwargsStr(TypedDict):
+    kwargs: str
+
+def pos_only_kwargs(x: str, /, **kwargs: int) -> None: ...
+def pos_only_only(x: str, /) -> None: ...
+def kwargs_named(**kwargs: int) -> None: ...
+
+tdx: TDX
+td_kwargs: TDKwargs
+td_kwargs_str: TDKwargsStr
+
+# Positional-only "x" cannot be filled by a keyword, so **kwargs receives "x".
+pos_only_kwargs(**tdx)  # E: Too few arguments for "pos_only_kwargs"
+pos_only_only(**tdx)  # E: Extra argument "x" from **args for "pos_only_only"
+kwargs_named(**td_kwargs)
+kwargs_named(**td_kwargs_str)  # E: Argument 1 to "kwargs_named" has incompatible type "**TDKwargsStr"; expected "int"
+[builtins fixtures/dict.pyi]
+[typing fixtures/typing-typeddict.pyi]
+
 [case testTypedDictNonMappingMethods]
 from typing import List, TypedDict
 
