@@ -689,6 +689,10 @@ def analyze_descriptor_access(descriptor_type: Type, mx: MemberContext) -> Type:
         return make_simplified_union(
             [analyze_descriptor_access(typ, mx) for typ in descriptor_type.items]
         )
+    elif isinstance(descriptor_type, TupleType):
+        # Named tuple instances (and other tuple subclasses) are represented
+        # as TupleType, but their methods live on the fallback instance.
+        descriptor_type = descriptor_type.partial_fallback
     elif not isinstance(descriptor_type, Instance):
         return orig_descriptor_type
 
