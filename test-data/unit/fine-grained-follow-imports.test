@@ -662,6 +662,99 @@ main.py:1: error: "int" not callable
 main.py:1: error: "int" not callable
 x.py:1: error: "str" not callable
 
+[case testFollowImportsNewBlockerAndDeletedFile]
+# flags: --follow-imports=normal
+# cmd: mypy .
+
+[file main.py]
+x = 1
+[file old.py]
+y = 1
+
+[delete old.py.2]
+[file new.py.2]
+def f(x: int) ->
+
+[file new.py.3]
+def f(x: int) -> None: pass
+
+[out]
+==
+new.py:1: error: Expected an expression
+==
+
+[case testFollowImportsNewBlockerUntilRemoved]
+# flags: --follow-imports=normal
+# cmd: mypy .
+
+[file main.py]
+x = 1
+
+[file new.py.2]
+def f(x: int) ->
+
+[file main.py.3]
+1()
+
+[delete new.py.4]
+
+[out]
+==
+new.py:1: error: Expected an expression
+==
+new.py:1: error: Expected an expression
+==
+main.py:1: error: "int" not callable
+
+[case testFollowImportsNewBlockerAndChangedDependency]
+# flags: --follow-imports=normal
+# cmd: mypy main.py
+# cmd2: mypy main.py new.py
+# cmd3: mypy main.py new.py
+
+[file main.py]
+import dep
+x = 1
+[file dep.py]
+x = 1
+
+[file main.py.2]
+import dep
+x = 12
+[file dep.py.2]
+1()
+[file new.py.2]
+def f(x: int) ->
+
+[file new.py.3]
+def f(x: int) -> None: pass
+
+[out]
+==
+new.py:1: error: Expected an expression
+==
+dep.py:1: error: "int" not callable
+
+[case testFollowImportsNewBlockerAndUnsuppressedImport]
+# flags: --follow-imports=normal
+# cmd: mypy main.py
+# cmd2: mypy main.py new.py
+
+[file main.py]
+import missing  # type: ignore
+
+[file missing.py.2]
+x = 1
+[file new.py.2]
+def f(x: int) ->
+
+[delete new.py.3]
+
+[out]
+==
+new.py:1: error: Expected an expression
+==
+
 [case testFollowImportsNormalSearchPathUpdate-only_when_nocache]
 # flags: --follow-imports=normal
 # cmd: mypy main.py
