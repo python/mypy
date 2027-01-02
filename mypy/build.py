@@ -934,25 +934,9 @@ class BuildManager:
         self.find_module_cache = FindModuleCache(
             self.search_paths, self.fscache, self.options, source_set=self.source_set
         )
-        for module in CORE_BUILTIN_MODULES:
-            if options.use_builtins_fixtures:
-                continue
-            path = self.find_module_cache.find_module(module, fast_path=True)
-            if not isinstance(path, str):
-                build_error(
-                    f'Failed to find builtin module "{module}", perhaps typeshed is broken?'
-                )
-            if is_typeshed_file(options.abs_custom_typeshed_dir, path) or is_stub_package_file(
-                path
-            ):
-                continue
-
-            self.errors.set_file(path, module, options)
-            self.error(None, f'This file shadows library module "{module}"', blocker=True)
-            self.note(
-                None, f'A user-defined top-level module with name "{module}" is not supported'
-            )
-            self.errors.raise_error()
+        shadowed = self.find_shadowed_core_module()
+        if shadowed is not None:
+            self.report_shadowed_core_module(*shadowed)
 
         if metastore is None:
             metastore = create_metastore(options, parallel_worker=parallel_worker)
@@ -1584,6 +1568,28 @@ class BuildManager:
             # trading time for space.
             self.transitive_deps_cache[(dep, to_scc_id)] = False
         return False
+
+    def find_shadowed_core_module(self) -> tuple[str, str] | None:
+        if self.options.use_builtins_fixtures:
+            return None
+        for module in CORE_BUILTIN_MODULES:
+            path = self.find_module_cache.find_module(module, fast_path=True)
+            if not isinstance(path, str):
+                build_error(
+                    f'Failed to find builtin module "{module}", perhaps typeshed is broken?'
+                )
+            if is_typeshed_file(
+                self.options.abs_custom_typeshed_dir, path
+            ) or is_stub_package_file(path):
+                continue
+            return module, path
+        return None
+
+    def report_shadowed_core_module(self, module: str, path: str) -> NoReturn:
+        self.errors.set_file(path, module, self.options)
+        self.error(None, f'This file shadows library module "{module}"', blocker=True)
+        self.note(None, f'A user-defined top-level module with name "{module}" is not supported')
+        self.errors.raise_error()
 
     def error(
         self,

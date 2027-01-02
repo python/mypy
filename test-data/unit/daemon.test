@@ -922,3 +922,55 @@ Found 1 error in 1 file (checked 1 source file)
 [file test.py]
 from xml.etree.ElementTree import Element
 1 + 'a'
+
+[case testDaemonShadowTypesModule]
+$ dmypy run -- .
+Daemon started
+Success: no issues found in 1 source file
+$ {python} -c "open('types.py', 'w').write('Point = tuple[int, int]\n')"
+$ dmypy run -- .
+types.py: error: This file shadows library module "types"
+types.py: note: A user-defined top-level module with name "types" is not supported
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ dmypy run -- .
+types.py: error: This file shadows library module "types"
+types.py: note: A user-defined top-level module with name "types" is not supported
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ {python} -c "open('main.py', 'w').write('print(2)\n')"
+$ dmypy run -- .
+types.py: error: This file shadows library module "types"
+types.py: note: A user-defined top-level module with name "types" is not supported
+Found 1 error in 1 file (checked 2 source files)
+== Return code: 1
+$ {python} -c "import os; os.remove('types.py')"
+$ dmypy run -- .
+Success: no issues found in 1 source file
+$ {python} -c "open('main.py', 'w').write('import types\nu: types.UnionType\n')"
+$ dmypy run -- .
+Success: no issues found in 1 source file
+[file main.py]
+print("hello")
+
+[case testDaemonShadowTypingModulePreservesPendingState]
+$ dmypy run -- .
+Daemon started
+main.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")
+Found 1 error in 1 file (checked 1 source file)
+== Return code: 1
+$ {python} -c "open('typing.py', 'w').write('Point = tuple[int, int]\n')"
+$ {python} -c "open('foo.py', 'w').write('y: int = \"bad\"\n')"
+$ dmypy run -- .
+typing.py: error: This file shadows library module "typing"
+typing.py: note: A user-defined top-level module with name "typing" is not supported
+Found 1 error in 1 file (checked 3 source files)
+== Return code: 1
+$ {python} -c "import os; os.remove('typing.py')"
+$ dmypy run -- .
+foo.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")
+main.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")
+Found 2 errors in 2 files (checked 2 source files)
+== Return code: 1
+[file main.py]
+x: int = "bad"
