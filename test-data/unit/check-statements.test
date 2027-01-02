@@ -2094,6 +2094,42 @@ if int():
 if int():
     y = 1
 
+[case testChainedAssignmentUsesTypedTargetOnLeft]
+from typing import Any, Dict, List
+
+typed_list: List[int]
+untyped_target = typed_list = []
+typed_list = another_untyped_target = []
+reveal_type(untyped_target)  # N: Revealed type is "builtins.list[builtins.int]"
+reveal_type(another_untyped_target)  # N: Revealed type is "builtins.list[builtins.int]"
+
+class C:
+    attr: List[int]
+    def __init__(self) -> None:
+        self.attr = y = []
+        reveal_type(y)  # N: Revealed type is "builtins.list[builtins.int]"
+        d: Dict[str, List[int]] = {}
+        d["key"] = z = []
+        reveal_type(z)  # N: Revealed type is "builtins.list[builtins.int]"
+        any_value: Any
+        any_value[0] = still_errors = []  # E: Need type annotation for "still_errors" (hint: "still_errors: list[<type>] = ...")
+
+class Headers:
+    def __setitem__(self, key: str, value: Any) -> None: ...
+headers: Headers
+headers["key"] = header_list = ["a", "b"]
+reveal_type(header_list)  # N: Revealed type is "builtins.list[builtins.str]"
+
+def partial_target(presets: Dict[str, Dict[Any, Any]]) -> None:
+    preset = None
+    for name in ["a"]:
+        if int():
+            presets[name] = preset = {}
+            continue
+        preset[name] = 1
+        reveal_type(preset)  # N: Revealed type is "builtins.dict[builtins.str, builtins.int]"
+[builtins fixtures/dict-full.pyi]
+
 
 -- Star assignment
 -- ---------------

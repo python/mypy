@@ -3432,12 +3432,24 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         Handle all kinds of assignment statements (simple, indexed, multiple).
         """
 
+        # If the rightmost target is a new untyped variable in a chained assignment,
+        # prefer checking another target with a known type first, so that its type
+        # can provide context for inferring the new variable.
+        primary_lvalue = s.lvalues[-1]
+        if len(s.lvalues) > 1 and self.is_untyped_definition_for_chained_assignment(
+            primary_lvalue
+        ):
+            for lvalue in reversed(s.lvalues[:-1]):
+                if self.is_typed_lvalue_for_chained_assignment(lvalue):
+                    primary_lvalue = lvalue
+                    break
+
         # Avoid type checking type aliases in stubs to avoid false
         # positives about modern type syntax available in stubs such
         # as X | Y.
         if not (s.is_alias_def and self.is_stub):
             with self.enter_final_context(s.is_final_def):
-                self.check_assignment(s.lvalues[-1], s.rvalue, s.type is None)
+                self.check_assignment(primary_lvalue, s.rvalue, s.type is None)
 
         if s.is_alias_def:
             self.check_type_alias_rvalue(s)
@@ -3463,7 +3475,9 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             if not self.has_type(s.rvalue):
                 self.expr_checker.accept(s.rvalue)
             rvalue = self.temp_node(self.lookup_type(s.rvalue), s)
-            for lv in s.lvalues[:-1]:
+            for lv in s.lvalues:
+                if lv is primary_lvalue:
+                    continue
                 with self.enter_final_context(s.is_final_def):
                     self.check_assignment(lv, rvalue, s.type is None)
 
@@ -3478,6 +3492,50 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
         if s.unanalyzed_type and not self.in_checked_function():
             self.msg.annotation_in_unchecked_function(context=s)
+
+    def is_untyped_definition_for_chained_assignment(self, lvalue: Lvalue) -> bool:
+        if isinstance(lvalue, NameExpr):
+            return isinstance(lvalue.node, Var) and lvalue.node.type is None
+        if isinstance(lvalue, MemberExpr):
+            return lvalue.is_inferred_def
+        return False
+
+    def is_typed_lvalue_for_chained_assignment(self, lvalue: Lvalue) -> bool:
+        lvalue_type = self.get_chained_assignment_lvalue_type(lvalue)
+        return lvalue_type is not None and not isinstance(
+            get_proper_type(lvalue_type), (AnyType, PartialType)
+        )
+
+    def get_chained_assignment_lvalue_type(self, lvalue: Lvalue) -> Type | None:
+        if isinstance(lvalue, NameExpr):
+            if isinstance(lvalue.node, Var) and lvalue.node.type is not None:
+                return lvalue.node.type
+        elif isinstance(lvalue, MemberExpr):
+            if not lvalue.is_inferred_def:
+                with self.msg.filter_errors():
+                    return self.expr_checker.analyze_ordinary_member_access(lvalue, True, None)
+        elif isinstance(lvalue, IndexExpr):
+            base = lvalue.base
+            base_type: Type | None = None
+            if isinstance(base, NameExpr) and isinstance(base.node, Var):
+                base_type = base.node.type
+            elif isinstance(base, MemberExpr) and not base.is_inferred_def:
+                with self.msg.filter_errors():
+                    base_type = self.expr_checker.analyze_ordinary_member_access(base, False, None)
+            if base_type is None:
+                return None
+            proper_base_type = get_proper_type(base_type)
+            if isinstance(proper_base_type, (AnyType, PartialType)):
+                return None
+            with self.msg.filter_errors():
+                method_type = get_proper_type(
+                    self.expr_checker.analyze_external_member_access(
+                        "__setitem__", proper_base_type, lvalue
+                    )
+                )
+            if isinstance(method_type, CallableType) and len(method_type.arg_types) >= 2:
+                return method_type.arg_types[1]
+        return None
 
     def check_type_alias_rvalue(self, s: AssignmentStmt) -> None:
         with self.msg.filter_errors():
