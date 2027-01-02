@@ -91,9 +91,7 @@ def time_tests(base: str, suite: str, sample: int, workers: int) -> tuple[float,
     env["PYTHONPATH"] = os.path.dirname(os.path.abspath(__file__))
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "bench_temp_drive", "-n", str(workers)]
     start = time.perf_counter()
-    proc = subprocess.run(
-        cmd + [suite], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-    )
+    proc = subprocess.run(cmd + [suite], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     wall = time.perf_counter() - start
     if proc.returncode != 0:
         print(proc.stdout.decode("utf-8", "replace")[-20000:])
