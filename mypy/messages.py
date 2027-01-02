@@ -3383,7 +3383,6 @@ def find_defining_module(modules: dict[str, MypyFile], typ: CallableType) -> Myp
                 return modules[module_name]
             except KeyError:
                 pass
-        assert False, "Couldn't determine module from CallableType"
     return None
 
 
