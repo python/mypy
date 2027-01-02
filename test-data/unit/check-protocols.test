@@ -4865,3 +4865,76 @@ from typing import Callable, TypeVar
 S = TypeVar("S")
 class C:
     def __init_subclass__(cls: type[S], item: Callable[[S], None]) -> None: ...
+
+[case testCallbackProtocolUnionInferenceForwardOrder]
+from typing import Protocol, TypeVar
+
+T = TypeVar("T")
+PT = TypeVar("PT", contravariant=True)
+
+class OneArg(Protocol[PT]):
+    def __call__(self, x: PT, /) -> None: ...
+
+class TwoArgs(Protocol[PT]):
+    def __call__(self, x: PT, y: int, /) -> None: ...
+
+def first_arg(fn: OneArg[T] | TwoArgs[T]) -> T: ...
+
+def one(x: int) -> None: ...
+def two(x: str, y: int) -> None: ...
+
+reveal_type(first_arg(one))  # N: Revealed type is "builtins.int"
+reveal_type(first_arg(two))  # N: Revealed type is "builtins.str"
+reveal_type(first_arg(one))  # N: Revealed type is "builtins.int"
+[builtins fixtures/tuple.pyi]
+
+[case testCallbackProtocolUnionInferenceReverseOrder]
+from typing import Protocol, TypeVar
+
+T = TypeVar("T")
+PT = TypeVar("PT", contravariant=True)
+
+class OneArg(Protocol[PT]):
+    def __call__(self, x: PT, /) -> None: ...
+
+class TwoArgs(Protocol[PT]):
+    def __call__(self, x: PT, y: int, /) -> None: ...
+
+def first_arg(fn: OneArg[T] | TwoArgs[T]) -> T: ...
+
+def one(x: int) -> None: ...
+def two(x: str, y: int) -> None: ...
+
+reveal_type(first_arg(two))  # N: Revealed type is "builtins.str"
+reveal_type(first_arg(one))  # N: Revealed type is "builtins.int"
+reveal_type(first_arg(two))  # N: Revealed type is "builtins.str"
+[builtins fixtures/tuple.pyi]
+
+[case testCallbackProtocolUnionInferenceMultiMemberControl]
+from typing import Protocol, TypeVar
+
+T = TypeVar("T")
+PT = TypeVar("PT", contravariant=True)
+
+class NamedCallable(Protocol[PT]):
+    __name__: str
+    def __call__(self, x: PT, /) -> None: ...
+
+class TwoArgs(Protocol[PT]):
+    def __call__(self, x: PT, y: int, /) -> None: ...
+
+def first_arg(fn: NamedCallable[T] | TwoArgs[T]) -> T: ...
+
+def one(x: int) -> None: ...
+def two(x: str, y: int) -> None: ...
+
+reveal_type(first_arg(one))  # N: Revealed type is "builtins.int"
+reveal_type(first_arg(two))  # N: Revealed type is "builtins.str"
+
+class MissingName:
+    def __call__(self, x: int, /) -> None: ...
+
+bad: NamedCallable[int] = MissingName()  # E: Incompatible types in assignment (expression has type "MissingName", variable has type "NamedCallable[int]") \
+                                         # N: "MissingName" is missing following "NamedCallable" protocol member: \
+                                         # N:     __name__
+[builtins fixtures/tuple.pyi]
