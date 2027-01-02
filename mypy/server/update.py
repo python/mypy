@@ -401,6 +401,7 @@ class FineGrainedBuildManager:
         """
         self.manager.log_fine_grained(f"--- update single {module!r} ---")
         self.updated_modules.append(module)
+        self.manager.errors.reset()
 
         # builtins and friends could potentially get triggered because
         # of protocol stuff, but nothing good could possibly come from
@@ -428,7 +429,6 @@ class FineGrainedBuildManager:
             snapshot = snapshot_symbol_table(module, manager.modules[module].names)
             old_snapshots[module] = snapshot
 
-        manager.errors.reset()
         self.processed_targets.append(module)
         result = update_module_isolated(
             module, path, manager, previous_modules, graph, force_removed, followed
@@ -439,11 +439,12 @@ class FineGrainedBuildManager:
             self.previous_modules = get_module_to_path_map(graph)
             return remaining, (module, path), errors
         assert isinstance(result, NormalUpdate)  # Work around #4124
-        module, path, remaining, tree = result
+        module, path, remaining, tree, changed_imports = result
 
         # TODO: What to do with stale dependencies?
         t1 = time.time()
         triggered = calculate_active_triggers(manager, old_snapshots, {module: tree})
+        triggered.update(make_trigger(name) for name in changed_imports if "." in name)
         if is_verbose(self.manager):
             filtered = [trigger for trigger in triggered if not trigger.endswith("__>")]
             self.manager.log_fine_grained(f"triggered: {sorted(filtered)!r}")
@@ -536,15 +537,17 @@ def ensure_trees_loaded(
 #
 # - Id of the changed module (can be different from the module argument)
 # - Path of the changed module
-# - New AST for the changed module (None if module was deleted)
 # - Remaining changed modules that are not processed yet as (module id, path)
 #   tuples (non-empty if the original changed module imported other new
 #   modules)
+# - New AST for the changed module (None if module was deleted)
+# - Submodules whose visibility changed
 class NormalUpdate(NamedTuple):
     module: str
     path: str
     remaining: list[tuple[str, str]]
     tree: MypyFile | None
+    changed_imports: set[str]
 
 
 # The result of update_module_isolated when there is a blocking error. Items
@@ -588,7 +591,8 @@ def update_module_isolated(
 
     if not manager.fscache.isfile(path) or force_removed:
         delete_module(module, path, graph, manager)
-        return NormalUpdate(module, path, [], None)
+        changed_imports = manager.semantic_analyzer.update_imports(module, None)
+        return NormalUpdate(module, path, [], None, changed_imports)
 
     sources = get_sources(manager.fscache, previous_modules, [(module, path)], followed)
 
@@ -632,8 +636,6 @@ def update_module_isolated(
 
     # Find any other modules brought in by imports.
     changed_modules = [(st.id, st.xpath) for st in new_modules]
-    for m in new_modules:
-        manager.import_map[m.id] = set(m.dependencies + m.suppressed)
 
     # If there are multiple modules to process, only process one of them and return
     # the remaining ones to the caller.
@@ -650,6 +652,10 @@ def update_module_isolated(
 
     state = graph[module]
 
+    old_imports = manager.import_map.get(module)
+    imports = state.dependencies_set | state.suppressed_set
+    changed_imports = manager.semantic_analyzer.update_imports(module, imports)
+
     # Process the changed file.
     state.parse_file()
     assert state.tree is not None, "file must be at least parsed"
@@ -659,6 +665,7 @@ def update_module_isolated(
     except CompileError as err:
         # There was a blocking error, so module AST is incomplete. Restore old modules.
         restore([module])
+        manager.semantic_analyzer.update_imports(module, old_imports)
         return BlockedUpdate(module, path, remaining_modules, err.messages)
 
     # Merge old and new ASTs.
@@ -680,7 +687,7 @@ def update_module_isolated(
 
     graph[module] = state
 
-    return NormalUpdate(module, path, remaining_modules, state.tree)
+    return NormalUpdate(module, path, remaining_modules, state.tree, changed_imports)
 
 
 def find_relative_leaf_module(modules: list[tuple[str, str]], graph: Graph) -> tuple[str, str]:
