@@ -4370,3 +4370,23 @@ y: Union[str, int]
 if int():
     y = imprecise
     reveal_type(y)  # N: Revealed type is "builtins.str | builtins.int"
+
+[case testNarrowingIdentityAgainstAnyDoesNotWidenOperand]
+from enum import Enum
+from typing import Any
+
+class SentinelType(Enum):
+    SENTINEL = 1
+
+SENTINEL: SentinelType = SentinelType.SENTINEL
+
+x: Any = None
+if x is SENTINEL:
+    reveal_type(x)  # N: Revealed type is "Literal[__main__.SentinelType.SENTINEL]"
+    reveal_type(SENTINEL)  # N: Revealed type is "__main__.SentinelType"
+reveal_type(SENTINEL)  # N: Revealed type is "__main__.SentinelType"
+
+Y: int = 1
+if x is Y:
+    reveal_type(Y)  # N: Revealed type is "builtins.int"
+[builtins fixtures/enum.pyi]
