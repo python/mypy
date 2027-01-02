@@ -88,7 +88,7 @@ class StartupImportSuite(unittest.TestCase):
 
     def test_warm_run(self) -> None:
         args = ["-X", "importtime", "-m", "mypy", "-n0", "main.py"]
-        self.check(args, "mypy.build", SLOW_MODULES)
+        self.check(args, "mypy.main", SLOW_MODULES)
 
     def test_worker(self) -> None:
         args = ["-c", RUN_TRACING_WORKERS, "-n1", "main.py"]
