@@ -1090,3 +1090,33 @@ if TYPE_CHECKING:
 class Group(TypedDict):
     params: "Tuple[Alias, ...]"
 [builtins fixtures/tuple.pyi]
+
+[case testRecursiveGenericInheritanceWithContravariantTypeVar]
+from typing import Generic, TypeVar
+
+T = TypeVar("T", contravariant=True)
+S = TypeVar("S")
+
+class N(Generic[T]): ...
+class Inv(Generic[S]): ...
+
+class C(N[N["C"]]): ...
+
+c: N[C] = C()  # OK, C is a subtype of N[C]
+
+def f(c: C) -> N[C]:
+    return c
+
+def g(n: N[C]) -> C:
+    return n  # E: Incompatible return value type (got "N[C]", expected "C")
+
+class I(Inv[Inv["I"]]): ...
+
+def h(i: I) -> Inv[I]:
+    return i  # E: Incompatible return value type (got "I", expected "Inv[I]")
+
+class D(Generic[S], N[N["D[S]"]]): ...
+
+def k(d: D[int]) -> N[D[int]]:
+    return d
+[builtins fixtures/tuple.pyi]
