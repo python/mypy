@@ -2381,6 +2381,12 @@ def validate_meta(
         # Normalize path under bazel to make sure it isn't absolute
         path = normpath(path, manager.options)
 
+    if path.endswith(".pyi") != meta.path.endswith(".pyi"):
+        # Stubs and regular modules follow different rules, so the same contents can mean
+        # different things (e.g. re-exports and empty function bodies).
+        manager.log(f"Metadata abandoned for {id}: switched between stub and non-stub file")
+        return None
+
     if path == meta.path and manager.trusts_cache_for(path):
         manager.log(f"Metadata trusted for {id}: {path} is unchanged since the cache")
         return meta
