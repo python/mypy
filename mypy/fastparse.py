@@ -624,7 +624,6 @@ class ASTConverter:
         last_unconditional_func_def: str | None = None
         last_if_stmt: IfStmt | None = None
         last_if_overload: Decorator | FuncDef | OverloadedFuncDef | None = None
-        last_if_stmt_overload_name: str | None = None
         last_if_unknown_truth_value: IfStmt | None = None
         skipped_if_stmts: list[IfStmt] = []
         for stmt in stmts:
@@ -646,6 +645,7 @@ class ASTConverter:
             ):
                 if last_if_stmt is not None:
                     skipped_if_stmts.append(last_if_stmt)
+                    last_if_stmt = None
                 if last_if_overload is not None:
                     # Last stmt was an IfStmt with same overload name
                     # Add overloads to current_overload
@@ -653,7 +653,7 @@ class ASTConverter:
                         current_overload.extend(last_if_overload.items)
                     else:
                         current_overload.append(last_if_overload)
-                    last_if_stmt, last_if_overload = None, None
+                    last_if_overload = None
                 if last_if_unknown_truth_value:
                     self.fail_merge_overload(last_if_unknown_truth_value)
                     last_if_unknown_truth_value = None
@@ -698,17 +698,17 @@ class ASTConverter:
                     )
             else:
                 if last_if_stmt is not None:
-                    ret.append(last_if_stmt)
-                    last_if_stmt_overload_name = current_overload_name
+                    # Flush a pending conditional overload block. If overload merging is
+                    # already in progress, keep only the IfStmt condition with that group.
+                    # Appending to ret and popping later left a stale overload name that
+                    # could pop an unrelated statement.
+                    if current_overload:
+                        skipped_if_stmts.append(last_if_stmt)
+                    else:
+                        ret.append(last_if_stmt)
                     last_if_stmt, last_if_overload = None, None
                     last_if_unknown_truth_value = None
 
-                if current_overload and current_overload_name == last_if_stmt_overload_name:
-                    # Remove last stmt (IfStmt) from ret if the overload names matched
-                    # Only happens if no executable block had been found in IfStmt
-                    popped = ret.pop()
-                    assert isinstance(popped, IfStmt)
-                    skipped_if_stmts.append(popped)
                 if current_overload and skipped_if_stmts:
                     # Add bare IfStmt (without overloads) to ret
                     # Required for mypy to be able to still check conditions
@@ -734,7 +734,6 @@ class ASTConverter:
                     current_overload = []
                     current_overload_name = if_overload_name
                     last_if_stmt = stmt
-                    last_if_stmt_overload_name = None
                     if if_block_with_overload is not None:
                         skipped_if_stmts.extend(
                             cast(list[IfStmt], if_block_with_overload.body[:-1])
