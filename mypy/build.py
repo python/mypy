@@ -283,13 +283,25 @@ class WorkerClient:
         if os.path.isfile(status_file):
             os.unlink(status_file)
 
+        package_path = os.path.dirname(os.path.abspath(__file__))
+        bootstrap = (
+            "import importlib.util, sys\n"
+            f"spec = importlib.util.spec_from_file_location("
+            f"'mypy', {os.path.join(package_path, '__init__.py')!r}, "
+            f"submodule_search_locations=[{package_path!r}])\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "sys.modules['mypy'] = module\n"
+            "spec.loader.exec_module(module)\n"
+            "from mypy.build_worker.worker import console_entry\n"
+            "console_entry()\n"
+        )
         command = [
             sys.executable,
             *(["-P"] if sys.version_info >= (3, 11) else []),
-            "-m",
-            "mypy.build_worker",
-            f"--status-file={status_file}",
-            f"--options-data={options_data}",
+            "-c",
+            bootstrap,
+            status_file,
+            options_data,
         ]
         # Return early without waiting, caller must call connect() before using the client.
         self.proc = subprocess.Popen(command, env=env)

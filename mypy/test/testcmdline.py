@@ -9,12 +9,16 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import sysconfig
 import tempfile
+from types import SimpleNamespace
+from unittest import mock
 
 import mypy
+from mypy.build import WorkerClient
 from mypy.test.config import test_temp_dir
 from mypy.test.data import DataDrivenTestCase, DataSuite
 from mypy.test.helpers import (
@@ -170,15 +174,87 @@ def normalize_devnull(line: str) -> str:
 
 
 class ParallelWorkerCmdlineSuite(Suite):
+    def test_worker_command_python_path_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            status_file = os.path.join(tmpdir, "status")
+            options_data = os.path.join(tmpdir, "options")
+            python_path = os.path.join(tmpdir, "configured")
+            env = {"PYTHONPATH": python_path, "MYPY_TEST_ENV": "preserved"}
+            for version_info, expected_flag in [
+                ((3, 10), []),
+                ((3, 11), ["-P"]),
+            ]:
+                fake_sys = SimpleNamespace(executable=sys.executable, version_info=version_info)
+                with (
+                    mock.patch("mypy.build.sys", fake_sys),
+                    mock.patch("mypy.build.subprocess.Popen") as popen,
+                ):
+                    WorkerClient(status_file, options_data, env)
+                command, kwargs = popen.call_args
+                assert command[0][: len(expected_flag) + 2] == [
+                    sys.executable,
+                    *expected_flag,
+                    "-c",
+                ]
+                assert command[0][-2:] == [status_file, options_data]
+                assert "console_entry()" in command[0][len(expected_flag) + 2]
+                assert kwargs["env"] is env
+                assert env == {"PYTHONPATH": python_path, "MYPY_TEST_ENV": "preserved"}
+
     def test_parallel_worker_does_not_shadow_stdlib(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            source_root = os.path.dirname(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            )
+            shutil.copytree(
+                os.path.join(source_root, "mypy"),
+                os.path.join(tmpdir, "mypy"),
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
             with open(os.path.join(tmpdir, "random.py"), "w", encoding="utf-8") as f:
+                f.write("raise RuntimeError('local random.py shadowed the standard library')\n")
+            code = (
+                "import importlib.util, os, sys\n"
+                "package_dir = os.path.join(os.getcwd(), 'mypy')\n"
+                "spec = importlib.util.spec_from_file_location("
+                "'mypy', os.path.join(package_dir, '__init__.py'), "
+                "submodule_search_locations=[package_dir])\n"
+                "module = importlib.util.module_from_spec(spec)\n"
+                "sys.modules['mypy'] = module\n"
+                "spec.loader.exec_module(module)\n"
+                "from mypy.__main__ import console_entry\n"
+                "console_entry()\n"
+            )
+            env = os.environ.copy()
+            env.pop("PYTHONPATH", None)
+            cmd = [sys.executable, "-P", "-c", code, "-n2", "target"]
+            os.mkdir(os.path.join(tmpdir, "target"))
+            with open(os.path.join(tmpdir, "target", "main.py"), "w", encoding="utf-8") as f:
+                f.write("x: int = 1\n")
+            proc = subprocess.run(
+                cmd,
+                cwd=tmpdir,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+            assert "Success: no issues found" in proc.stdout
+            assert not any(
+                filename.startswith(".mypy_worker.") and filename.endswith(".json")
+                for filename in os.listdir(tmpdir)
+            )
+
+    def test_parallel_worker_from_installed_mypy(self) -> None:
+        installed_mypy = os.path.join(sysconfig.get_paths()["purelib"], "mypy", "__main__.py")
+        if not os.path.isfile(installed_mypy):
+            pytest.skip("mypy is not installed in this interpreter")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "main.py"), "w", encoding="utf-8") as f:
                 f.write("x: int = 1\n")
             env = os.environ.copy()
-            existing = env.get("PYTHONPATH")
-            env["PYTHONPATH"] = os.path.dirname(os.path.abspath(mypy.__path__[0]))
-            if existing:
-                env["PYTHONPATH"] += os.pathsep + existing
+            env.pop("PYTHONPATH", None)
             cmd = [
                 sys.executable,
                 *(["-P"] if sys.version_info >= (3, 11) else []),

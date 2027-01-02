@@ -16,7 +16,6 @@ The protocol of communication with the coordinator is as following:
 
 from __future__ import annotations
 
-import argparse
 import gc
 import json
 import os
@@ -64,10 +63,6 @@ from mypy.options import Options
 from mypy.util import read_py_file
 from mypy.version import __version__
 
-parser = argparse.ArgumentParser(prog="mypy_worker", description="Mypy build worker")
-parser.add_argument("--status-file", help="status file to communicate worker details")
-parser.add_argument("--options-data", help="file with serialized mypy options")
-
 CONNECTION_NAME = "build_worker"
 
 
@@ -93,7 +88,10 @@ def main(argv: list[str]) -> None:
     if platform.python_implementation() == "CPython":
         gc.set_threshold(200 * 1000, 30, 30)
 
-    args = parser.parse_args(argv)
+    # The arguments are the status file used to communicate worker details, and a file with
+    # serialized mypy options. Don't use argparse to keep startup fast, since only the
+    # coordinator is expected to run this.
+    [status_file, options_file] = argv
 
     # This mimics how daemon receives the options. Note we need to postpone
     # processing error codes after plugins are loaded, because plugins can add
@@ -102,7 +100,7 @@ def main(argv: list[str]) -> None:
     last_exception: Exception | None = None
     while time.time() < end_time:
         try:
-            with open(args.options_data, "rb") as f:
+            with open(options_file, "rb") as f:
                 buf = ReadBuffer(f.read())
         except OSError as exc:
             last_exception = exc
@@ -110,14 +108,13 @@ def main(argv: list[str]) -> None:
             continue
         break
     else:
-        raise TimeoutError(f"Failed to read {args.options_data}: {last_exception}")
+        raise TimeoutError(f"Failed to read {options_file}: {last_exception}")
 
     options_dict = read_json(buf)
     disable_error_code = options_dict.pop("disable_error_code", [])
     enable_error_code = options_dict.pop("enable_error_code", [])
     options = Options().apply_changes(options_dict)
 
-    status_file = args.status_file
     server = IPCServer(CONNECTION_NAME, WORKER_CONNECTION_TIMEOUT)
 
     try:
