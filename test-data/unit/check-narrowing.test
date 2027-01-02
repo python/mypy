@@ -4370,3 +4370,39 @@ y: Union[str, int]
 if int():
     y = imprecise
     reveal_type(y)  # N: Revealed type is "builtins.str | builtins.int"
+
+[case testIsInstanceVariableSwapNarrowing]
+class Base: pass
+class Sub1(Base): pass
+class Sub2(Base): pass
+
+def f(a: Base, b: Base) -> None:
+    if isinstance(b, Sub1) and isinstance(a, Sub2):
+        a, b = b, a
+        reveal_type(a)  # N: Revealed type is "__main__.Sub1"
+        reveal_type(b)  # N: Revealed type is "__main__.Sub2"
+
+[builtins fixtures/isinstancelist.pyi]
+
+[case testNarrowingPreservedWhenSwappingMemberAndNestedTargets]
+class Base: pass
+class Sub1(Base): pass
+class Sub2(Base): pass
+
+class C:
+    x: Base
+
+def f(c: C, d: C) -> None:
+    if isinstance(c.x, Sub1) and isinstance(d.x, Sub2):
+        c.x, d.x = d.x, c.x
+        reveal_type(c.x)  # N: Revealed type is "__main__.Sub2"
+        reveal_type(d.x)  # N: Revealed type is "__main__.Sub1"
+
+def g(a: Base, b: Base, c: Base) -> None:
+    if isinstance(a, Sub1) and isinstance(b, Sub2) and isinstance(c, Sub1):
+        a, (b, c) = b, (c, a)
+        reveal_type(a)  # N: Revealed type is "__main__.Sub2"
+        reveal_type(b)  # N: Revealed type is "__main__.Sub1"
+        reveal_type(c)  # N: Revealed type is "__main__.Sub1"
+
+[builtins fixtures/isinstancelist.pyi]
