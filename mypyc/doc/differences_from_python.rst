@@ -387,6 +387,16 @@ Profiling hooks and tracing
 Compiled functions don't trigger profiling and tracing hooks, such as
 when using the ``profile``, ``cProfile``, or ``trace`` modules.
 
+Stack traces
+************
+
+A snapshot of the current call stack, such as one taken with
+``traceback.extract_stack()``, can omit compiled functions. Mypyc
+creates Python frames for tracebacks when an exception propagates
+through compiled code. A compiled function can therefore appear in
+an exception traceback even if it was missing from a stack snapshot
+taken inside that function.
+
 Debuggers
 *********
 
